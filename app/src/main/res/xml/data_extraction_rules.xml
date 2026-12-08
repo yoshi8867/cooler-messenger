@@ -3,8 +3,12 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="secrets.xml" />
+        <!-- 교사 개인 연락처는 폰 밖으로 내보내지 않는다 -->
+        <exclude domain="file" path="contacts.json" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="secrets.xml" />
+        <!-- 교사 개인 연락처는 폰 밖으로 내보내지 않는다 -->
+        <exclude domain="file" path="contacts.json" />
     </device-transfer>
 </data-extraction-rules>

@@ -1,5 +1,8 @@
 package com.yoshi0311.cooler.ui
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
@@ -88,6 +91,10 @@ fun MainNavigation(vm: AppViewModel) {
             backStack = backStack,
             onBack = { backStack.removeLastOrNull() },
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
+            // 화면은 효과 없이 바로 바뀐다(뒤로 가기 손짓 때 줄어드는 것도 없앤다)
+            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+            popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+            predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
             entryProvider = entryProvider {
                 entry<OrgChart> {
                     OrgChartScreen(
@@ -95,6 +102,7 @@ fun MainNavigation(vm: AppViewModel) {
                         onWrite = { p -> vm.startCompose(Draft.SEND, to = p); backStack.add(Compose) },
                         // 받은·보낸 양쪽에서 이 사람 이름으로 거른 목록(보낸 쪽지의 from 칸은 받는 사람이다)
                         onHistory = { p -> vm.query.value = InboxQuery(scope = 2, text = p.name); goTab(Inbox) },
+                        onWriteMany = { list -> vm.startComposeTo(list); backStack.add(Compose) },
                     )
                 }
                 entry<Inbox> { InboxScreen(vm, state, onOpen = { box, key -> backStack.add(MessageView(box, key)) }, onWrite = { vm.startCompose(Draft.SEND); backStack.add(Compose) }, onCompose = { backStack.add(Compose) }) }

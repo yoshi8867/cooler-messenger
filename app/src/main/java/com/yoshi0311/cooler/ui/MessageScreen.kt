@@ -38,6 +38,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.platform.LocalContext
+import com.yoshi0311.cooler.R
 import com.yoshi0311.cooler.data.MessageEntity
 import com.yoshi0311.cooler.data.nameOf
 import com.yoshi0311.cooler.data.namesOf
@@ -55,14 +57,15 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
     val flow = remember(box, key) { vm.message(box, key) }
     val m by flow.collectAsStateWithLifecycle(initialValue = null)
     LaunchedEffect(box, key) { vm.markRead(box, key) }
+    val ctx = LocalContext.current
 
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         HeaderBar {
-            Text("‹", color = Color.White, fontSize = 30.sp, modifier = Modifier.clickable(onClick = onBack).padding(horizontal = 10.dp))
+            Ic(R.drawable.ic_arrow_back, Color.White, Modifier.clickable(onClick = onBack).padding(10.dp), size = 24.dp, desc = "뒤로")
             HeaderTitle("메시지", Modifier.weight(1f).padding(horizontal = 4.dp))
-            Text(
-                if (m?.starred == true) "★" else "☆", color = Color.White, fontSize = 24.sp,
-                modifier = Modifier.clickable { vm.toggleStar(box, key) }.padding(horizontal = 10.dp),
+            Ic(
+                if (m?.starred == true) R.drawable.ic_star else R.drawable.ic_star_outline, Color.White,
+                Modifier.clickable { vm.toggleStar(box, key) }.padding(10.dp), size = 26.dp, desc = "별표",
             )
         }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
@@ -72,18 +75,29 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceAround) {
             // 회신·전달은 받은 쪽지에만 있다(PC 가 받은 쪽지 번호로 한다)
             val cur = m?.takeIf { box == MessageSync.RECV }
-            listOf("↩ 메시지 회신" to Draft.REPLY, "↪ 전달" to Draft.FORWARD, "📞 전화" to null).forEach { (label, mode) ->
-                val on = mode == null || cur != null
-                Text(
-                    label, color = if (on) HeaderBlueDeep else MaterialTheme.colorScheme.outline, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
-                    modifier = Modifier.clickable(enabled = on) { if (mode != null && cur != null) onCompose(mode, cur) else vm.notify(NEXT_STEP) }
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                )
+            val tint = if (cur != null) HeaderBlueDeep else MaterialTheme.colorScheme.outline
+            listOf(Triple(R.drawable.ic_reply, "메시지 회신", Draft.REPLY), Triple(R.drawable.ic_forward, "전달", Draft.FORWARD), Triple(R.drawable.ic_call, "전화", null)).forEach { (icon, label, mode) ->
+                Row(
+                    Modifier.clickable(enabled = cur != null) {
+                        val c = cur ?: return@clickable
+                        if (mode != null) onCompose(mode, c)
+                        else {
+                            // 개인 번호가 있으면 그리로, 없으면 직통(내선 앞 번호 + 내선)
+                            val p = vm.personOf(c.sender)
+                            val number = vm.phoneOf(p).ifEmpty { vm.directOf(p) }
+                            if (number.isEmpty()) vm.notify("등록된 번호가 없습니다 (설정 → 교사 연락처)") else ctx.openUri("tel:$number")
+                        }
+                    }.padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Ic(icon, tint, size = 19.dp)
+                    Text("  $label", color = tint, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                }
             }
         }
     }
     who?.let { p ->
-        PersonSheet(p, p.id in favorites, onDismiss = { who = null }, onWrite = onWrite, onHistory = onHistory, onFavorite = { vm.toggleOrgFavorite(p.id) })
+        PersonSheet(p, p.id in favorites, vm.phoneOf(p), vm.directOf(p), vm.extOf(p), vm.dutyOf(p), onDismiss = { who = null }, onWrite = onWrite, onHistory = onHistory, onFavorite = { vm.toggleOrgFavorite(p.id) })
     }
 }
 
@@ -137,7 +151,8 @@ private fun MessageBody(m: MessageEntity, onSender: () -> Unit) {
             Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).border(1.dp, line, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("📎 " + f.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Ic(R.drawable.ic_attach, sub, size = 17.dp)
+            Text(" " + f.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             val size = sizeLabel(f.size)
             if (size.isNotEmpty()) Text(size, color = sub, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
             Spacer(Modifier.width(8.dp))

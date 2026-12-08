@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -37,12 +40,17 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yoshi0311.cooler.R
+import com.yoshi0311.cooler.data.hangulMatch
 import com.yoshi0311.cooler.data.nameOf
 import com.yoshi0311.cooler.data.net.ConnState
 import com.yoshi0311.cooler.data.net.Person
@@ -67,8 +75,12 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
 
     val reply = d.mode == Draft.REPLY
     // 열리면 바로 본문부터 쓴다(제목은 없어도 된다)
+    // 받는사람이 아직 없으면 받는사람 칸부터
     val bodyFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { bodyFocus.requestFocus() } }
+    val toFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { (if (!reply && d.tos.isEmpty()) toFocus else bodyFocus).requestFocus() } }
+    val groups by vm.orgGroups.collectAsStateWithLifecycle()
+    val everyone = remember(groups) { groups.flatMap { it.people }.distinctBy { it.id } }
     val toLabel = when {
         reply -> d.orig?.let { o -> nameOf(o.sender) + roleOf(o.sender).let { if (it.isEmpty()) "" else " ($it)" } }.orEmpty()
         else -> d.tos.joinToString(", ") { it.name }
@@ -82,7 +94,7 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
 
     Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
         HeaderBar {
-            Text("✕", color = Color.White, fontSize = 20.sp, modifier = Modifier.clickable(onClick = onBack).padding(horizontal = 10.dp, vertical = 8.dp))
+            Ic(R.drawable.ic_close, Color.White, Modifier.clickable(onClick = onBack).padding(10.dp), desc = "닫기")
             HeaderTitle(when (d.mode) { Draft.REPLY -> "메시지 회신"; Draft.FORWARD -> "메시지 전달"; else -> "메시지 전송" })
         }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
@@ -96,8 +108,8 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
             if (reply) {
                 LabeledRow("받는사람") { Text(toLabel, color = ink, fontSize = 15.sp, modifier = Modifier.weight(1f)) }
             } else {
-                PeopleRow("받는사람", d.tos, onAdd = { onPick(false) }, onRemove = vm::removePerson)
-                PeopleRow("참 조", d.ccs, onAdd = { onPick(true) }, onRemove = vm::removePerson)
+                PeopleRow("받는사람", d.tos, everyone, toFocus, onAdd = { vm.addPerson(it, cc = false) }, onOrg = { onPick(false) }, onRemove = vm::removePerson)
+                PeopleRow("참 조", d.ccs, everyone, null, onAdd = { vm.addPerson(it, cc = true) }, onOrg = { onPick(true) }, onRemove = vm::removePerson)
             }
             Box(Modifier.fillMaxWidth().heightIn(min = 160.dp).padding(14.dp)) {
                 if (d.body.isEmpty()) Text(if (d.mode == Draft.FORWARD) "덧붙일 말 (없어도 됨)" else "내용", color = sub, fontSize = 15.sp)
@@ -113,7 +125,10 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
                     color = sub, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.fillMaxWidth().padding(14.dp),
                 )
                 if (d.mode == Draft.FORWARD) filesOf(o.filesJson).forEach { f ->
-                    Text("📎 ${f.name}  함께 전달", color = sub, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp))
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Ic(R.drawable.ic_attach, sub, size = 15.dp)
+                        Text(" ${f.name}  함께 전달", color = sub, fontSize = 13.sp)
+                    }
                 }
                 if (reply) Text("회신하면 이 메시지는 쿨메신저에서 '읽음'이 됩니다.", color = sub, fontSize = 12.sp, modifier = Modifier.padding(14.dp))
             }
@@ -149,24 +164,66 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
     }
 }
 
-/** 받는사람·참조 칸: 고른 사람들(누르면 뺀다)과 「＋ 추가」 */
+/**
+ * 받는사람·참조 칸: 고른 사람들(누르면 뺀다) 뒤에 이름을 치는 칸. 치는 동안 맞는 사람이 아래에 알약 버튼으로 뜨고,
+ * 누르면 들어간다("홍ㄱ"·"ㅎㄱㄷ"도 된다). 오른쪽 아이콘은 조직도에서 고르기
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PeopleRow(label: String, people: List<Person>, onAdd: () -> Unit, onRemove: (Person) -> Unit) {
+private fun PeopleRow(label: String, people: List<Person>, everyone: List<Person>, focus: FocusRequester?, onAdd: (Person) -> Unit, onOrg: () -> Unit, onRemove: (Person) -> Unit) {
     val line = MaterialTheme.colorScheme.outline
-    LabeledRow(label) {
-        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            people.forEach { p ->
-                Text(
-                    "${p.name}(${p.dept}) ✕", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp)).clickable { onRemove(p) }.padding(horizontal = 8.dp, vertical = 5.dp),
+    val sub = MaterialTheme.colorScheme.onSurfaceVariant
+    val ink = MaterialTheme.colorScheme.onSurface
+    val pill = RoundedCornerShape(50)
+    var q by remember { mutableStateOf("") }
+    val found = remember(q, everyone, people) {
+        val t = q.trim()
+        if (t.isEmpty()) emptyList() else everyone.filter { e -> people.none { it.id == e.id } && hangulMatch(e.name, t) }.take(8)
+    }
+    val add = { p: Person -> onAdd(p); q = "" }
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = sub, fontSize = 13.sp, modifier = Modifier.width(64.dp))
+            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                people.forEach { p ->
+                    Row(
+                        Modifier.background(MaterialTheme.colorScheme.surfaceVariant, pill).clickable { onRemove(p) }.padding(start = 10.dp, end = 7.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(p.name, fontSize = 14.sp, color = ink)
+                        Ic(R.drawable.ic_close, sub, Modifier.padding(start = 3.dp), size = 14.dp, desc = "빼기")
+                    }
+                }
+                BasicTextField(
+                    value = q, onValueChange = { q = it.replace("\n", "") }, singleLine = true,
+                    textStyle = TextStyle(color = ink, fontSize = 15.sp), cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { found.singleOrNull()?.let(add) }),      // 한 명만 남았으면 엔터로 넣는다
+                    modifier = Modifier.width(110.dp).padding(vertical = 5.dp).then(if (focus != null) Modifier.focusRequester(focus) else Modifier),
+                    decorationBox = { inner ->
+                        Box { if (q.isEmpty()) Text("이름 · 초성", color = sub.copy(alpha = 0.6f), fontSize = 15.sp); inner() }
+                    },
                 )
             }
-            Text(
-                "＋ 추가", fontSize = 14.sp, color = HeaderBlueDeep,
-                modifier = Modifier.border(1.dp, line, RoundedCornerShape(6.dp)).clickable(onClick = onAdd).padding(horizontal = 8.dp, vertical = 5.dp),
-            )
+            Ic(R.drawable.ic_account_tree, HeaderBlueDeep, Modifier.clickable(onClick = onOrg).padding(8.dp), size = 22.dp, desc = "조직도에서 고르기")
         }
+        if (found.isNotEmpty()) {
+            FlowRow(Modifier.padding(start = 78.dp, end = 14.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                found.forEach { p ->
+                    Text(
+                        buildAnnotatedString {
+                            append(p.name)
+                            withStyle(SpanStyle(color = sub, fontSize = 12.sp)) { append("  " + p.dept.ifBlank { p.role }) }
+                        },
+                        fontSize = 14.sp, color = ink, maxLines = 1,
+                        modifier = Modifier.border(1.dp, HeaderBlueDeep, pill).clickable { add(p) }.padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
+            }
+        } else if (q.isNotBlank()) {
+            Text("찾는 사람이 없습니다", color = sub, fontSize = 12.sp, modifier = Modifier.padding(start = 78.dp, bottom = 10.dp))
+        }
+        HorizontalDivider(color = line)
     }
 }
 

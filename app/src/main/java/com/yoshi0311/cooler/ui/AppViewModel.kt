@@ -2,7 +2,10 @@ package com.yoshi0311.cooler.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import android.net.Uri
+import com.yoshi0311.cooler.data.ContactStore
 import com.yoshi0311.cooler.data.MessageDao
+import com.yoshi0311.cooler.data.PendingContact
 import com.yoshi0311.cooler.data.MessageEntity
 import com.yoshi0311.cooler.data.MessageRow
 import com.yoshi0311.cooler.data.PairSettings
@@ -59,6 +62,7 @@ class AppViewModel @Inject constructor(
     private val pair: PairSettings,
     private val org: OrgStore,
     private val notifier: Notifier,
+    private val contacts: ContactStore,
 ) : ViewModel() {
     val state: StateFlow<ConnState> = conn.state
     val serverUrl: StateFlow<String?> = pair.url
@@ -175,6 +179,24 @@ class AppViewModel @Inject constructor(
     val orgRefreshing = MutableStateFlow(false)
     fun toggleOrgGroup(path: String) = org.toggleCollapsed(path)
     fun toggleOrgFavorite(id: String) = org.toggleFavorite(id)
+    var orgScroll: Pair<Int, Int>
+        get() = org.scroll
+        set(v) { org.scroll = v }
+
+    val contactInfo = contacts.contacts
+    val contactPending = contacts.pending
+    val extPrefix = contacts.prefix
+    fun setExtPrefix(text: String) = contacts.setPrefix(text)
+    fun contactCandidates(name: String) = contacts.candidates(name)
+    fun resolveContact(c: PendingContact, who: Person?) = contacts.resolve(c, who)
+    fun importContacts(uri: Uri) { viewModelScope.launch { notify(contacts.importFrom(uri)) } }
+    fun clearContacts() { contacts.clear(); notify("연락처를 모두 지웠습니다") }
+
+    /** 그 사람에게 걸 수 있는 번호들: 개인 번호, 직통(내선 앞 번호 + 내선). 내선은 가져온 것이 조직도 것보다 먼저다 */
+    fun phoneOf(p: Person): String = contactInfo.value[p.id]?.phone.orEmpty()
+    fun extOf(p: Person): String = contactInfo.value[p.id]?.ext.orEmpty().ifBlank { p.ext }
+    fun dutyOf(p: Person): String = contactInfo.value[p.id]?.duty.orEmpty()
+    fun directOf(p: Person): String = if (extOf(p).isBlank() || extPrefix.value.isBlank()) "" else extPrefix.value.trim() + extOf(p)
 
     /** 조직도 새로 받기. quiet 는 화면이 알아서 부르는 것(1분마다) — 돌림 표시도 실패 안내도 없다 */
     fun refreshOrg(quiet: Boolean) {
@@ -204,6 +226,11 @@ class AppViewModel @Inject constructor(
         }
         draft.value = Draft(mode, orig, listOfNotNull(to), title = title.take(TITLE_MAX))
         sendId = null
+    }
+
+    /** 조직도에서 여러 명을 골라 쓰기 시작 */
+    fun startComposeTo(list: List<Person>) {
+        list.forEachIndexed { i, p -> if (i == 0) startCompose(Draft.SEND, to = p) else addPerson(p, cc = false) }
     }
 
     fun editDraft(change: (Draft) -> Draft) {

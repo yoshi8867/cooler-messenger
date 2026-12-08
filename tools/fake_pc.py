@@ -124,6 +124,7 @@ class FakePc:
     async def run(self):
         base = re.sub(r"^http", "ws", self.url)
         async with aiohttp.ClientSession() as session:
+            asyncio.create_task(self._keep_awake(session))
             while True:
                 try:
                     async with session.ws_connect(f"{base}/ws?room={wire.room_of(self.key)}&role=pc",
@@ -137,6 +138,16 @@ class FakePc:
                     self.log(f"중계 서버 연결 실패: {type(e).__name__} — 3초 뒤 다시")
                 self.ws = None
                 await asyncio.sleep(3)
+
+    async def _keep_awake(self, session):
+        """bridge.py 와 같다: 5분마다 /health 를 두드려 Render 가 잠들지 않게 한다."""
+        while True:
+            try:
+                async with session.get(self.url + "/health", timeout=aiohttp.ClientTimeout(total=60)):
+                    pass
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+                pass
+            await asyncio.sleep(300)
 
     async def _say(self, obj):
         if self.ws is not None and not self.ws.closed:

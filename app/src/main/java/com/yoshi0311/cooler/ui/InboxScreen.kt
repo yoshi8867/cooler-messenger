@@ -148,9 +148,9 @@ private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit
     Column(Modifier.fillMaxWidth().background(HeaderBlue).statusBarsPadding()) {
         Text(state.shortLabel(), color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 2.dp))
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.Bottom) {
-            BoxTab("받은메시지", q.box == MessageSync.RECV) { onBox(MessageSync.RECV) }
+            BoxTab("받은 메시지", q.box == MessageSync.RECV) { onBox(MessageSync.RECV) }
             Spacer(Modifier.width(4.dp))
-            BoxTab("보낸메시지", q.box == MessageSync.SENT) { onBox(MessageSync.SENT) }
+            BoxTab("보낸 메시지", q.box == MessageSync.SENT) { onBox(MessageSync.SENT) }
             Spacer(Modifier.weight(1f))
             Box(Modifier.padding(bottom = 6.dp)) {
                 var open by remember { mutableStateOf(false) }
@@ -191,7 +191,10 @@ private fun MessageRowItem(row: MessageRow, today: LocalDate, onReply: () -> Uni
         state = swipe, enableDismissFromStartToEnd = false, enableDismissFromEndToStart = row.box == MessageSync.RECV,
         backgroundContent = {
             Box(Modifier.fillMaxSize().background(HeaderBlueDeep).padding(horizontal = 18.dp), contentAlignment = Alignment.CenterEnd) {
-                Text("↩ 회신", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Ic(R.drawable.ic_reply, Color.White, size = 20.dp)
+                    Text("  회신", color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
             }
         },
     ) {
@@ -217,9 +220,9 @@ private fun MessageRowCard(row: MessageRow, today: LocalDate, modifier: Modifier
     Column(modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (row.starred) Ic(R.drawable.ic_star, StarYellow, Modifier.padding(end = 4.dp), size = 16.dp, desc = "별표")
                 Text(
                     buildAnnotatedString {
-                        if (row.starred) append("★ ")
                         append(name.ifEmpty { "(이름 없음)" })
                         if (summary.isNotEmpty()) withStyle(SpanStyle(fontSize = 12.sp, fontWeight = FontWeight.Normal)) { append("  → $summary") }
                     },
@@ -234,7 +237,10 @@ private fun MessageRowCard(row: MessageRow, today: LocalDate, modifier: Modifier
                     row.title.ifBlank { "(제목 없음)" }, color = ink, fontWeight = weight, fontSize = 14.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
-                if (fileCount > 0) Text("  📎$fileCount", color = ink, fontSize = 13.sp)
+                if (fileCount > 0) {
+                    Ic(R.drawable.ic_attach, ink, Modifier.padding(start = 6.dp), size = 15.dp, desc = "첨부")
+                    Text("$fileCount", color = ink, fontSize = 13.sp)
+                }
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)

@@ -9,7 +9,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +26,12 @@ import com.yoshi0311.cooler.data.net.ConnState
 /** 쿨메신저 머리띠 파랑. 다크 테마에서도 그대로 쓴다 */
 val HeaderBlue = Color(0xFF4A9FDC)
 val HeaderBlueDeep = Color(0xFF2E86C9)
+val StarYellow = Color(0xFFF2B01E)
+
+/** 전화·문자 앱을 연다(tel: 은 번호만 채워 주고 걸지는 않는다 — 권한이 필요 없다) */
+fun android.content.Context.openUri(uri: String) {
+    runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri))) }
+}
 
 const val NEXT_STEP = "다음 단계에서 됩니다"
 
@@ -41,6 +51,12 @@ fun ConnState.sentence(): String = when (this) {
     ConnState.NoPc -> "중계 서버에는 연결됐지만 PC가 꺼져 있습니다(쿨패스가 돌고 있는지 확인해 주세요)."
     ConnState.Ready -> "PC와 연결되어 있습니다."
     ConnState.Retrying -> "연결이 끊겨 다시 시도하는 중입니다."
+}
+
+/** 벡터 아이콘 하나 */
+@Composable
+fun Ic(id: Int, tint: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, desc: String? = null) {
+    Icon(painterResource(id), contentDescription = desc, tint = tint, modifier = modifier.size(size))
 }
 
 @Composable

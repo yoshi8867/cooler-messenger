@@ -29,6 +29,7 @@ BATCH_BYTES = 200_000           # 한 봉투 알맹이 크기 한도(중계 서�
 TEXT_MAX = 60_000               # 쪽지 한 통 본문 한도(넘으면 자르고 표시)
 FIRST_SYNC = 200                # 처음 연결한 폰에 주는 최근 쪽지 수
 POLL = 2.0                      # 새 쪽지 확인 간격(초)
+AWAKE = 300                     # 중계 서버 /health 를 두드리는 간격(초). Render 무료는 15분 조용하면 잠든다
 QUOTE_MAX = 3000                # 전달할 때 붙이는 원문 길이 한도
 
 
@@ -100,9 +101,11 @@ class Bridge:
         self.conn = db.connect(self.db_path)
         self.last_key = db.max_key(self.conn)
         watcher = asyncio.create_task(self._watch())
+        awake = None
         delay = 2
         try:
             async with aiohttp.ClientSession() as session:
+                awake = asyncio.create_task(self._keep_awake(session))
                 while not self.stop.is_set():
                     try:
                         async with session.ws_connect(self._ws_url(), heartbeat=25,
@@ -124,7 +127,20 @@ class Bridge:
                     delay = min(delay * 2, 60)
         finally:
             watcher.cancel()
+            if awake:
+                awake.cancel()
             self.conn.close()
+
+    async def _keep_awake(self, session):
+        """중계 서버가 잠들지 않게 /health 를 주기적으로 두드린다(PC 가 켜져 있는 동안만 깨어 있으면 된다).
+        실패는 조용히 — 다시 붙는 것은 run 의 몫이다."""
+        while True:
+            try:
+                async with session.get(self.url + "/health", timeout=aiohttp.ClientTimeout(total=60)):
+                    pass
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+                pass
+            await asyncio.sleep(AWAKE)
 
     async def _say(self, obj):
         ws = self.ws

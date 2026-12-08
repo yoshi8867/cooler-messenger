@@ -25,6 +25,7 @@ plugins {
 android {
     namespace = "com.yoshi0311.cooler"
     compileSdk = 36
+    sourceSets["main"].assets.srcDir("../docs/prompts")   // 설정 화면의 「zip 구성 요령 복사」가 읽는다
 
     defaultConfig {
         applicationId = "com.yoshi0311.cooler"

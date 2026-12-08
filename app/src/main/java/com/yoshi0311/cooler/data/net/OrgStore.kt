@@ -42,6 +42,11 @@ class OrgStore @Inject constructor(@ApplicationContext ctx: Context, private val
         withContext(Dispatchers.IO) { runCatching { file.writeText(frame.toString()) } }
     }
 
+    /** 조직도 화면을 마지막으로 보던 자리(첫 줄 번호, 그 줄이 밀린 만큼). 앱을 닫았다 열어도 남는다 */
+    var scroll: Pair<Int, Int>
+        get() = p.getInt(SCROLL_INDEX, 0) to p.getInt(SCROLL_OFFSET, 0)
+        set(v) = p.edit().putInt(SCROLL_INDEX, v.first).putInt(SCROLL_OFFSET, v.second).apply()
+
     fun toggleCollapsed(path: String) = flip(_collapsed, COLLAPSED, path)
     fun toggleFavorite(id: String) = flip(_favorites, FAVORITES, id)
 
@@ -67,5 +72,7 @@ class OrgStore @Inject constructor(@ApplicationContext ctx: Context, private val
     private companion object {
         const val COLLAPSED = "org_collapsed"
         const val FAVORITES = "org_favorites"
+        const val SCROLL_INDEX = "org_scroll_index"
+        const val SCROLL_OFFSET = "org_scroll_offset"
     }
 }

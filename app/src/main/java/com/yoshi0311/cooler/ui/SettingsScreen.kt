@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.clickable
+import com.yoshi0311.cooler.data.PendingContact
 import com.yoshi0311.cooler.data.net.ConnState
 
 @Composable
@@ -43,6 +45,13 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
     var link by remember { mutableStateOf("") }
     var askClear by remember { mutableStateOf(false) }
     var askUnpair by remember { mutableStateOf(false) }
+    val phones by vm.contactInfo.collectAsStateWithLifecycle()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val pending by vm.contactPending.collectAsStateWithLifecycle()
+    val prefix by vm.extPrefix.collectAsStateWithLifecycle()
+    var asking by remember { mutableStateOf<PendingContact?>(null) }
+    var askClearContacts by remember { mutableStateOf(false) }
+    val pickZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.importContacts(uri) }
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     val keepAlive by vm.keepAlive.collectAsStateWithLifecycle()
     val showTitle by vm.showTitle.collectAsStateWithLifecycle()
@@ -81,6 +90,32 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
             OutlinedButton(onClick = { askUnpair = true }, enabled = url != null) { Text("연결 끊기(짝 풀기)") }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Section("교사 연락처")
+            Text("성명·개인 연락처·내선번호·업무분장이 든 CSV를 묶은 zip에서 읽어, 조직도의 같은 이름에 붙입니다(「로그」 앱이 내보낸 zip도 됩니다). 이름이 같은 사람이 여럿이면 아래에서 직접 고릅니다. 이 폰 안에만 둡니다.", color = sub, fontSize = 13.sp)
+            Text("등록 ${phones.size}명" + if (pending.isEmpty()) "" else " · 확인 필요 ${pending.size}명", color = MaterialTheme.colorScheme.onSurface)
+            pending.forEach { c ->
+                Text(
+                    "${c.name}  ${c.summary}  — 누구인지 고르기 ›", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp,
+                    modifier = Modifier.fillMaxWidth().clickable { asking = c }.padding(vertical = 6.dp),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { pickZip.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) { Text("zip에서 가져오기") }
+                OutlinedButton(onClick = { askClearContacts = true }, enabled = phones.isNotEmpty() || pending.isNotEmpty()) { Text("모두 지우기") }
+            }
+            // zip 을 어떻게 만드는지 AI 에게 줄 글. 원본은 docs/prompts/contacts-zip.md (assets 로 함께 묶인다)
+            OutlinedButton(onClick = {
+                val text = ctx.assets.open("contacts-zip.md").bufferedReader().use { it.readText() }
+                ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("zip 구성 요령", text))
+                vm.notify("복사했습니다. AI에게 붙여 넣고 교직원 명단을 함께 주세요")
+            }) { Text("zip 구성 요령 복사 (AI에게 줄 글)") }
+            OutlinedTextField(
+                value = prefix, onValueChange = { vm.setExtPrefix(it.take(20)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                label = { Text("내선 앞 번호 (학교 공통)") }, placeholder = { Text("예: 02-000-0") },
+                supportingText = { Text("이 번호 뒤에 내선번호를 붙여 직통으로 겁니다.") },
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Section("저장된 메시지")
             Text("폰에 ${total}통이 저장되어 있습니다.", color = MaterialTheme.colorScheme.onSurface)
             OutlinedButton(onClick = { askClear = true }, enabled = total > 0) { Text("모두 지우기") }
@@ -94,6 +129,34 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
             text = { Text("폰에 저장된 메시지 ${total}통과 읽음·별표 표시를 지웁니다. PC의 쿨메신저에 있는 메시지는 지워지지 않으며, 다시 연결하면 최근 것을 새로 받습니다.") },
             confirmButton = { TextButton(onClick = { askClear = false; vm.clearAll() }) { Text("지우기") } },
             dismissButton = { TextButton(onClick = { askClear = false }) { Text("취소") } },
+        )
+    }
+    asking?.let { c ->
+        AlertDialog(
+            onDismissRequest = { asking = null },
+            title = { Text("${c.name}  ${c.summary}") },
+            text = {
+                Column {
+                    Text("누구 것인가요?", color = sub, fontSize = 13.sp)
+                    vm.contactCandidates(c.name).forEach { p ->
+                        Text(
+                            listOf(p.dept, p.role, p.tail).filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { p.name },
+                            modifier = Modifier.fillMaxWidth().clickable { vm.resolveContact(c, p); asking = null }.padding(vertical = 12.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.resolveContact(c, null); asking = null }) { Text("버리기") } },
+            dismissButton = { TextButton(onClick = { asking = null }) { Text("나중에") } },
+        )
+    }
+    if (askClearContacts) {
+        AlertDialog(
+            onDismissRequest = { askClearContacts = false },
+            title = { Text("연락처를 모두 지울까요?") },
+            text = { Text("등록한 연락처 ${phones.size}명과 확인 필요 ${pending.size}명을 이 폰에서 지웁니다. 내선 앞 번호는 남습니다.") },
+            confirmButton = { TextButton(onClick = { askClearContacts = false; vm.clearContacts() }) { Text("지우기") } },
+            dismissButton = { TextButton(onClick = { askClearContacts = false }) { Text("취소") } },
         )
     }
     if (askUnpair) {
