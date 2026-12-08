@@ -30,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -43,7 +45,12 @@ import com.yoshi0311.cooler.R
 import com.yoshi0311.cooler.data.MessageEntity
 import com.yoshi0311.cooler.data.nameOf
 import com.yoshi0311.cooler.data.namesOf
+import com.yoshi0311.cooler.data.net.Fetch
+import com.yoshi0311.cooler.data.net.FileFetcher
+import com.yoshi0311.cooler.data.net.FileInfo
 import com.yoshi0311.cooler.data.net.MessageSync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import com.yoshi0311.cooler.data.net.Person
 import com.yoshi0311.cooler.data.net.filesOf
 import com.yoshi0311.cooler.data.roleOf
@@ -58,6 +65,8 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
     val m by flow.collectAsStateWithLifecycle(initialValue = null)
     LaunchedEffect(box, key) { vm.markRead(box, key) }
     val ctx = LocalContext.current
+    val fetches by vm.fetches.collectAsStateWithLifecycle()
+    var askFile by remember { mutableStateOf<Pair<Int, FileInfo>?>(null) }   // 이동통신망에서 받을지 묻는 중
 
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         HeaderBar {
@@ -69,7 +78,7 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
             )
         }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            m?.let { MessageBody(it) { who = vm.personOf(it.sender) } }
+            m?.let { MessageBody(it, fetches, onFile = { i, f -> if (vm.tapFile(box, key, i, f.size)) askFile = i to f }) { who = vm.personOf(it.sender) } }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceAround) {
@@ -96,13 +105,22 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
             }
         }
     }
+    askFile?.let { (i, f) ->
+        AlertDialog(
+            onDismissRequest = { askFile = null },
+            title = { Text("이동통신망으로 받을까요?") },
+            text = { Text(f.name + "  " + sizeLabel(f.size).ifEmpty { "(용량 모름)" } + "\n와이파이가 아니라서 데이터 요금이 나갈 수 있습니다.") },
+            confirmButton = { TextButton(onClick = { askFile = null; vm.tapFile(box, key, i, f.size, sure = true) }) { Text("받기") } },
+            dismissButton = { TextButton(onClick = { askFile = null }) { Text("취소") } },
+        )
+    }
     who?.let { p ->
         PersonSheet(p, p.id in favorites, vm.phoneOf(p), vm.directOf(p), vm.extOf(p), vm.dutyOf(p), onDismiss = { who = null }, onWrite = onWrite, onHistory = onHistory, onFavorite = { vm.toggleOrgFavorite(p.id) })
     }
 }
 
 @Composable
-private fun MessageBody(m: MessageEntity, onSender: () -> Unit) {
+private fun MessageBody(m: MessageEntity, fetches: Map<String, Fetch>, onFile: (Int, FileInfo) -> Unit, onSender: () -> Unit) {
     val sent = m.box == MessageSync.SENT
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     val line = MaterialTheme.colorScheme.outline
@@ -146,19 +164,32 @@ private fun MessageBody(m: MessageEntity, onSender: () -> Unit) {
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp).clickable { runCatching { uri.openUri(m.link.trim()) } },
         )
     }
-    files.forEach { f ->
+    files.forEachIndexed { i, f ->
+        // 줄을 누르면: 받기 → (받는 중이면) 취소 → (다 받았으면) 열기
+        val st = fetches[FileFetcher.id(m.box, m.key, i)]
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).border(1.dp, line, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 9.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).border(1.dp, line, RoundedCornerShape(8.dp)).clickable { onFile(i, f) }.padding(horizontal = 10.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // 이름이 두 줄이 되어도 아이콘·용량·받기가 글 덩어리의 한가운데에 오게: 줄 높이를 글자에 맞추고 위아래를 똑같이 둔다
+            val even = TextStyle(lineHeight = 19.sp, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None))
             Ic(R.drawable.ic_attach, sub, size = 17.dp)
-            Text(" " + f.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(6.dp))
+            Text(f.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, style = even, modifier = Modifier.weight(1f))
             val size = sizeLabel(f.size)
-            if (size.isNotEmpty()) Text(size, color = sub, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
+            if (size.isNotEmpty()) Text(size, color = sub, fontSize = 12.sp, style = even, modifier = Modifier.padding(start = 6.dp))
             Spacer(Modifier.width(8.dp))
-            // 다음 단계에서 살아난다 — 지금은 흐리게만
-            Text("메일로 받기", color = sub.copy(alpha = 0.5f), fontSize = 12.sp)
+            Text(
+                when (st) {
+                    is Fetch.Running -> (if (st.size > 0) "${st.got * 100 / st.size}%" else "받는 중…") + " · 취소"
+                    is Fetch.Done -> "열기"
+                    is Fetch.Failed -> "다시 받기"
+                    null -> "받기"
+                },
+                color = HeaderBlueDeep, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, style = even,
+            )
         }
+        if (st is Fetch.Failed) Text(st.why, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
     }
     Spacer(Modifier.height(16.dp))
 }

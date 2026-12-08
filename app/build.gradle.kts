@@ -33,6 +33,8 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
+        // ONNX Runtime 이 ABI 마다 20MB 남짓이라 폰(arm64)과 에뮬레이터(x86_64)만 넣는다
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
 
         testInstrumentationRunner = "com.yoshi0311.cooler.HiltTestRunner"
         vectorDrawables {
@@ -116,6 +118,9 @@ dependencies {
 
     // Network (아직 쓰는 코드 없음)
     implementation(libs.okhttp)
+
+    // 뜻으로 찾기: 임베딩 모델을 폰에서 돌린다(모델 파일은 APK 에 없다 — tools/rag_model.py)
+    implementation(libs.onnxruntime.android)
 
     // Navigation
     implementation(libs.androidx.navigation3.ui)

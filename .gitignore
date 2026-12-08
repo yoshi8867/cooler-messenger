@@ -16,3 +16,5 @@
 local.properties
 tools/.fake_pc_key
 __pycache__/
+tools/fake_files/
+tools/rag_model/

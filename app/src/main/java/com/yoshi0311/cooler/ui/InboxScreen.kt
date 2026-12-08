@@ -138,6 +138,12 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
                 }
             }
         }
+        if (q.scope == MEANING) {
+            val left by vm.ragLeft.collectAsStateWithLifecycle()
+            LaunchedEffect(Unit) { vm.ragKick() }
+            val note = if (!vm.ragReady) "뜻으로 찾기 모델이 폰에 없습니다 — PC에서 tools/rag_model.py push" else if (left > 0) "메시지를 읽어 두는 중 — ${left}통 남음 (그동안은 일부만 찾습니다)" else ""
+            if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp))
+        }
         SearchBar(q, onScope = { vm.query.value = q.copy(scope = it) }, onText = { vm.query.value = q.copy(text = it) }, onWrite = onWrite)
     }
 }
@@ -284,7 +290,7 @@ private fun SearchBar(q: InboxQuery, onScope: (Int) -> Unit, onText: (String) ->
                         Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Box(Modifier.weight(1f)) {
-                            if (q.text.isEmpty()) Text("메시지 검색", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
+                            if (q.text.isEmpty()) Text(if (q.scope == MEANING) "예: 시험 감독 언제까지 바꿀 수 있지" else "메시지 검색", maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
                             inner()
                         }
                         if (q.text.isNotEmpty()) {

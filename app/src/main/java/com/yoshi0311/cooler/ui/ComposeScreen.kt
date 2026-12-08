@@ -78,6 +78,7 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
     // 받는사람이 아직 없으면 받는사람 칸부터
     val bodyFocus = remember { FocusRequester() }
     val toFocus = remember { FocusRequester() }
+    val titleFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { (if (!reply && d.tos.isEmpty()) toFocus else bodyFocus).requestFocus() } }
     val groups by vm.orgGroups.collectAsStateWithLifecycle()
     val everyone = remember(groups) { groups.flatMap { it.people }.distinctBy { it.id } }
@@ -97,11 +98,12 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
             Ic(R.drawable.ic_close, Color.White, Modifier.clickable(onClick = onBack).padding(10.dp), desc = "닫기")
             HeaderTitle(when (d.mode) { Draft.REPLY -> "메시지 회신"; Draft.FORWARD -> "메시지 전달"; else -> "메시지 전송" })
         }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            LabeledRow("제 목") {
+        // 칸 바깥(여백·빈 자리)을 눌러도 그 줄의 입력칸으로 간다 — 줄마다 따로 받고, 나머지 빈 곳은 본문
+        Column(Modifier.weight(1f).fillMaxWidth().clickable(interactionSource = null, indication = null) { bodyFocus.requestFocus() }.verticalScroll(rememberScrollState())) {
+            LabeledRow("제 목", onClick = { titleFocus.requestFocus() }) {
                 BasicTextField(
                     value = d.title, onValueChange = { v -> vm.editDraft { it.copy(title = v.replace("\n", " ").take(TITLE_MAX)) } },
-                    singleLine = true, textStyle = field, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), modifier = Modifier.weight(1f),
+                    singleLine = true, textStyle = field, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), modifier = Modifier.weight(1f).focusRequester(titleFocus),
                 )
                 Text("${d.title.length}/$TITLE_MAX", color = sub, fontSize = 12.sp)
             }
@@ -181,8 +183,10 @@ private fun PeopleRow(label: String, people: List<Person>, everyone: List<Person
         if (t.isEmpty()) emptyList() else everyone.filter { e -> people.none { it.id == e.id } && hangulMatch(e.name, t) }.take(8)
     }
     val add = { p: Person -> onAdd(p); q = "" }
+    val own = remember { FocusRequester() }
+    val fr = focus ?: own
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clickable(interactionSource = null, indication = null) { fr.requestFocus() }.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = sub, fontSize = 13.sp, modifier = Modifier.width(64.dp))
             FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 people.forEach { p ->
@@ -199,7 +203,7 @@ private fun PeopleRow(label: String, people: List<Person>, everyone: List<Person
                     textStyle = TextStyle(color = ink, fontSize = 15.sp), cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { found.singleOrNull()?.let(add) }),      // 한 명만 남았으면 엔터로 넣는다
-                    modifier = Modifier.width(110.dp).padding(vertical = 5.dp).then(if (focus != null) Modifier.focusRequester(focus) else Modifier),
+                    modifier = Modifier.width(110.dp).padding(vertical = 5.dp).focusRequester(fr),
                     decorationBox = { inner ->
                         Box { if (q.isEmpty()) Text("이름 · 초성", color = sub.copy(alpha = 0.6f), fontSize = 15.sp); inner() }
                     },
@@ -229,7 +233,7 @@ private fun PeopleRow(label: String, people: List<Person>, everyone: List<Person
 
 @Composable
 private fun LabeledRow(label: String, onClick: (() -> Unit)? = null, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)) {
+    Column(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(interactionSource = null, indication = null, onClick = onClick) else Modifier)) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.width(64.dp))
             content()

@@ -9,10 +9,17 @@ import com.yoshi0311.cooler.data.PendingContact
 import com.yoshi0311.cooler.data.MessageEntity
 import com.yoshi0311.cooler.data.MessageRow
 import com.yoshi0311.cooler.data.PairSettings
+import com.yoshi0311.cooler.data.Rag
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import com.yoshi0311.cooler.data.likeEscape
 import com.yoshi0311.cooler.data.nameOf
 import com.yoshi0311.cooler.data.roleOf
 import com.yoshi0311.cooler.data.net.ConnState
+import com.yoshi0311.cooler.data.net.Fetch
+import com.yoshi0311.cooler.data.net.FileFetcher
 import com.yoshi0311.cooler.data.net.Connection
 import com.yoshi0311.cooler.data.net.MessageSync
 import com.yoshi0311.cooler.data.net.Notifier
@@ -51,7 +58,9 @@ data class Draft(
 data class InboxQuery(val box: String = MessageSync.RECV, val filter: Int = 0, val scope: Int = 0, val text: String = "")
 
 val FILTERS = listOf("전체 메시지", "안 읽음", "첨부 있음", "별표")
-val SCOPES = listOf("내용", "제목", "보낸사람")
+val SCOPES = listOf("내용", "제목", "보낸사람", "뜻으로")
+/** SCOPES 의 「뜻으로」: 글자가 아니라 뜻이 가까운 메시지를 찾는다([Rag]) */
+const val MEANING = 3
 
 /** 화면 전체가 함께 쓰는 상태(액티비티에 하나) */
 @HiltViewModel
@@ -63,6 +72,8 @@ class AppViewModel @Inject constructor(
     private val org: OrgStore,
     private val notifier: Notifier,
     private val contacts: ContactStore,
+    private val fetcher: FileFetcher,
+    private val rag: Rag,
 ) : ViewModel() {
     val state: StateFlow<ConnState> = conn.state
     val serverUrl: StateFlow<String?> = pair.url
@@ -80,8 +91,21 @@ class AppViewModel @Inject constructor(
     /** null 은 아직 읽는 중 */
     @OptIn(ExperimentalCoroutinesApi::class)
     val rows: StateFlow<List<MessageRow>?> = query
-        .flatMapLatest { q -> dao.rows(q.box, q.filter, q.scope, likeEscape(q.text)) }
+        .flatMapLatest { q ->
+            if (q.scope != MEANING || q.text.isBlank()) dao.rows(q.box, q.filter, q.scope, likeEscape(q.text))
+            else flow {
+                delay(500)                                      // 치는 동안은 기다린다
+                val keys = runCatching { rag.search(q.box, q.text) }.getOrDefault(emptyList())
+                val rank = keys.withIndex().associate { it.value to it.index }
+                emitAll(dao.rowsOf(q.box, keys).map { rows -> rows.sortedBy { rank[it.key] } })     // 가까운 것부터(거르기는 무시)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** 뜻으로 찾기: 모델이 폰에 있는가, 아직 벡터로 못 바꾼 통 수 */
+    val ragReady: Boolean get() = rag.ready
+    val ragLeft = rag.left
+    fun ragKick() = rag.kick()
 
     val refreshing = MutableStateFlow(false)
     val loadingOlder = MutableStateFlow(false)
@@ -197,6 +221,26 @@ class AppViewModel @Inject constructor(
     fun extOf(p: Person): String = contactInfo.value[p.id]?.ext.orEmpty().ifBlank { p.ext }
     fun dutyOf(p: Person): String = contactInfo.value[p.id]?.duty.orEmpty()
     fun directOf(p: Person): String = if (extOf(p).isBlank() || extPrefix.value.isBlank()) "" else extPrefix.value.trim() + extOf(p)
+
+    /** 첨부 받기 상태. 열쇠는 [FileFetcher.id] */
+    val fetches = fetcher.states
+
+    /**
+     * 첨부 줄을 눌렀다: 받는 중이면 취소, 받아 둔 것이면 열기, 아니면 받기(이어받기).
+     * true 를 돌려주면 이동통신망이라 먼저 물어봐야 한다 — 그러라고 하면 sure = true 로 다시 부른다.
+     */
+    fun tapFile(box: String, key: Long, i: Int, size: Long?, sure: Boolean = false): Boolean {
+        val id = FileFetcher.id(box, key, i)
+        when (fetches.value[id]) {
+            is Fetch.Running -> fetcher.cancel(id)
+            is Fetch.Done -> fetcher.open(id)?.let(::notify)
+            else -> {
+                if (!sure && (size == null || size > 1_000_000) && fetcher.metered()) return true
+                fetcher.start(box, key, i)
+            }
+        }
+        return false
+    }
 
     /** 조직도 새로 받기. quiet 는 화면이 알아서 부르는 것(1분마다) — 돌림 표시도 실패 안내도 없다 */
     fun refreshOrg(quiet: Boolean) {

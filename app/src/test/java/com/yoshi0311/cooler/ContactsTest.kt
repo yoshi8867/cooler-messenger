@@ -6,6 +6,7 @@ import com.yoshi0311.cooler.data.matchContacts
 import com.yoshi0311.cooler.data.parseCsv
 import com.yoshi0311.cooler.data.readContactsZip
 import com.yoshi0311.cooler.data.net.Person
+import com.yoshi0311.cooler.data.net.safeFileName
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -39,6 +40,12 @@ class ContactsTest {
         assertEquals(mapOf("홍길동|수학" to PendingContact("홍길동", "010-1")), m.attached)      // 같은 사람이 두 묶음에 나온 것은 한 명
         assertEquals(listOf(PendingContact("김민수", "010-2"), PendingContact("이영희", "010-4"), PendingContact("이영희", "010-5")), m.pending)
         assertEquals(1, m.skipped)
+    }
+
+    @Test fun file_name_from_pc_is_not_trusted() {
+        assertEquals("감독표.hwp", safeFileName("감독표.hwp"))
+        assertEquals("b_c.txt", safeFileName("..\\..\\a/b:c.txt"))
+        assertEquals("첨부", safeFileName("../"))
     }
 
     @Test fun ext_and_duty_columns_and_blank_keeps_old() {

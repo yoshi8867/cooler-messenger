@@ -9,12 +9,16 @@
   python -X utf8 tools/fake_pc.py --url https://….onrender.com
   python -X utf8 tools/fake_pc.py --allow 테스트장기호  # 발송 잠금 재현
   python -X utf8 tools/fake_pc.py --every 30          # 30초마다 새 쪽지 (알림 시험)
+  python -X utf8 tools/fake_pc.py --once 5            # 5초 뒤 첨부 달린 쪽지를 한 번 민다. tools/fake_files/ 의 파일도 첨부로 나간다
   python -X utf8 tools/fake_pc.py --selftest          # 중계 서버·가짜 폰까지 띄워 한 바퀴 돌려 본다
 
 에뮬레이터·USB 폰에서 127.0.0.1 로 붙으려면:  adb reverse tcp:8787 tcp:8787
 """
 import argparse
 import asyncio
+import base64
+import functools
+import hashlib
 import collections
 import datetime as dt
 import json
@@ -33,6 +37,22 @@ import wire  # noqa: E402
 
 KEY_FILE = os.path.join(HERE, ".fake_pc_key")       # 깃에 올리지 않는다. 지우면 새 열쇠(다시 짝짓기)
 BATCH, FIRST_SYNC, TS_WINDOW_MS = 30, 200, 120_000
+FILE_PART, FILE_MAX = 192 * 1024, 50 * 1024 * 1024       # 첨부 한 조각(원본 바이트), 상한
+NOTE = ("쿨러메신저 가짜 첨부입니다.\n폰에서 이 글이 열리면 받기·검증·저장이 된 것입니다.\n" * 40).encode("utf-8")
+SAMPLE_FILES = [{"name": "안내문.txt", "size": len(NOTE)}, {"name": "연수자료_5MB.zip", "size": 5_000_000}]
+FILES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_files")   # 깃에 올리지 않는다
+if os.path.isdir(FILES_DIR):                             # 여기 넣어 둔 진짜 파일도 첨부로 내준다
+    SAMPLE_FILES += [{"name": n, "size": os.path.getsize(os.path.join(FILES_DIR, n))} for n in sorted(os.listdir(FILES_DIR))]
+
+
+@functools.lru_cache(maxsize=8)
+def fake_bytes(key, i, name, size):
+    """가짜 첨부의 내용. 같은 첨부는 언제나 같은 바이트(이어받기·검증을 시험하려고)."""
+    if os.path.isfile(os.path.join(FILES_DIR, name)):
+        return open(os.path.join(FILES_DIR, name), "rb").read()
+    if name.endswith(".txt"):
+        return NOTE
+    return random.Random(key * 10 + i).randbytes(300_000 if size is None else size)
 DAYS = "월화수목금토일"
 
 # ── 표본 자료 ───────────────────────────────────────────────────────
@@ -61,6 +81,23 @@ BODIES = ["안녕하세요.\n\n표제의 건 안내드립니다. 첨부(또는 �
           "수고 많으십니다.\n\n1. 대상: 전 교직원\n2. 기한: 이번 주 금요일 16:30\n3. 방법: 업무포털 > 자료집계\n\n"
           "※ 기한 내 미제출 시 개별 연락드리겠습니다.\n\n문의: 내선 722",
           "확인했습니다. 감사합니다 :)"]
+# 제목에 맞는 본문(뜻으로 찾기 시험용) — 묻고 답할 날짜·장소·기한이 들어 있다
+FACTS = {
+    "2학기 2차 지필평가 감독표 안내": "2학기 2차 지필평가(기말고사) 감독표를 붙임과 같이 안내드립니다.\n\n- 고사 기간: 12월 14일(월) ~ 12월 17일(목)\n- 감독 교체를 원하시면 12월 10일(목) 16:30까지 교무기획부로 알려 주세요. 그 뒤에는 바꿀 수 없습니다.\n- 부감독은 고사 시작 10분 전까지 입실해 주세요.",
+    "교직원 회의 자료": "12월 교직원 회의는 12월 9일(수) 15:40 시청각실에서 합니다. 안건은 겨울방학 일정과 내년도 업무분장 희망 조사입니다. 자료는 회의 전에 읽어 와 주세요.",
+    "생활기록부 점검 일정": "생활기록부 1차 점검 일정입니다.\n\n- 교과 세부능력 및 특기사항 입력 마감: 12월 23일(수)\n- 학년별 교차 점검: 12월 28일 ~ 30일\n- 오탈자와 금지어(대회명, 기관명)를 꼭 확인해 주세요.",
+    "방과후 수강 신청 결과": "겨울방학 방과후학교 수강 신청 결과를 알려 드립니다. 신청자가 5명에 못 미친 「물리 심화」와 「일본어 회화」 두 강좌는 폐강합니다. 수강료 환불은 행정실에서 다음 주에 처리합니다.",
+    "정보 교과 협의회": "정보 교과 협의회를 12월 11일(금) 7교시에 2층 정보실에서 엽니다. 내년 교과서 선정과 실습실 PC 교체 예산을 의논합니다.",
+    "급식 수요 조사": "겨울방학 중 급식 수요 조사를 합니다. 방학 중 출근하시는 날 점심을 드실 분은 12월 15일까지 영양실로 날짜를 알려 주세요. 식비는 한 끼 5,200원이며 급여에서 뺍니다.",
+    "연수 이수 현황 제출 요청": "올해 법정 의무 연수 이수 현황을 모읍니다. 원격 연수 이수증(PDF)을 12월 18일까지 교육연구부 공유 폴더에 올려 주세요. 아동학대 예방, 청렴, 개인정보 보호 세 가지는 빠지면 안 됩니다.",
+    "시간표 변경 알림": "내일(목) 시간표가 바뀝니다. 2학년 3반 3교시 수학과 5교시 체육을 맞바꿉니다. 출장으로 인한 수업 교환이니 해당 선생님은 확인 부탁드립니다.",
+    "학부모 상담 주간 운영": "2학기 학부모 상담 주간을 12월 1일 ~ 12월 5일에 운영합니다. 대면·전화 가운데 학부모가 고른 방법으로 하며, 상담 기록은 나이스에 12월 12일까지 남겨 주세요.",
+    "교실 난방 점검": "난방기 점검 업체가 12월 8일(화) 오후에 옵니다. 3층 교실부터 차례로 보며, 온풍기가 고장 났거나 소리가 나는 교실은 행정실 내선 705로 미리 알려 주세요.",
+    "수행평가 계획서 제출": "2학기 수행평가 채점 기준과 계획서를 12월 4일까지 평가 담당에게 내 주세요. 영역별 배점과 기본 점수가 학업성적관리규정과 맞는지 확인 바랍니다.",
+    "동아리 발표회 리허설": "동아리 발표회(축제) 리허설을 12월 22일(화) 5~6교시에 강당에서 합니다. 무대에 서는 동아리는 음원을 전날까지 방송반에 내 주세요. 순서는 밴드부, 댄스부, 연극부입니다.",
+    "PC실 사용 예약": "컴퓨터실(PC실)은 공유 문서의 예약표에 학급과 교시를 적으면 쓸 수 있습니다. 수업 전날까지 적어 주시고, 쓰신 뒤에는 전원을 끄고 열쇠를 정보부에 돌려주세요.",
+    "출장 복명서 양식": "출장을 다녀오신 뒤에는 5일 안에 복명서를 내야 합니다. 양식은 붙임 파일이며, 영수증과 함께 행정실에 내 주세요. 관내 4시간 미만 출장은 복명서를 내지 않아도 됩니다.",
+}
 LONG = "\n\n".join(f"{i}. " + "회의 내용을 길게 적은 문단입니다. 스크롤과 줄바꿈을 확인하기 위한 글입니다. " * 4 for i in range(1, 25))
 
 
@@ -88,6 +125,10 @@ def make_boxes(now=None):
             m["cc"] = "오세훈"
         if rnd.random() < 0.2:
             m["files"] = [{"name": "감독표.hwp", "size": 48211}, {"name": "붙임2_명단.xlsx", "size": None}][:rnd.randint(1, 2)]
+        if i % 40 == 3:
+            m["files"] = SAMPLE_FILES
+        if i % 3 == 0:
+            m["text"] = FACTS[m["title"]]
         if i % 50 == 7:
             m["title"], m["text"] = "회의록 (긴 글)", LONG
         if i % 60 == 11:
@@ -156,9 +197,10 @@ class FakePc:
     async def push_new(self):
         """새 쪽지가 온 척."""
         name, role, _ = random.choice(PEOPLE)
-        m = {"key": self.recv[-1]["key"] + 1, "from": _who(name, role), "title": random.choice(TITLES),
+        # 번호는 시각에서 뽑는다 — 가짜 PC 를 다시 띄워도 폰이 이미 가진 번호와 겹치지 않게
+        m = {"key": max(self.recv[-1]["key"] + 1, int(time.time()) - 1_700_000_000), "from": _who(name, role), "title": random.choice(TITLES),
              "text": random.choice(BODIES), "cut": False, "at": _at(dt.datetime.now()),
-             "to": "", "cc": "", "link": "", "files": []}
+             "to": "", "cc": "", "link": "", "files": SAMPLE_FILES}       # 민 쪽지에는 늘 첨부(받기 시험용)
         self.recv.append(m)
         await self._say({"t": "msg", "m": m})
         self.log(f"새 쪽지 밀기: {m['key']} {name} — {m['title']}")
@@ -188,7 +230,8 @@ class FakePc:
         except (ValueError, KeyError) as e:
             ans = {"t": "err", "why": str(e)}
         ans["re"] = rid
-        self.seen[rid] = ans
+        if kind != "file_get":                               # 조각은 기억해 두지 않는다(메모리)
+            self.seen[rid] = ans
         self.log(f"요청 {kind} → {ans['t']}" + (f" ({ans['why']})" if ans["t"] == "err" else ""))
         await self._say(ans)
 
@@ -248,6 +291,31 @@ class FakePc:
         if m is None:
             raise ValueError("그 쪽지를 찾지 못했습니다.")
         return m
+
+    def _file(self, req):
+        """요청이 가리키는 첨부 → (이름, 내용). 폰은 쪽지 번호와 순번만 말한다."""
+        src = self.sent if req.get("box") == "sent" else self.recv
+        m = next((m for m in src if m["key"] == int(req["key"])), None)
+        i = int(req["i"])
+        if m is None or not 0 <= i < len(m["files"]):
+            raise ValueError("그 첨부 파일을 찾지 못했습니다.")
+        f = m["files"][i]
+        data = fake_bytes(m["key"], i, f["name"], f["size"])
+        if len(data) > FILE_MAX:
+            raise ValueError("50MB가 넘는 파일은 보낼 수 없습니다.")
+        return f["name"], data
+
+    async def _do_file_info(self, req):
+        name, data = self._file(req)
+        return {"t": "file_info", "name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+    async def _do_file_get(self, req):
+        _, data = self._file(req)
+        off = int(req["off"])
+        if not 0 <= off < len(data):
+            raise ValueError("파일 위치가 맞지 않습니다.")
+        part = data[off:off + FILE_PART]
+        return {"t": "file_part", "off": off, "data": base64.b64encode(part).decode(), "end": off + len(part) >= len(data)}
 
     async def _do_send(self, req):
         tos, ccs = self._targets(req)
@@ -326,8 +394,22 @@ async def selftest():
         last = (await ask("history", box="sent", before=0, n=1))[0]["msgs"][0]
         assert last["from"].count(";") == 2 and last["cc"] == "테스트장기호", last
         assert "발송 잠금" in (await ask("send", tos=[{"to": "테스트장기호"}], ccs=[{"to": "박서연"}], body="b"))[0]["why"]
+        big = next(m["key"] for m in pc.recv if m["files"] is SAMPLE_FILES)
+        info = (await ask("file_info", box="recv", key=big, i=1))[0]
+        assert info["size"] == 5_000_000 and info["name"] == "연수자료_5MB.zip", info
+        got, parts = b"", 0
+        while len(got) < info["size"]:
+            p = (await ask("file_get", box="recv", key=big, i=1, off=len(got)))[0]
+            assert p["off"] == len(got), p["off"]
+            got += base64.b64decode(p["data"])
+            parts += 1
+        assert p["end"] and hashlib.sha256(got).hexdigest() == info["sha256"], "첨부 받기"
+        assert parts == 26, parts
+        assert (await ask("file_info", box="recv", key=with_file, i=1))[0]["t"] in ("file_info", "err")
+        assert (await ask("file_info", box="recv", key=big, i=9))[0]["t"] == "err", "없는 첨부"
+        assert (await ask("file_get", box="recv", key=big, i=1, off=5_000_000))[0]["t"] == "err", "끝을 넘은 위치"
         await pc.push_new()
-        assert (await recv())["m"]["key"] == keys[-1] + 1, "새 쪽지 밀기"
+        assert (await recv())["m"]["key"] > keys[-1], "새 쪽지 밀기"
         await ws.send_str(wire.seal(key, wire.PHONE, {"t": "org", "id": "q1", "ts": int(time.time() * 1000)}))
         assert (await recv())["t"] == "msgs", "같은 id → 전의 답"
     task.cancel()
@@ -348,6 +430,9 @@ async def _main(args):
     task = asyncio.create_task(pc.run())
 
     async def tick():
+        if args.once:
+            await asyncio.sleep(args.once)
+            await pc.push_new()
         while args.every:
             await asyncio.sleep(args.every)
             await pc.push_new()
@@ -362,6 +447,7 @@ if __name__ == "__main__":
     ap.add_argument("--url", default="http://127.0.0.1:8787")
     ap.add_argument("--allow", nargs="*", default=[])
     ap.add_argument("--every", type=float, default=0, help="N초마다 새 쪽지를 민다(엔터를 칠 수 없을 때)")
+    ap.add_argument("--once", type=float, default=0, help="N초 뒤에 새 쪽지를 한 번 민다(첨부 받기 시험)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     try:
