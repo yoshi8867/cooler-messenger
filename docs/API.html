@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>쿨러메신저 API 목록</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2330; --sub:#5b6677; --line:#dfe3ea; --accent:#1f6feb;
+          --ok:#1a7f4b; --warn:#b4540a; --chip:#eef2f8; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12151b; --card:#1b2029; --ink:#e7ebf2; --sub:#9aa5b5; --line:#2e3541; --accent:#6aa5ff;
+            --ok:#5fd397; --warn:#f0a35a; --chip:#252c38; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); line-height:1.65;
+         font-family:"Pretendard","Malgun Gothic","Apple SD Gothic Neo",sans-serif; font-size:15.5px; }
+  main { max-width:980px; margin:0 auto; padding:32px 20px 80px; }
+  h1 { font-size:28px; margin:0 0 4px; }
+  h2 { font-size:19px; margin:40px 0 8px; padding-top:18px; border-top:1px solid var(--line); }
+  p { margin:8px 0; }
+  .sub { color:var(--sub); }
+  code { background:var(--chip); padding:1px 6px; border-radius:5px; font-size:13.5px;
+         font-family:Consolas,"D2Coding",monospace; }
+  pre { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; overflow-x:auto;
+        font-family:Consolas,"D2Coding",monospace; font-size:13.5px; line-height:1.5; margin:10px 0; }
+  .tw { overflow-x:auto; margin:10px 0; border:1px solid var(--line); border-radius:10px; background:var(--card); }
+  table { width:100%; border-collapse:collapse; font-size:14.5px; }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { background:var(--chip); font-weight:600; white-space:nowrap; }
+  tr:last-child td { border-bottom:0; }
+  td:first-child { white-space:nowrap; }
+  .tag { display:inline-block; font-size:12.5px; font-weight:600; padding:1px 8px; border-radius:99px;
+         background:var(--chip); color:var(--sub); white-space:nowrap; }
+  .tag.ok { color:var(--ok); } .tag.warn { color:var(--warn); }
+  .flow { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:14px 0; font-size:14px; }
+  .flow span { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 12px; }
+  .flow i { color:var(--sub); font-style:normal; }
+</style>
+</head>
+<body>
+<main>
+<h1>쿨러메신저 API 목록</h1>
+<p class="sub">2026-12-08 · 기준 문서는 <code>docs/protocol.md</code>, 기준 구현은 PC 쪽 <code>bridge.py</code>·<code>wire.py</code>. 서로 다르면 코드가 맞다.</p>
+
+<div class="flow">
+  <span>폰 앱</span><i>⇄ 웹소켓 ⇄</i><span>중계 서버 (암호문만 건넴)</span><i>⇄ 웹소켓 ⇄</i><span>PC (bridge 또는 가짜 PC)</span>
+</div>
+<p>API는 두 겹이다. <b>중계 서버의 API</b>는 접속 주소 두 개가 전부이고, 실제 기능(쪽지·조직도·발송)은
+<b>폰과 PC가 암호문 안에서 주고받는 요청</b>이다. 중계 서버는 그 안을 읽지 못한다.</p>
+
+<h2>1. 중계 서버 <span class="sub">— <code>relay/server.py</code></span></h2>
+<div class="tw"><table>
+<tr><th>주소</th><th>방식</th><th>하는 일</th></tr>
+<tr><td><code>/health</code></td><td>GET</td><td><code>ok</code>를 돌려준다. Render 상태 확인용.</td></tr>
+<tr><td><code>/ws?room={방}&amp;role={pc|phone}</code></td><td>웹소켓</td>
+    <td>같은 방의 PC와 폰을 잇는다. <code>room</code>은 열쇠에서 뽑은 16진수 32자, 그 밖의 꼴은 400.
+        PC는 방마다 하나(새로 붙은 쪽이 이긴다), 폰은 4대까지(넘으면 429).</td></tr>
+</table></div>
+<div class="tw"><table>
+<tr><th>서버가 직접 하는 말 (암호문 아님)</th><th>받는 쪽</th><th>뜻</th></tr>
+<tr><td><code>{"sys":{"pc":true|false}}</code></td><td>폰</td><td>PC가 붙어 있는가. 붙을 때 한 번, 바뀔 때마다. false가 되면 기다리던 요청의 답은 오지 않는다.</td></tr>
+<tr><td><code>{"sys":{"phones":N}}</code></td><td>PC</td><td>붙어 있는 폰 수.</td></tr>
+</table></div>
+<p class="sub">한도: 프레임 512KB, 25초마다 ping. <code>{"n"</code>으로 시작하는 프레임(봉투)만 건네고 나머지는 버린다. 저장·로그 없음.</p>
+
+<h2>2. 봉투와 짝짓기</h2>
+<div class="tw"><table>
+<tr><th>항목</th><th>내용</th></tr>
+<tr><td>봉투</td><td><code>{"n":"난수 12바이트 base64","c":"암호문+인증표 base64"}</code> — AES-256-GCM. 덧붙임 인증값은 보낸 쪽 이름 <code>pc</code> 또는 <code>phone</code>.</td></tr>
+<tr><td>열쇠</td><td>무작위 32바이트. 암호 열쇠 = SHA-256(<code>"cooler-enc-v1"</code> + 열쇠), 방 번호 = SHA-256(<code>"cooler-room-v1"</code> + 열쇠)의 앞 32자.</td></tr>
+<tr><td>짝짓기 링크</td><td><code>cooler://pair?u=&lt;중계 서버 주소(URL 인코딩)&gt;&amp;k=&lt;열쇠 base64url&gt;</code> — 열면 앱이 주소와 열쇠를 저장한다.</td></tr>
+<tr><td>요청 공통</td><td>모든 요청에 <code>id</code>(한 번만 쓰는 무작위 글자)와 <code>ts</code>(밀리초 시각). PC는 2분 넘게 차이 나는 <code>ts</code>를 거절하고,
+    이미 본 <code>id</code>는 다시 실행하지 않고 전의 답을 준다. 답에는 <code>re</code> = 요청의 <code>id</code>.</td></tr>
+</table></div>
+
+<h2>3. 폰 → PC 요청</h2>
+<div class="tw"><table>
+<tr><th><code>t</code></th><th>넣는 것</th><th>답</th><th>진짜 PC</th></tr>
+<tr><td><code>hello</code></td><td><code>since</code>: 가진 받은 쪽지의 가장 큰 key (없으면 0)</td>
+    <td><code>msgs</code> 한 개 이상. since가 0이면 최근 200통. 마지막 프레임에 <code>max</code></td><td><span class="tag ok">있음</span></td></tr>
+<tr><td><code>history</code></td><td><code>box</code>: <code>recv</code>/<code>sent</code> · <code>before</code>: 이 key보다 옛것(sent는 0이면 최신부터) · <code>n</code>: 최대 100</td>
+    <td><code>msgs</code> 한 개 이상</td><td><span class="tag ok">있음</span></td></tr>
+<tr><td><code>org</code></td><td>–</td><td><code>org</code></td><td><span class="tag ok">있음</span></td></tr>
+<tr><td><code>send</code></td><td><code>to</code>(이름) · <code>dept</code>(바로 위 부서) · <code>title</code>(30자까지, 비어도 됨) · <code>body</code></td>
+    <td><code>sent</code></td><td><span class="tag ok">있음</span> <span class="sub">빈 제목은 미확인</span></td></tr>
+<tr><td><code>reply</code></td><td><code>key</code>(받은 쪽지) · <code>body</code> · <code>title</code>(없으면 "RE: 원제목")</td>
+    <td><code>sent</code></td><td><span class="tag ok">있음</span></td></tr>
+<tr><td><code>forward</code></td><td><code>key</code>(받은 쪽지) · <code>to</code> · <code>dept</code> · <code>body</code>(없어도 됨) · <code>title</code>(없으면 "FW: 원제목")</td>
+    <td><code>sent</code></td><td><span class="tag ok">있음</span></td></tr>
+<tr><td><code>send</code>·<code>forward</code><br>여러 명·참조</td>
+    <td><code>to</code>·<code>dept</code> 대신 <code>tos</code>: <code>[{"to":이름,"dept":부서},…]</code>, <code>ccs</code>(같은 꼴, 없어도 됨).
+        한 명·참조 없음은 위의 옛 꼴로 보낸다.</td>
+    <td><code>sent</code></td><td><span class="tag warn">가짜 PC만</span> <span class="sub">진짜는 거절</span></td></tr>
+<tr><td><code>mailfile</code></td><td>(첨부를 메일로 — 꼴 미정)</td><td>지금은 늘 <code>err</code></td><td><span class="tag warn">미구현</span></td></tr>
+</table></div>
+
+<h2>4. PC → 폰</h2>
+<div class="tw"><table>
+<tr><th><code>t</code></th><th>꼴</th><th>언제</th></tr>
+<tr><td><code>msgs</code></td><td><code>{"t":"msgs","re":id,"box":"recv"|"sent","msgs":[쪽지…],"more":true|false}</code></td>
+    <td><code>hello</code>·<code>history</code>의 답. 여러 프레임으로 나뉠 수 있고 <code>more:false</code>가 마지막. 한 프레임 안은 key 오름차순.</td></tr>
+<tr><td><code>msg</code></td><td><code>{"t":"msg","m":쪽지}</code></td><td>새 쪽지가 방금 왔다. 요청 없이 온다(<code>re</code> 없음).</td></tr>
+<tr><td><code>org</code></td><td><code>{"t":"org","re":id,"groups":[{"dept","path","people":[{"name","role","tail","ext","st"}]}]}</code></td>
+    <td><code>org</code>의 답. <code>path</code>는 <code>"학년별 › 1학년부 › 담임"</code>처럼 <code> › </code>로 이은 폴더 길.
+        <code>st</code>는 온라인·부재중·로그오프·?. 같은 사람이 여러 묶음에 나올 수 있다.</td></tr>
+<tr><td><code>sent</code></td><td><code>{"t":"sent","re":id,"key":보낸함 번호,"to":"…","title":"…","at":"…"}</code></td><td>발송 성공(보낸함 기록까지 확인됨).</td></tr>
+<tr><td><code>err</code></td><td><code>{"t":"err","re":id,"why":"사유"}</code></td><td>실패. <code>why</code>는 사용자에게 그대로 보여 줄 수 있는 한국어 문장.</td></tr>
+</table></div>
+
+<h2>5. 쪽지 한 통</h2>
+<pre>{"key":12469,"from":"홍길동:기획2(홍보)(hong1)","title":"제목","text":"본문 글자","cut":false,
+ "at":"2026/12/08 13:08:53 (화)","to":"나 외 3명 — 김○○, 이○○, 박○○","cc":"","link":"",
+ "files":[{"name":"감독표.hwp","size":48211}]}</pre>
+<div class="tw"><table>
+<tr><th>칸</th><th>뜻</th></tr>
+<tr><td><code>key</code></td><td>쿨메신저가 매긴 번호. 받은 쪽지와 보낸 쪽지는 서로 다른 번호 체계라 <code>box</code>와 함께 열쇠로 쓴다.</td></tr>
+<tr><td><code>from</code></td><td>받은 쪽지는 <code>이름:담당(아이디)</code>. <b>보낸 쪽지에서는 받는 사람들</b>이고 <code>;</code>로 이어진다.</td></tr>
+<tr><td><code>at</code></td><td><code>yyyy/MM/dd HH:mm:ss (요일)</code>. 받은 쪽지는 받은 시각, 보낸 쪽지는 보낸 시각.</td></tr>
+<tr><td><code>to</code>·<code>cc</code>·<code>link</code></td><td>사람이 읽을 문장으로 가공돼 있다. 비어 있거나 null일 수 있다.</td></tr>
+<tr><td><code>text</code>·<code>cut</code></td><td>서식 없는 글자본. <code>cut</code>이 true면 6만 자에서 잘린 것.</td></tr>
+<tr><td><code>files[]</code></td><td><code>name</code>, <code>size</code>(바이트, 모르면 null). 파일 자체는 지나가지 않는다.</td></tr>
+</table></div>
+</main>
+</body>
+</html>
