@@ -82,7 +82,7 @@
     <td><code>msgs</code> 한 개 이상</td><td><span class="tag ok">있음</span></td></tr>
 <tr><td><code>org</code></td><td>–</td><td><code>org</code></td><td><span class="tag ok">있음</span></td></tr>
 <tr><td><code>send</code></td><td><code>to</code>(이름) · <code>dept</code>(바로 위 부서) · <code>title</code>(30자까지, 비어도 됨) · <code>body</code></td>
-    <td><code>sent</code></td><td><span class="tag ok">있음</span> <span class="sub">빈 제목은 미확인</span></td></tr>
+    <td><code>sent</code></td><td><span class="tag ok">있음</span> <span class="sub">빈 제목이면 본문 첫 줄이 제목이 된다</span></td></tr>
 <tr><td><code>reply</code></td><td><code>key</code>(받은 쪽지) · <code>body</code> · <code>title</code>(없으면 "RE: 원제목")</td>
     <td><code>sent</code></td><td><span class="tag ok">있음</span></td></tr>
 <tr><td><code>forward</code></td><td><code>key</code>(받은 쪽지) · <code>to</code> · <code>dept</code> · <code>body</code>(없어도 됨) · <code>title</code>(없으면 "FW: 원제목")</td>
@@ -90,8 +90,9 @@
 <tr><td><code>send</code>·<code>forward</code><br>여러 명·참조</td>
     <td><code>to</code>·<code>dept</code> 대신 <code>tos</code>: <code>[{"to":이름,"dept":부서},…]</code>, <code>ccs</code>(같은 꼴, 없어도 됨).
         한 명·참조 없음은 위의 옛 꼴로 보낸다.</td>
-    <td><code>sent</code></td><td><span class="tag warn">가짜 PC만</span> <span class="sub">진짜는 거절</span></td></tr>
-<tr><td><code>mailfile</code></td><td>(첨부를 메일로 — 꼴 미정)</td><td>지금은 늘 <code>err</code></td><td><span class="tag warn">미구현</span></td></tr>
+    <td><code>sent</code></td><td><span class="tag ok">있음</span> <span class="sub">동명이인은 한 명까지(받는 사람 자리)</span></td></tr>
+<tr><td><code>file_info</code></td><td><code>key</code> · <code>box</code> · <code>i</code>(몇 번째 첨부, 0부터)</td><td><code>file_info</code></td><td><span class="tag ok">있음</span> <span class="sub">PC에 없으면 쿨메신저가 내려받는다(읽음이 됨)</span></td></tr>
+<tr><td><code>file_get</code></td><td><code>key</code> · <code>box</code> · <code>i</code> · <code>off</code></td><td><code>file_part</code></td><td><span class="tag ok">있음</span></td></tr>
 </table></div>
 
 <h2>4. PC → 폰</h2>

@@ -88,7 +88,7 @@
       <li>다 받으면 <code>file_info</code>가 알려 준 SHA-256과 맞춰 보고 「다운로드」로 옮긴 뒤 열기 버튼을 보여 준다.</li>
       <li>상한 50MB. 이동통신망이면 용량을 보여 주고 한 번 더 묻는다.</li>
       <li>집에서: 가짜 PC(<code>file_info</code>·<code>file_get</code>, <code>tools/fake_files/</code>의 파일도 첨부로 나감)와 폰 쪽(받기·이어받기·취소·검증·「다운로드/Cooler」 저장·열기)을 만들었다. 폰에서 실제로 받아지는 것까지 확인했다.</li>
-      <li>교무실에서: 아래 「교무실 PC에서 할 일」.</li>
+      <li>교무실에서: 진짜 PC도 됐다. 쿨메신저는 첨부를 눌러야 내려받으므로, PC에 없는 파일은 요청이 오면 쿨메신저에게 내려받게 한다(그 쪽지는 읽음이 된다).</li>
       <li>알고 둘 것: 중계 서버는 PC가 보낸 것을 붙어 있는 폰 모두에게 건넨다 — 폰이 여럿이면 조각이 다 간다(요청 번호가 다른 것은 버린다).</li>
     </ul>
     <div class="check">가짜 PC의 5MB 파일을 받는 도중 비행기 모드를 켰다 꺼도 이어 받아, 받은 파일의 SHA-256이 원본과 같다.</div>
@@ -104,15 +104,13 @@
 </ul>
 
 <h2>교무실 PC에서 할 일 <span class="tag">집에서는 못 한다</span></h2>
+<p>2026-12-09 교무실에서: 쿨패스(트레이)가 연결부를 품고 Render에 늘 붙어 있다. 설정 창에 중계 서버 주소 칸과 「폰과 짝짓기…」(QR·링크 복사·열쇠 새로 만들기)가 있다.</p>
 <ul class="plain">
-  <li><code>%APPDATA%\CoolPass\config.json</code>의 <code>cooler_url</code>에 Render 주소를 넣고 <code>bridge</code>를 붙인다.</li>
-  <li><b>중계 서버 깨워 두기</b>: <code>bridge</code>가 5분마다 <code>/health</code>를 두드린다(Render 무료는 15분 조용하면 잠든다). <code>pc-reference/bridge.py</code>에 넣어 두었으니 교무실 원본(<code>dev\coolpass</code>)에 옮긴다.</li>
-  <li>쿨패스 설정 창에 짝짓기 링크·QR 보여 주기를 넣는다.</li>
-  <li>진짜 쪽지로 왕복: 받기, 새 쪽지 밀어주기(<code>msg</code>는 아직 실물 미확인), 「테스트장기호」에게 발송·회신·전달.</li>
-  <li><b>받는사람 여러 명·참조</b>: 앱과 가짜 PC는 됐다(<code>tos</code>·<code>ccs</code>, <code>protocol.md</code>). 진짜 <code>bridge.py</code>·<code>compose</code>가 쿨메신저 쓰기 창에 여러 명과 참조를 넣도록 만들어야 한다 — 그 전에는 PC가 거절한다.</li>
-  <li><b>첨부 파일이 PC 어디에 있는가</b>: 쿨메신저가 받을 때 파일을 PC에 내려 두는지, 눌러야 메신저 서버에서 받아 오는지, 오래된 것은 지워지는지 확인한다. 내려 두면 <code>bridge</code>가 읽기만 하면 되고(<code>file_info</code>·<code>file_get</code>), 눌러야 받는 방식이면 내려받기를 대신 일으켜야 해서 일이 커진다.</li>
-  <li>제목 없는 새 메시지를 쿨메신저가 받아 주는지 확인(앱은 제목을 필수로 하지 않는다).</li>
-  <li><code>bridge</code>를 쿨패스 트레이에 묶어 늘 돌게 한다.</li>
+  <li><b>내 폰을 진짜 PC와 짝짓기</b> — 쿨패스 설정 → 「폰과 짝짓기…」 QR을 폰으로 찍는다(지금 폰은 집의 가짜 PC 열쇠를 갖고 있다 → 설정에서 짝 풀고 다시).</li>
+  <li>폰으로 진짜 왕복 보기: 받은함·보낸함·조직도, <b>새 쪽지 밀어주기(<code>msg</code>)</b>, 「테스트장기호」에게 발송·회신·전달, 첨부 받기.</li>
+  <li>받는사람 여러 명을 실제로 보내 보기 — 받는 사람 한 명·제목 없는 발송·참조 칸 넣기까지는 확인했다. 두 명 이상에게 실제로 나가는 것은 시험 계정이 하나뿐이라 아직 못 봤다(잠금을 풀 때 본다).</li>
+  <li>아직 PC에 없는 첨부를 폰 요청으로 내려받는 길 — 코드는 미리 받아두기와 같은 것을 쓴다. 폰에서 한 번 눌러 확인한다.</li>
+  <li>실제 메시지로 「뜻으로 찾기」 품질 보기.</li>
   <li>발송 잠금(<code>cooler_allow</code>) 풀기 — 맨 마지막.</li>
 </ul>
 
@@ -126,6 +124,7 @@
 
 <h2>끝난 것</h2>
 <ul class="plain done">
+  <li>교무실 PC(12-09) — 연결부를 쿨패스 트레이에 묶음(새 exe), Render 주소로 상시 연결 + 5분마다 <code>/health</code>, 설정 창의 짝짓기 QR, 받는사람 여러 명·참조(<code>tos</code>·<code>ccs</code>), 첨부 받기(<code>file_info</code>·<code>file_get</code>), 제목 없는 발송(쿨메신저가 본문 첫 줄을 제목으로) <span class="sub">로컬 왕복 23/23, Render를 거친 받기·조직도 확인</span></li>
   <li>뜻으로 찾기 — 검색 범위 「뜻으로」: 폰 안 임베딩(<code>multilingual-e5-small</code> 양자화본, ONNX Runtime)으로 메시지를 벡터로 바꿔 두고 묻는 말과 가까운 것부터 보여 준다. 제목·사람·첨부 이름·본문을 읽고 첨부 내용은 읽지 않는다. 모델은 APK에 없다 — <code>tools/rag_model.py get</code> → <code>push</code> <span class="tag">가짜 메시지로 확인</span></li>
   <li>쓰기 화면 — 제목·받는사람·참조 줄과 본문 아래 빈 곳 어디를 눌러도 그 입력칸으로</li>
   <li>교사 연락처 — zip(CSV)에서 성명 일치로 개인 연락처·내선번호·업무분장 붙이기, 동명이인은 내가 고르기, 내선 앞 번호 설정, 사람 메뉴·읽기 화면에서 전화·문자, zip 만드는 법은 <code>docs/prompts/contacts-zip.md</code>(설정에서 복사) (실제 zip으로는 아직 안 넣어 봄)</li>

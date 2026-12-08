@@ -13,14 +13,20 @@
       python -X utf8 -m coolpass.bridge --pair     (열쇠가 없으면 만들고, 짝짓기 글자를 보여 준다)
 """
 import asyncio
+import base64
 import collections
+import hashlib
 import json
+import os
 import re
+import threading
 import time
+import unicodedata
+import urllib.parse
 
 import aiohttp
 
-from . import compose, config, db, org, wire
+from . import attach, compose, config, db, org, wire
 
 TS_WINDOW_MS = 120_000          # 이보다 오래된(또는 앞선) 명령은 버린다
 SEEN_MAX = 500                  # 기억해 둘 명령 id 수
@@ -29,8 +35,11 @@ BATCH_BYTES = 200_000           # 한 봉투 알맹이 크기 한도(중계 서�
 TEXT_MAX = 60_000               # 쪽지 한 통 본문 한도(넘으면 자르고 표시)
 FIRST_SYNC = 200                # 처음 연결한 폰에 주는 최근 쪽지 수
 POLL = 2.0                      # 새 쪽지 확인 간격(초)
-AWAKE = 300                     # 중계 서버 /health 를 두드리는 간격(초). Render 무료는 15분 조용하면 잠든다
 QUOTE_MAX = 3000                # 전달할 때 붙이는 원문 길이 한도
+AWAKE = 300                     # 중계 서버 /health 를 두드리는 간격(초). Render 무료는 15분 조용하면 잠든다
+FILE_PART = 192 * 1024          # 첨부 한 조각(원본 바이트) — 봉투에 싸면 약 1.8배, 프레임 한도 512KB 아래
+FILE_MAX = 50 * 1024 * 1024     # 폰으로 보내는 첨부 상한
+FILE_FETCH_WAIT = 300           # 쿨메신저가 첨부를 내려받기를 기다리는 한도(초)
 
 
 def msg_dict(m):
@@ -58,6 +67,55 @@ def parse_person(text):
     name, _, role = inner.partition(":")
     ext = re.search(r"\d{3,4}(?:/\d{3,4})*", tail)
     return name.strip(), role.strip(), tail.strip(" _"), (ext.group(0) if ext else "")
+
+
+def _nfc(s):
+    return unicodedata.normalize("NFC", s)
+
+
+def find_file(folders, name, size):
+    """폴더들에서 그 첨부를 찾는다. 이름이 같고(또는 '이름 (2).확장자' 꼴이고) 크기가 같은 것.
+    크기를 모르면 이름이 똑같은 것만. 없으면 None."""
+    want = _nfc(name)
+    stem, ext = os.path.splitext(want)
+    alt = re.compile(re.escape(stem) + r" ?\(\d+\)" + re.escape(ext) + "$")
+    best = None
+    for folder in folders:
+        if not folder or not os.path.isdir(folder):
+            continue
+        for root, dirs, files in os.walk(folder):
+            if root[len(folder):].count(os.sep) >= 2:
+                dirs[:] = []
+            for f in files:
+                n = _nfc(f)
+                exact = n == want
+                if not exact and (size is None or not alt.match(n)):
+                    continue
+                path = os.path.join(root, f)
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                if size is not None and st.st_size != size:
+                    continue
+                rank = (exact, st.st_mtime)
+                if best is None or rank > best[0]:
+                    best = (rank, path)
+    return best[1] if best else None
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _read_part(path, off):
+    with open(path, "rb") as f:
+        f.seek(off)
+        return f.read(FILE_PART)
 
 
 def org_groups():
@@ -90,7 +148,8 @@ class Bridge:
         self.conn = None
         self.last_key = 0
         self.stop = asyncio.Event()
-        self._send_lock = asyncio.Lock()
+        self._send_lock = asyncio.Lock()       # 쿨메신저 창을 다루는 일은 한 번에 하나
+        self.files = {}                         # (box, key, i) → (경로, 이름, 크기, sha256)
 
     # ── 연결 ────────────────────────────────────────────────────────
     def _ws_url(self):
@@ -142,6 +201,12 @@ class Bridge:
                 pass
             await asyncio.sleep(AWAKE)
 
+    async def shutdown(self):
+        self.stop.set()
+        ws = self.ws
+        if ws is not None and not ws.closed:
+            await ws.close()
+
     async def _say(self, obj):
         ws = self.ws
         if ws is not None and not ws.closed:
@@ -190,14 +255,15 @@ class Bridge:
             if handler is None:
                 raise ValueError(f"모르는 요청: {kind}")
             ans = await handler(req)
-        except (compose.SendError, org.OrgError, ValueError) as e:
+        except (compose.SendError, attach.AttachError, org.OrgError, ValueError) as e:
             ans = {"t": "err", "why": str(e)}
         except Exception as e:                          # 예상 못 한 것 — 폰에는 종류만, 자세한 것은 로그에
             self.log(f"요청 처리 중 오류({kind}): {e!r}")
             ans = {"t": "err", "why": f"PC 쪽 오류 ({type(e).__name__})"}
         if ans is not None:
             ans["re"] = rid
-            self.seen[rid] = ans
+            if kind != "file_get":                    # 조각은 기억해 두지 않는다(메모리)
+                self.seen[rid] = ans
             await self._say(ans)
 
     async def _batches(self, rid, box, msgs):
@@ -249,13 +315,29 @@ class Bridge:
     def _sent(row):
         return {"t": "sent", "key": row[0], "to": row[1], "title": row[2], "at": row[4]}
 
+    def _targets(self, req):
+        """요청의 받는 사람·참조 → ([(이름, 부서)], [이름]). 한 명은 to·dept, 여럿·참조는 tos·ccs."""
+        tos = req.get("tos") or [{"to": req["to"], "dept": req.get("dept")}]
+        tos = [(str(x["to"]).strip(), x.get("dept") or None) for x in tos]
+        ccs = [str(x["to"]).strip() for x in (req.get("ccs") or [])]
+        if not tos or not all(n for n, _ in tos) or not all(ccs):
+            raise ValueError("받는 사람이 없습니다.")
+        for n in [n for n, _ in tos] + ccs:
+            self._check_allowed(n)
+        return tos, ccs
+
     async def _do_send(self, req):
-        name, dept = str(req["to"]).strip(), (req.get("dept") or None)
-        self._check_allowed(name)
+        """새 쪽지. 첫 사람만 조직도에서 부서로 가려 고를 수 있고, 나머지와 참조는 이름을 쳐서 넣는다
+        → 동명이인이 한 명 끼어 있으면 그 사람을 첫 자리로 돌린다."""
+        tos, ccs = self._targets(req)
+        if len(tos) > 1:
+            counts = await asyncio.to_thread(compose._persons, [n for n, _ in tos])
+            tos.sort(key=lambda t: counts.get(t[0], 1) <= 1)        # 여럿인 이름이 앞으로 (순서는 그대로)
+        (name, dept), more = tos[0], [n for n, _ in tos[1:]]
         async with self._send_lock:
-            row = await asyncio.to_thread(compose.send, name, str(req["title"]), str(req["body"]),
-                                          self.db_path, dept)
-        self.log(f"발송: {name} ← 폰 요청")
+            row = await asyncio.to_thread(compose.send, name, str(req.get("title") or ""), str(req["body"]),
+                                          self.db_path, dept, 15, more, ccs)
+        self.log(f"발송: {len(tos)}명{f' + 참조 {len(ccs)}명' if ccs else ''} ← 폰 요청")
         return self._sent(row)
 
     async def _original(self, req):
@@ -278,18 +360,18 @@ class Bridge:
         같은 이름이 여럿이라 그 길이 막히면(이름으로만 넣을 수 있다), 첨부가 없는 쪽지에 한해
         원문을 인용으로 붙인 새 쪽지로 보낸다(부서로 사람을 가릴 수 있다)."""
         m = await self._original(req)
-        name, dept = str(req["to"]).strip(), (req.get("dept") or None)
-        self._check_allowed(name)
+        tos, ccs = self._targets(req)
+        (name, dept), more = tos[0], [n for n, _ in tos[1:]]
         body, title = str(req.get("body") or ""), (req.get("title") or None)
         async with self._send_lock:
             try:
-                row = await asyncio.to_thread(compose.forward, m, name, body, self.db_path, title)
+                row = await asyncio.to_thread(compose.forward, m, name, body, self.db_path, title, 15, more, ccs)
             except compose.SendError as e:
-                if "명이라" not in str(e) or m.files:
+                if "명이라" not in str(e) or m.files or more or ccs:
                     raise
                 row = await asyncio.to_thread(compose.send, name, title or ("FW: " + (m.title or "").strip()),
                                               self._quoted(m, body), self.db_path, dept)
-        self.log(f"전달: {name} ← 폰 요청")
+        self.log(f"전달: {len(tos)}명 ← 폰 요청")
         return self._sent(row)
 
     @staticmethod
@@ -300,8 +382,130 @@ class Bridge:
         who = (m.sender or "").split(":")[0].split("(")[0].strip()
         return (body.rstrip() + f"\n\n{who}님이 보낸글 >> {m.received}\n{quote}").lstrip("\n")
 
-    async def _do_mailfile(self, _req):
-        raise ValueError("첨부를 메일로 보내기는 아직 준비되지 않았습니다.")
+    # ── 첨부 파일 ───────────────────────────────────────────────────
+    async def _file(self, req):
+        """요청이 가리키는 첨부 → (경로, 이름, 크기, sha256). 폰은 쪽지 번호와 순번만 말한다.
+        받은 파일 폴더에 없으면 쿨메신저에게 내려받게 한다(그 쪽지는 '읽음'이 된다)."""
+        box = "sent" if req.get("box") == "sent" else "recv"
+        key, i = int(req["key"]), int(req["i"])
+        hit = self.files.get((box, key, i))
+        if hit and os.path.isfile(hit[0]) and os.path.getsize(hit[0]) == hit[2]:
+            return hit
+        folders = [attach.down_path()]
+        if box == "sent":
+            got = await asyncio.to_thread(db.fetch_sent, self.conn, key + 1, 1)
+            m = got[0] if got and got[0].key == key else None
+            row = self.conn.execute("SELECT FilePath FROM tbl_send WHERE MessageKey = ?", (key,)).fetchone()
+            tokens = ((row[0] if row else "") or "").strip("|").split("|")
+            folders += tokens[2:][0::3]                 # 보낼 때 파일이 있던 폴더(내 PC 에서 보낸 것이면 남아 있다)
+        else:
+            m = await asyncio.to_thread(db.fetch_key, self.conn, key)
+        if m is None or not 0 <= i < len(m.files):
+            raise ValueError("그 첨부 파일을 찾지 못했습니다.")
+        name, size = m.files[i], (m.sizes[i] if i < len(m.sizes) else None)
+        if size is not None and size > FILE_MAX:
+            raise ValueError("50MB가 넘는 파일은 보낼 수 없습니다.")
+        path = await asyncio.to_thread(find_file, folders, name, size)
+        if path is None and box == "recv":
+            async with self._send_lock:
+                path = await asyncio.to_thread(find_file, folders, name, size)
+                if path is None:
+                    self.log(f"첨부 내려받기: #{key} ← 폰 요청")
+                    await asyncio.to_thread(attach.download, m, None, FILE_FETCH_WAIT)
+                    path = await asyncio.to_thread(find_file, folders, name, size)
+        if path is None:
+            raise ValueError("PC에 그 파일이 없습니다." if box == "sent" else "쿨메신저에서 그 파일을 받지 못했습니다.")
+        real = os.path.getsize(path)
+        if real > FILE_MAX:
+            raise ValueError("50MB가 넘는 파일은 보낼 수 없습니다.")
+        hit = (path, name, real, await asyncio.to_thread(_sha256, path))
+        self.files[(box, key, i)] = hit
+        return hit
+
+    async def _do_file_info(self, req):
+        _path, name, size, sha = await self._file(req)
+        return {"t": "file_info", "name": name, "size": size, "sha256": sha}
+
+    async def _do_file_get(self, req):
+        path, _name, size, _sha = await self._file(req)
+        off = int(req["off"])
+        if not 0 <= off < size:
+            raise ValueError("파일 위치가 맞지 않습니다.")
+        part = await asyncio.to_thread(_read_part, path, off)
+        return {"t": "file_part", "off": off, "data": base64.b64encode(part).decode("ascii"),
+                "end": off + len(part) >= size}
+
+
+def pair_link(url, key_text):
+    """폰 앱이 여는 짝짓기 링크. 열쇠가 들어 있다 — 로그에 찍거나 파일로 남기지 않는다."""
+    return "cooler://pair?u=" + urllib.parse.quote(url.rstrip("/"), safe="") + "&k=" + key_text
+
+
+def ensure_key(cfg):
+    """설정에 열쇠가 없으면 만들어 저장한다. 열쇠 글자를 돌려준다."""
+    if not cfg.get("cooler_key"):
+        cfg["cooler_key"] = wire.key_to_text(wire.new_key())
+        saved = config._read(config.CONFIG_FILE, {})
+        saved["cooler_key"] = cfg["cooler_key"]
+        config.save_config(saved)
+    return cfg["cooler_key"]
+
+
+class Runner:
+    """Bridge 를 따로 스레드에서 돌린다(트레이용). start 를 다시 부르면 새 설정으로 갈아탄다."""
+
+    def __init__(self, log=print):
+        self.log = log
+        self.thread = self.loop = self.bridge = None
+
+    def start(self, cfg):
+        self.stop()
+        url, key_text = (cfg.get("cooler_url") or "").strip(), cfg.get("cooler_key")
+        db_path = config.resolve_db_path(cfg)
+        if not (url and key_text and db_path):
+            return False
+        try:
+            key = wire.key_from_text(key_text)
+        except ValueError:
+            self.log("[폰] 설정의 열쇠가 잘못됐습니다 — 설정에서 다시 짝지어 주세요")
+            return False
+        ready = threading.Event()
+
+        def work():
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            b = Bridge(url, key, db_path, allow=cfg.get("cooler_allow"), log=lambda s: self.log("[폰] " + s))
+            self.loop, self.bridge = loop, b
+            ready.set()
+            try:
+                loop.run_until_complete(b.run())
+            except Exception as e:
+                self.log(f"[폰] 연결부가 멈췄습니다: {e!r}")
+            finally:
+                loop.close()
+
+        self.thread = threading.Thread(target=work, daemon=True)
+        self.thread.start()
+        ready.wait(5)
+        return True
+
+    def stop(self):
+        t, self.thread = self.thread, None
+        if t is not None and t.is_alive():
+            try:
+                asyncio.run_coroutine_threadsafe(self.bridge.shutdown(), self.loop)
+            except RuntimeError:
+                pass
+            t.join(5)
+        self.bridge = None
+
+    def status(self):
+        b = self.bridge
+        if b is None or self.thread is None or not self.thread.is_alive():
+            return "꺼져 있음"
+        if b.ws is None or b.ws.closed:
+            return "중계 서버에 붙는 중…"
+        return f"중계 서버에 연결됨 · 붙어 있는 폰 {b.phones}대"
 
 
 def _main():
@@ -312,17 +516,14 @@ def _main():
         pass
     cfg = config.load_config()
     if "--pair" in sys.argv and not cfg.get("cooler_key"):
-        saved = config._read(config.CONFIG_FILE, {})
-        saved["cooler_key"] = wire.key_to_text(wire.new_key())
-        config.save_config(saved)
-        cfg = config.load_config()
+        ensure_key(cfg)
         print("새 열쇠를 만들어 설정에 저장했습니다.")
     url, key_text = cfg.get("cooler_url"), cfg.get("cooler_key")
     if not url or not key_text:
         print("설정에 cooler_url(중계 서버 주소)과 cooler_key(열쇠)가 있어야 합니다. 열쇠는 --pair 로 만듭니다.")
         raise SystemExit(2)
     if "--pair" in sys.argv:
-        print(f"짝짓기: {url}  열쇠: {key_text}")
+        print("짝짓기 링크·QR 은 쿨패스 설정 창의 「폰과 짝짓기」에서 봅니다.")
     b = Bridge(url, wire.key_from_text(key_text), config.resolve_db_path(cfg),
                allow=cfg.get("cooler_allow"), log=lambda s: print(time.strftime("%H:%M:%S"), s, flush=True))
     try:
