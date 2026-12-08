@@ -1,0 +1,108 @@
+package com.yoshi0311.cooler.data
+
+import java.net.URLDecoder
+import java.time.LocalDate
+
+/*
+ * 글자 다듬기 모음. 안드로이드도 org.json 도 쓰지 않는 순수 함수만 둔다(JVM 단위 테스트 대상).
+ */
+
+/** `홍길동:기획2(홍보)(hong1)` → `홍길동`, `테스트장기호(테스트장기호)` → `테스트장기호` */
+fun nameOf(from: String): String {
+    val colon = from.indexOf(':')
+    if (colon >= 0) return from.substring(0, colon).trim()
+    val paren = from.indexOf('(')
+    return (if (paren >= 0) from.substring(0, paren) else from).trim()
+}
+
+/** `홍길동:기획2(홍보)(hong1)` → `기획2(홍보)`. 맨 끝 괄호는 아이디라 뗀다. 담당이 없으면 빈 글자 */
+fun roleOf(from: String): String {
+    val colon = from.indexOf(':')
+    if (colon < 0) return ""
+    var rest = from.substring(colon + 1).trim()
+    if (rest.endsWith(")")) {
+        val open = rest.lastIndexOf('(')
+        if (open >= 0) rest = rest.substring(0, open)
+    }
+    return rest.trim()
+}
+
+/** 보낸 쪽지의 from(`이름:담당(아이디);이름(아이디);`)에서 이름들 */
+fun namesOf(from: String): List<String> =
+    from.split(';').map { nameOf(it) }.filter { it.isNotEmpty() }
+
+/** 목록에 쓸 한 줄: `홍길동, 김철수`, 3명이 넘으면 `홍길동 외 4명` */
+fun namesLine(from: String): String {
+    val names = namesOf(from)
+    return when {
+        names.isEmpty() -> ""
+        names.size > 3 -> "${names[0]} 외 ${names.size - 1}명"
+        else -> names.joinToString(", ")
+    }
+}
+
+/** 받는사람 글자(`나 외 3명 — 김○○, 이○○`)의 요약 부분(`나 외 3명`). 혼자 받았으면 빈 글자 */
+fun toSummary(to: String): String = to.substringBefore(" — ").trim()
+
+/**
+ * 목록의 날짜. at 은 `yyyy/MM/dd HH:mm:ss (요일)`.
+ * 오늘이면 `13:08`, 어제면 `어제`, 올해면 `12/05`, 그 밖은 `2025/12/05`. 읽지 못하는 글자는 그대로 돌려준다
+ */
+fun dateLabel(at: String, today: LocalDate): String {
+    val day = runCatching {
+        LocalDate.of(at.substring(0, 4).toInt(), at.substring(5, 7).toInt(), at.substring(8, 10).toInt())
+    }.getOrNull()
+    if (day == null || at[4] != '/' || at[7] != '/') return at
+    return when {
+        day == today && at.length >= 16 -> at.substring(11, 16)
+        day == today.minusDays(1) -> "어제"
+        day.year == today.year -> at.substring(5, 10)
+        else -> at.substring(0, 10)
+    }
+}
+
+/** 정렬용 글자: at 앞 19자 */
+fun sortKeyOf(at: String): String = at.take(19)
+
+/** 첨부 크기: 48211 → `47KB`, 1572864 → `1.5MB`. 모르면(null) 빈 글자 */
+fun sizeLabel(bytes: Long?): String = when {
+    bytes == null || bytes < 0 -> ""
+    bytes < 1024 -> "${bytes}B"
+    bytes < 1024 * 1024 -> "${bytes / 1024}KB"
+    else -> {
+        val tenths = bytes * 10 / (1024 * 1024)
+        "${tenths / 10}.${tenths % 10}MB"
+    }
+}
+
+/** LIKE 에 넣을 검색어: `%` `_` `\` 를 글자 그대로 찾게 한다(ESCAPE '\') */
+fun likeEscape(q: String): String =
+    q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+/** 짝짓기 링크에서 꺼낸 것 */
+data class PairLink(val url: String, val keyText: String)
+
+/**
+ * `cooler://pair?u=<주소(URL 인코딩)>&k=<열쇠 base64url>` 을 푼다.
+ * 꼴이 다르거나, 주소가 http(s)/ws(s) 가 아니거나, 열쇠가 32바이트가 아니면 null
+ */
+fun parsePairLink(text: String): PairLink? {
+    val t = text.trim()
+    if (!t.startsWith("cooler://pair?", ignoreCase = true)) return null
+    val params = t.substringAfter('?').substringBefore('#').split('&').mapNotNull {
+        val eq = it.indexOf('=')
+        if (eq <= 0) null else it.substring(0, eq) to it.substring(eq + 1)
+    }.toMap()
+    val url = runCatching { URLDecoder.decode(params["u"] ?: return null, "UTF-8") }.getOrNull()?.trim()?.trimEnd('/') ?: return null
+    if (!Regex("^(https?|wss?)://[^\\s/]+.*", RegexOption.IGNORE_CASE).matches(url)) return null
+    val k = (params["k"] ?: return null).trim().trimEnd('=')   // base64url 은 +,% 가 없어 디코딩이 필요 없다
+    if (runCatching { Wire.keyFromText(k) }.isFailure) return null
+    return PairLink(url, k)
+}
+
+/** 중계 서버 웹소켓 주소: `{base}/ws?room={방 번호}&role=phone` (`http`→`ws`, `https`→`wss`) */
+fun wsUrl(base: String, room: String): String {
+    val b = base.trim().trimEnd('/')
+    val ws = if (b.startsWith("http", ignoreCase = true)) "ws" + b.substring(4) else b
+    return "$ws/ws?room=$room&role=phone"
+}

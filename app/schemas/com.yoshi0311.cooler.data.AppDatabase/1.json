@@ -2,22 +2,22 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "14647eea65032ce5aa5d11e8475d417a",
+    "identityHash": "8869b4edbcc4b6ea70ed45cb093e33a4",
     "entities": [
       {
         "tableName": "messages",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`key` INTEGER NOT NULL, `box` TEXT NOT NULL, `sender` TEXT NOT NULL, `title` TEXT NOT NULL, `text` TEXT NOT NULL, `receivedAt` TEXT NOT NULL, `toLine` TEXT NOT NULL, `ccLine` TEXT NOT NULL, `filesJson` TEXT NOT NULL, `unread` INTEGER NOT NULL, PRIMARY KEY(`key`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`box` TEXT NOT NULL, `key` INTEGER NOT NULL, `sender` TEXT NOT NULL, `title` TEXT NOT NULL, `text` TEXT NOT NULL, `cut` INTEGER NOT NULL, `at` TEXT NOT NULL, `sortAt` TEXT NOT NULL, `toLine` TEXT NOT NULL, `ccLine` TEXT NOT NULL, `link` TEXT NOT NULL, `filesJson` TEXT NOT NULL, `unread` INTEGER NOT NULL, `starred` INTEGER NOT NULL, PRIMARY KEY(`box`, `key`))",
         "fields": [
-          {
-            "fieldPath": "key",
-            "columnName": "key",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
           {
             "fieldPath": "box",
             "columnName": "box",
             "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "key",
+            "columnName": "key",
+            "affinity": "INTEGER",
             "notNull": true
           },
           {
@@ -39,8 +39,20 @@
             "notNull": true
           },
           {
-            "fieldPath": "receivedAt",
-            "columnName": "receivedAt",
+            "fieldPath": "cut",
+            "columnName": "cut",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "at",
+            "columnName": "at",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sortAt",
+            "columnName": "sortAt",
             "affinity": "TEXT",
             "notNull": true
           },
@@ -57,6 +69,12 @@
             "notNull": true
           },
           {
+            "fieldPath": "link",
+            "columnName": "link",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
             "fieldPath": "filesJson",
             "columnName": "filesJson",
             "affinity": "TEXT",
@@ -67,11 +85,18 @@
             "columnName": "unread",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "starred",
+            "columnName": "starred",
+            "affinity": "INTEGER",
+            "notNull": true
           }
         ],
         "primaryKey": {
           "autoGenerate": false,
           "columnNames": [
+            "box",
             "key"
           ]
         }
@@ -79,7 +104,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '14647eea65032ce5aa5d11e8475d417a')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '8869b4edbcc4b6ea70ed45cb093e33a4')"
     ]
   }
 }

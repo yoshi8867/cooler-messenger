@@ -1,0 +1,263 @@
+package com.yoshi0311.cooler.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yoshi0311.cooler.R
+import com.yoshi0311.cooler.data.MessageRow
+import com.yoshi0311.cooler.data.dateLabel
+import com.yoshi0311.cooler.data.nameOf
+import com.yoshi0311.cooler.data.namesLine
+import com.yoshi0311.cooler.data.net.ConnState
+import com.yoshi0311.cooler.data.net.MessageSync
+import com.yoshi0311.cooler.data.net.filesOf
+import com.yoshi0311.cooler.data.toSummary
+import kotlinx.coroutines.flow.distinctUntilChanged
+import java.time.LocalDate
+
+/** 메시지함: 쿨메신저의 메시지 관리함을 두 줄 카드 목록으로 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: Long) -> Unit) {
+    val q by vm.query.collectAsStateWithLifecycle()
+    val rows by vm.rows.collectAsStateWithLifecycle()
+    val refreshing by vm.refreshing.collectAsStateWithLifecycle()
+    val loadingOlder by vm.loadingOlder.collectAsStateWithLifecycle()
+    val ended by vm.ended.collectAsStateWithLifecycle()
+    val today = remember { LocalDate.now() }
+    val listState = rememberLazyListState()
+    val plain = q.filter == 0 && q.text.isBlank()       // 거르지 않은 목록일 때만 옛 쪽지를 더 부른다
+    val hasRows by rememberUpdatedState(!rows.isNullOrEmpty())
+
+    // 보낸메시지 탭을 처음 열 때(또는 그 뒤 PC 가 붙었을 때) 최신 50통
+    LaunchedEffect(q.box, state) { vm.selectBox(q.box) }
+
+    // 맨 아래에 닿으면 옛 쪽지 더 불러오기. 닿은 상태나 통 수가 바뀔 때만 부르므로 실패해도 되풀이하지 않는다
+    LaunchedEffect(q.box, plain, state) {
+        if (!plain || state != ConnState.Ready) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            (info.totalItemsCount > 0 && last >= info.totalItemsCount - 3) to info.totalItemsCount
+        }.distinctUntilChanged().collect { (atEnd, _) -> if (atEnd && hasRows) vm.loadOlder() }
+    }
+
+    Column(Modifier.fillMaxSize().imePadding()) {
+        InboxHeader(q, state, onBox = { vm.selectBox(it) }, onFilter = { vm.query.value = q.copy(filter = it) })
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val list = rows
+            LazyColumn(Modifier.fillMaxSize(), state = listState) {
+                if (list != null && list.isEmpty()) {
+                    item(key = "empty") {
+                        Box(Modifier.fillParentMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                when {
+                                    state == ConnState.Unpaired -> "설정에서 PC와 짝지어 주세요"
+                                    !plain -> "찾는 메시지가 없습니다"
+                                    q.box == MessageSync.SENT -> "아직 보낸 메시지가 없습니다"
+                                    else -> "아직 받은 메시지가 없습니다"
+                                },
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                } else if (list != null) {
+                    items(list, key = { it.key }) { row -> MessageRowItem(row, today) { onOpen(row.box, row.key) } }
+                    if (plain && (loadingOlder || q.box in ended)) {
+                        item(key = "foot") {
+                            Text(
+                                if (loadingOlder) "옛 메시지를 불러오는 중…" else "더 옛 메시지는 없습니다",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        SearchBar(q, onScope = { vm.query.value = q.copy(scope = it) }, onText = { vm.query.value = q.copy(text = it) }, onWrite = { vm.notify(NEXT_STEP) })
+    }
+}
+
+/** 머리띠: 연결 상태 한 줄 + 흰 탭 「받은메시지 | 보낸메시지」 + 「전체 메시지 ▾」 */
+@Composable
+private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit, onFilter: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth().background(HeaderBlue).statusBarsPadding()) {
+        Text(state.shortLabel(), color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 2.dp))
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.Bottom) {
+            BoxTab("받은메시지", q.box == MessageSync.RECV) { onBox(MessageSync.RECV) }
+            Spacer(Modifier.width(4.dp))
+            BoxTab("보낸메시지", q.box == MessageSync.SENT) { onBox(MessageSync.SENT) }
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.padding(bottom = 6.dp)) {
+                var open by remember { mutableStateOf(false) }
+                Text(
+                    FILTERS[q.filter] + " ▾", color = Color.White, fontSize = 13.sp,
+                    modifier = Modifier.background(HeaderBlueDeep, RoundedCornerShape(4.dp)).clickable { open = true }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    FILTERS.forEachIndexed { i, label ->
+                        DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onFilter(i) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)
+    Text(
+        label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+        color = if (selected) MaterialTheme.colorScheme.onBackground else Color.White,
+        modifier = Modifier.background(if (selected) MaterialTheme.colorScheme.background else HeaderBlueDeep, shape)
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+    )
+}
+
+/** 두 줄 카드: 이름(+받는 사람 요약)·날짜 / 제목·첨부 수. 안 읽은 것은 굵게 */
+@Composable
+private fun MessageRowItem(row: MessageRow, today: LocalDate, onClick: () -> Unit) {
+    val sent = row.box == MessageSync.SENT
+    val name = remember(row.sender, sent) { if (sent) namesLine(row.sender) else nameOf(row.sender) }
+    val summary = remember(row.toLine, sent) { if (sent) "" else toSummary(row.toLine) }
+    val fileCount = remember(row.filesJson) { filesOf(row.filesJson).size }
+    val ink = if (row.unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+    val weight = if (row.unread) FontWeight.Bold else FontWeight.Normal
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    buildAnnotatedString {
+                        if (row.starred) append("★ ")
+                        append(name.ifEmpty { "(이름 없음)" })
+                        if (summary.isNotEmpty()) withStyle(SpanStyle(fontSize = 12.sp, fontWeight = FontWeight.Normal)) { append("  → $summary") }
+                    },
+                    color = ink, fontWeight = if (row.unread) FontWeight.Bold else FontWeight.Medium, fontSize = 15.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(dateLabel(row.at, today), color = ink, fontSize = 12.sp, fontWeight = weight)
+            }
+            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    row.title.ifBlank { "(제목 없음)" }, color = ink, fontWeight = weight, fontSize = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                if (fileCount > 0) Text("  📎$fileCount", color = ink, fontSize = 13.sp)
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+    }
+}
+
+/** 아래 검색 줄: 범위 · 입력칸 · ✎. 폰에 저장된 것만 찾는다 */
+@Composable
+private fun SearchBar(q: InboxQuery, onScope: (Int) -> Unit, onText: (String) -> Unit, onWrite: () -> Unit) {
+    val focus = LocalFocusManager.current
+    val line = MaterialTheme.colorScheme.outline
+    Column {
+        HorizontalDivider(color = line)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                var open by remember { mutableStateOf(false) }
+                Text(
+                    SCOPES[q.scope] + " ▾", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
+                    modifier = Modifier.border(1.dp, line, RoundedCornerShape(6.dp)).clickable { open = true }
+                        .padding(horizontal = 8.dp, vertical = 9.dp),
+                )
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    SCOPES.forEachIndexed { i, label ->
+                        DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onScope(i) })
+                    }
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+            BasicTextField(
+                value = q.text, onValueChange = onText, singleLine = true,
+                textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                modifier = Modifier.weight(1f),
+                decorationBox = { inner ->
+                    Row(
+                        Modifier.border(1.dp, line, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Box(Modifier.weight(1f)) {
+                            if (q.text.isEmpty()) Text("메시지 검색", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
+                            inner()
+                        }
+                        if (q.text.isNotEmpty()) {
+                            Icon(
+                                painterResource(R.drawable.ic_close), contentDescription = "검색어 지우기", tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp).clickable { onText("") },
+                            )
+                        }
+                    }
+                },
+            )
+            Spacer(Modifier.width(6.dp))
+            Box(
+                Modifier.background(HeaderBlue, RoundedCornerShape(8.dp)).clickable(onClick = onWrite).padding(8.dp),
+                contentAlignment = Alignment.Center,
+            ) { Icon(painterResource(R.drawable.ic_edit), contentDescription = "새 메시지 쓰기", tint = Color.White, modifier = Modifier.size(20.dp)) }
+        }
+    }
+}
