@@ -146,7 +146,7 @@ class Bridge:
         self.phones = 0
         self.seen = collections.OrderedDict()    # 명령 id → 보냈던 답(같은 id 가 또 오면 그대로 답)
         self.conn = None
-        self.last_key = 0
+        self.last_key = self.last_real = 0
         self.stop = asyncio.Event()
         self._send_lock = asyncio.Lock()       # 쿨메신저 창을 다루는 일은 한 번에 하나
         self.files = {}                         # (box, key, i) → (경로, 이름, 크기, sha256)
@@ -158,7 +158,7 @@ class Bridge:
 
     async def run(self):
         self.conn = db.connect(self.db_path)
-        self.last_key = db.max_key(self.conn)
+        self.last_key = self.last_real = db.max_key(self.conn)
         watcher = asyncio.create_task(self._watch())
         awake = None
         delay = 2
@@ -223,8 +223,11 @@ class Bridge:
                 continue
             for m in new:
                 self.last_key = max(self.last_key, m.key)
-                if not m.is_empty and self.phones:
-                    await self._say({"t": "msg", "m": msg_dict(m)})
+                if m.is_empty:
+                    continue
+                prev, self.last_real = self.last_real, m.key
+                if self.phones:                         # prev: 바로 앞 쪽지 번호 — 폰이 빠진 것을 알아챈다
+                    await self._say({"t": "msg", "m": msg_dict(m), "prev": prev})
 
     # ── 폰이 보낸 것 ────────────────────────────────────────────────
     async def _on_frame(self, data):

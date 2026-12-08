@@ -102,4 +102,7 @@ abstract class MessageDao {
 
     @Query("DELETE FROM messages")
     abstract suspend fun clear()
+
+    @Query("DELETE FROM vecs")
+    abstract suspend fun clearVecs()
 }

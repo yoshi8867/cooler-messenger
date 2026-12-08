@@ -201,8 +201,9 @@ class FakePc:
         m = {"key": max(self.recv[-1]["key"] + 1, int(time.time()) - 1_700_000_000), "from": _who(name, role), "title": random.choice(TITLES),
              "text": random.choice(BODIES), "cut": False, "at": _at(dt.datetime.now()),
              "to": "", "cc": "", "link": "", "files": SAMPLE_FILES}       # 민 쪽지에는 늘 첨부(받기 시험용)
+        prev = self.recv[-1]["key"]
         self.recv.append(m)
-        await self._say({"t": "msg", "m": m})
+        await self._say({"t": "msg", "m": m, "prev": prev})
         self.log(f"새 쪽지 밀기: {m['key']} {name} — {m['title']}")
 
     async def _on_frame(self, data):

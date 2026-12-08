@@ -30,7 +30,13 @@ class PairSettings @Inject constructor(@ApplicationContext ctx: Context, private
         _url.value = null
     }
 
+    /** 폰에 저장된 메시지가 어느 PC(방 번호) 것인가. 짝이 바뀌면 옛 PC 의 메시지를 버리는 데 쓴다 */
+    var dbRoom: String?
+        get() = p.getString(DB_ROOM, null)
+        set(v) = p.edit().putString(DB_ROOM, v).apply()
+
     private companion object {
+        const val DB_ROOM = "db_room"
         const val URL = "relay_url"
         const val KEY = "pair_key"
     }

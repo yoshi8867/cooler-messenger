@@ -76,7 +76,17 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
                 if (on && Build.VERSION.SDK_INT >= 33) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.setKeepAlive(on)
             }
             SwitchRow("알림에 제목 보이기", showTitle, enabled = keepAlive) { vm.setShowTitle(it) }
-            Text("켜 두면 상단에 「쿨러메신저 — PC 연결됨」 표시가 늘 떠 있습니다. 화면을 오래 꺼 두었을 때 알림이 늦으면 폰 설정 → 배터리에서 이 앱을 '제한 없음'으로 바꿔 주세요.", color = sub, fontSize = 13.sp)
+            Text("켜 두면 「쿨러메신저 — PC 연결됨」 표시가 알림창과 상태표시줄에 늘 떠 있습니다(안드로이드가 연결 유지 앱에 붙이는 표시). 아래 버튼으로 들어가 그 알림을 끄면 표시만 사라지고 새 메시지 알림은 그대로 옵니다.", color = sub, fontSize = 13.sp)
+            OutlinedButton(enabled = keepAlive, onClick = {
+                runCatching {
+                    ctx.startActivity(
+                        android.content.Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                            .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, com.yoshi0311.cooler.data.net.Notifier.CH_LINK)
+                    )
+                }
+            }) { Text("상주 표시 숨기기 (폰 설정 열기)") }
+            Text("화면을 오래 꺼 두었을 때 알림이 늦으면 폰 설정 → 배터리에서 이 앱을 '제한 없음'으로 바꿔 주세요.", color = sub, fontSize = 13.sp)
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Section("PC와 짝짓기")
@@ -116,8 +126,8 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Section("저장된 메시지")
-            Text("폰에 ${total}통이 저장되어 있습니다.", color = MaterialTheme.colorScheme.onSurface)
-            OutlinedButton(onClick = { askClear = true }, enabled = total > 0) { Text("모두 지우기") }
+            Text("폰에 받은·보낸 메시지 ${total}통이 저장되어 있습니다.", color = MaterialTheme.colorScheme.onSurface)
+            OutlinedButton(onClick = { askClear = true }, enabled = total > 0) { Text("받은·보낸 메시지 모두 지우기") }
         }
     }
 
@@ -125,7 +135,7 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
         AlertDialog(
             onDismissRequest = { askClear = false },
             title = { Text("모두 지울까요?") },
-            text = { Text("폰에 저장된 메시지 ${total}통과 읽음·별표 표시를 지웁니다. PC의 쿨메신저에 있는 메시지는 지워지지 않으며, 다시 연결하면 최근 것을 새로 받습니다.") },
+            text = { Text("폰에 저장된 받은·보낸 메시지 ${total}통과 읽음·별표 표시를 지웁니다. PC의 쿨메신저에 있는 메시지는 지워지지 않으며, 다시 연결하면 최근 것을 새로 받습니다.") },
             confirmButton = { TextButton(onClick = { askClear = false; vm.clearAll() }) { Text("지우기") } },
             dismissButton = { TextButton(onClick = { askClear = false }) { Text("취소") } },
         )

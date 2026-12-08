@@ -106,7 +106,7 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
         private const val SUMMARY_ID = -2
         private const val MANY = 3
         private const val CH_MSG = "msg"
-        private const val CH_LINK = "link"
+        const val CH_LINK = "link"
         private const val KEEP = "keep_alive"
         private const val SHOW = "notify_title"
     }

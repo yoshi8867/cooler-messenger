@@ -1,6 +1,8 @@
 package com.yoshi0311.cooler.data.net
 
 import com.yoshi0311.cooler.data.MessageDao
+import com.yoshi0311.cooler.data.PairSettings
+import com.yoshi0311.cooler.data.Wire
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,7 +20,7 @@ import javax.inject.Singleton
 
 /** PC 의 쪽지를 폰(Room)에 받아 둔다 */
 @Singleton
-class MessageSync @Inject constructor(private val conn: Connection, private val dao: MessageDao) {
+class MessageSync @Inject constructor(private val conn: Connection, private val dao: MessageDao, private val pair: PairSettings) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mutex = Mutex()
 
@@ -37,17 +39,44 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
         scope.launch {
             conn.pushes.collect { f ->
                 val m = f.optJSONObject("m")?.let { messageOf(it, RECV, unread = true) } ?: return@collect
+                // PC 가 바로 앞에 민 쪽지 번호(prev)를 함께 준다. 내가 그것을 못 받았으면 사이가 빈 것 —
+                // 이 쪽지만 넣으면 빈 곳이 영영 가려지므로, 넣지 않고 가진 데서부터 통째로 다시 받는다
+                val have = runCatching { dao.maxKey(RECV) }.getOrNull() ?: 0L
+                if (have > 0 && f.optLong("prev", 0L) > have) {
+                    runCatching { hello() }
+                    return@collect
+                }
                 if (runCatching { dao.upsert(listOf(m)) }.getOrDefault(0) > 0) _arrived.tryEmit(listOf(m))
+            }
+        }
+    }
+
+    init {
+        // 밀어 준 쪽지가 길에서 사라져도 오래 모르고 있지 않게, 붙어 있는 동안 가끔 빠진 것이 없는지 묻는다
+        scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(RECHECK_MS)
+                if (conn.state.value == ConnState.Ready) runCatching { hello() }
             }
         }
     }
 
     /** 못 받은 받은 쪽지를 채운다. 아무것도 없는 첫 동기화(최근 200통)는 읽은 것으로 넣는다 */
     suspend fun hello() = mutex.withLock {
+        // 다른 PC 와 짝지었으면(열쇠가 바뀌었으면) 옛 PC 의 메시지는 버린다 — 번호 체계가 달라 섞이면 안 된다
+        val room = pair.key()?.let { Wire.roomOf(it) }
+        val moved = room != null && room != pair.dbRoom
+        if (moved) {
+            wipe()
+            pair.dbRoom = room
+        }
         val since = dao.maxKey(RECV) ?: 0L
         val frames = conn.request("hello", mapOf("since" to since))
         val list = messagesOf(frames, RECV, unread = since > 0)
         if (dao.upsert(list) > 0 && since > 0) _arrived.tryEmit(list.filter { it.key > since })
+        if (moved) runCatching {
+            dao.upsert(messagesOf(conn.request("history", mapOf("box" to SENT, "before" to 0, "n" to PAGE)), SENT, unread = false))
+        }
     }
 
     /** 가진 것보다 옛 쪽지를 더 받는다. 받은 함이 비어 있으면 hello 로 대신한다 */
@@ -69,8 +98,12 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
         dao.upsert(messagesOf(conn.request("history", mapOf("box" to SENT, "before" to 0, "n" to PAGE)), SENT, unread = false))
     }
 
-    suspend fun clearAll() = mutex.withLock {
+    suspend fun clearAll() = mutex.withLock { wipe() }
+
+    /** 받은·보낸 메시지와 뜻 벡터를 모두 지운다 */
+    private suspend fun wipe() {
         dao.clear()
+        dao.clearVecs()
         _ended.value = emptySet()
     }
 
@@ -78,5 +111,6 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
         const val RECV = "recv"
         const val SENT = "sent"
         const val PAGE = 50
+        const val RECHECK_MS = 5 * 60_000L
     }
 }
