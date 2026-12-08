@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>쿨러메신저 로드맵</title>
+<title>꿀메신저 로드맵</title>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2330; --sub:#5b6677; --line:#dfe3ea; --accent:#1f6feb;
           --ok:#1a7f4b; --warn:#b4540a; --chip:#eef2f8; }
@@ -48,7 +48,7 @@
 </head>
 <body>
 <main>
-<h1>쿨러메신저 로드맵</h1>
+<h1>꿀메신저 로드맵</h1>
 <p class="sub">2026-12-08 · 집 노트북 기준. 중계 서버는 Render에 있다(<code>https://cooler-relay.onrender.com</code>) — 폰은 USB 없이 붙는다. 끝난 단계는 이 목록에서 지우고 맨 아래 「끝난 것」으로 내린다.<br>
 기획안은 <a href="PLAN.html">PLAN.html</a>, 전체 상태는 <code>STATUS.md</code>.</p>
 
@@ -104,9 +104,9 @@
 </ul>
 
 <h2>교무실 PC에서 할 일 <span class="tag">집에서는 못 한다</span></h2>
-<p>2026-12-09 교무실에서: 쿨패스(트레이)가 연결부를 품고 Render에 늘 붙어 있다. 설정 창에 중계 서버 주소 칸과 「폰과 짝짓기…」(QR·링크 복사·열쇠 새로 만들기)가 있다.</p>
+<p>2026-12-09 교무실에서: 꿀메신저PC(트레이)가 연결부를 품고 Render에 늘 붙어 있다. 설정 창에 중계 서버 주소 칸과 「폰과 짝짓기…」(QR·링크 복사·열쇠 새로 만들기)가 있다.</p>
 <ul class="plain">
-  <li><b>내 폰을 진짜 PC와 짝짓기</b> — 쿨패스 설정 → 「폰과 짝짓기…」 QR을 폰으로 찍는다(지금 폰은 집의 가짜 PC 열쇠를 갖고 있다 → 설정에서 짝 풀고 다시).</li>
+  <li><b>내 폰을 진짜 PC와 짝짓기</b> — 꿀메신저PC 설정 → 「폰과 짝짓기…」 QR을 폰으로 찍는다(지금 폰은 집의 가짜 PC 열쇠를 갖고 있다 → 설정에서 짝 풀고 다시).</li>
   <li>폰으로 진짜 왕복 보기: 받은함·보낸함·조직도, <b>새 쪽지 밀어주기(<code>msg</code>)</b>, 「테스트장기호」에게 발송·회신·전달, 첨부 받기.</li>
   <li>받는사람 여러 명을 실제로 보내 보기 — 받는 사람 한 명·제목 없는 발송·참조 칸 넣기까지는 확인했다. 두 명 이상에게 실제로 나가는 것은 시험 계정이 하나뿐이라 아직 못 봤다(잠금을 풀 때 본다).</li>
   <li>아직 PC에 없는 첨부를 폰 요청으로 내려받는 길 — 코드는 미리 받아두기와 같은 것을 쓴다. 폰에서 한 번 눌러 확인한다.</li>
@@ -124,7 +124,7 @@
 
 <h2>끝난 것</h2>
 <ul class="plain done">
-  <li>교무실 PC(12-09) — 연결부를 쿨패스 트레이에 묶음(새 exe), Render 주소로 상시 연결 + 5분마다 <code>/health</code>, 설정 창의 짝짓기 QR, 받는사람 여러 명·참조(<code>tos</code>·<code>ccs</code>), 첨부 받기(<code>file_info</code>·<code>file_get</code>), 제목 없는 발송(쿨메신저가 본문 첫 줄을 제목으로) <span class="sub">로컬 왕복 23/23, Render를 거친 받기·조직도 확인</span></li>
+  <li>교무실 PC(12-09) — 연결부를 꿀메신저PC 트레이에 묶음(새 exe), Render 주소로 상시 연결 + 5분마다 <code>/health</code>, 설정 창의 짝짓기 QR, 받는사람 여러 명·참조(<code>tos</code>·<code>ccs</code>), 첨부 받기(<code>file_info</code>·<code>file_get</code>), 제목 없는 발송(쿨메신저가 본문 첫 줄을 제목으로) <span class="sub">로컬 왕복 23/23, Render를 거친 받기·조직도 확인</span></li>
   <li>뜻으로 찾기 — 검색 범위 「뜻으로」: 폰 안 임베딩(<code>multilingual-e5-small</code> 양자화본, ONNX Runtime)으로 메시지를 벡터로 바꿔 두고 묻는 말과 가까운 것부터 보여 준다. 제목·사람·첨부 이름·본문을 읽고 첨부 내용은 읽지 않는다. 모델은 APK에 없다 — <code>tools/rag_model.py get</code> → <code>push</code> <span class="tag">가짜 메시지로 확인</span></li>
   <li>쓰기 화면 — 제목·받는사람·참조 줄과 본문 아래 빈 곳 어디를 눌러도 그 입력칸으로</li>
   <li>교사 연락처 — zip(CSV)에서 성명 일치로 개인 연락처·내선번호·업무분장 붙이기, 동명이인은 내가 고르기, 내선 앞 번호 설정, 사람 메뉴·읽기 화면에서 전화·문자, zip 만드는 법은 <code>docs/prompts/contacts-zip.md</code>(설정에서 복사) (실제 zip으로는 아직 안 넣어 봄)</li>

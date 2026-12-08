@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""쿨러메신저 — PC 연결부. 중계 서버에 붙어, 폰이 보낸 요청을 쿨패스 부품에 넘긴다.
+"""꿀메신저 — PC 연결부. 중계 서버에 붙어, 폰이 보낸 요청을 꿀메신저PC 부품에 넘긴다.
 
   폰 ⇄ (중계 서버: 암호문만 건넴) ⇄ 이 파일 ⇄ db(쪽지 읽기) · org(조직도) · compose(발송)
 
@@ -9,8 +9,8 @@
   · 설정의 cooler_allow 에 이름이 적혀 있으면 그 사람들에게만 발송한다(개발 중 잠금).
   · udb 는 읽기 전용. 쿨메신저 창을 건드리는 것은 compose 뿐이다.
 
-실행: python -X utf8 -m coolpass.bridge            (설정의 cooler_url·cooler_key 사용)
-      python -X utf8 -m coolpass.bridge --pair     (열쇠가 없으면 만들고, 연동 글자를 보여 준다)
+실행: python -X utf8 -m honeypc.bridge            (설정의 cooler_url·cooler_key 사용)
+      python -X utf8 -m honeypc.bridge --pair     (열쇠가 없으면 만들고, 연동 글자를 보여 준다)
 """
 import asyncio
 import base64
@@ -527,7 +527,7 @@ def _main():
         print("설정에 cooler_url(중계 서버 주소)과 cooler_key(열쇠)가 있어야 합니다. 열쇠는 --pair 로 만듭니다.")
         raise SystemExit(2)
     if "--pair" in sys.argv:
-        print("연동 링크·QR 은 쿨패스 설정 창의 「폰과 연동」에서 봅니다.")
+        print("연동 링크·QR 은 꿀메신저PC 설정 창의 「폰과 연동」에서 봅니다.")
     b = Bridge(url, wire.key_from_text(key_text), config.resolve_db_path(cfg),
                allow=cfg.get("cooler_allow"), log=lambda s: print(time.strftime("%H:%M:%S"), s, flush=True))
     try:

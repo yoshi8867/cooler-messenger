@@ -1,0 +1,5 @@
+build/
+dist/
+*.spec
+honeypc.ico
+__pycache__/

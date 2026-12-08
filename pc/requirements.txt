@@ -1,0 +1,6 @@
+aiohttp>=3.9
+cryptography
+pystray
+pillow
+qrcode
+pyinstaller

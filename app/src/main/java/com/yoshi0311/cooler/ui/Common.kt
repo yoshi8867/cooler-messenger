@@ -76,7 +76,7 @@ const val NEXT_STEP = "다음 단계에서 됩니다"
 fun ConnState.sentence(): String = when (this) {
     ConnState.Unpaired -> "아직 PC와 연동되지 않았습니다."
     ConnState.Connecting -> "중계 서버에 연결하는 중입니다…"
-    ConnState.NoPc -> "중계 서버에는 연결됐지만 PC가 꺼져 있습니다(쿨패스가 돌고 있는지 확인해 주세요)."
+    ConnState.NoPc -> "중계 서버에는 연결됐지만 PC가 꺼져 있습니다(꿀메신저PC가 돌고 있는지 확인해 주세요)."
     ConnState.Ready -> "PC와 연결되어 있습니다."
     ConnState.Retrying -> "연결이 끊겨 다시 시도하는 중입니다."
 }

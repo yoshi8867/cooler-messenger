@@ -67,7 +67,7 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
     fun linkNotification(state: ConnState): Notification =
         NotificationCompat.Builder(ctx, CH_LINK)
             .setSmallIcon(R.drawable.ic_mail)
-            .setContentTitle("쿨러메신저 — " + when (state) {
+            .setContentTitle("꿀메신저 — " + when (state) {
                 ConnState.Ready -> "PC 연결됨"
                 ConnState.NoPc -> "PC 꺼짐"
                 ConnState.Unpaired -> "연동 안 됨"

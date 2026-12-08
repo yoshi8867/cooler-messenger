@@ -1,0 +1,186 @@
+# -*- coding: utf-8 -*-
+"""쿨메신저 받은쪽지 DB(*.udb, SQLite) 읽기. 언제나 읽기 전용으로만 연다."""
+import os
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import datetime
+
+# 수신자/참조 표시 규칙: 나를 뺀 사람이 10명 이하면 모두 이름, 그 위는 10명+"외 N명",
+# 받는 사람이 통틀어 30명 이상이면 전체 발송으로 보고 머릿수만 보여 준다.
+NAME_LIMIT = 10
+MASS_LIMIT = 30
+
+
+@dataclass
+class Message:
+    key: int
+    sender: str
+    title: str
+    text: str
+    received: str                 # '2026/12/04 10:19:00 (금)'
+    files: list = field(default_factory=list)
+    sizes: list = field(default_factory=list)   # 첨부 크기(바이트), files 와 같은 순서
+    link: str = ""
+    to_line: str = ""             # 수신자 표시 문구 (이미 가공됨)
+    cc_line: str = ""             # 참조 표시 문구
+
+    @property
+    def received_at(self):
+        """수신 시각. 형식이 낯설면 None."""
+        try:
+            return datetime.strptime((self.received or "")[:19], "%Y/%m/%d %H:%M:%S")
+        except ValueError:
+            return None
+
+    @property
+    def is_empty(self):
+        """발신자 '알 수 없음'·제목·본문 없이 들어오는 시스템 행(MessageType 28)."""
+        return not (self.title.strip() or self.text.strip() or self.files or self.link)
+
+
+def parse_files(file_path):
+    """FilePath 칸에서 첨부 파일 이름만 뽑는다.
+    형식: |개수|크기;크기|폴더|파일명|코드|폴더|파일명|코드|"""
+    tokens = (file_path or "").strip("|").split("|")
+    if len(tokens) < 4:
+        return []
+    return [name for name in tokens[2:][1::3] if name]
+
+
+def parse_sizes(file_path):
+    """FilePath 칸에서 파일별 크기(바이트). '합계;크기;크기' 의 합계는 뗀다."""
+    tokens = (file_path or "").strip("|").split("|")
+    if len(tokens) < 4:
+        return []
+    try:
+        return [int(x) for x in tokens[1].split(";")][1:]
+    except ValueError:
+        return []
+
+
+def parse_people(lst):
+    """ReferenceList/CCList 칸에서 사람 번호만 뽑는다. 형식: |개수|번호|번호|…|"""
+    parts = [x for x in (lst or "").split("|") if x != ""]
+    return parts[1:] if len(parts) >= 2 else []   # 맨 앞은 머릿수
+
+
+def _people_line(ids, names, owner):
+    """사람 번호 목록 → 표시 문구. owner(나)는 이름 대신 '나'로 접고 머릿수에서 뺀다."""
+    total = len(ids)
+    if total == 0:
+        return ""
+    me_in = owner is not None and owner in ids
+    others = [i for i in ids if i != owner]
+    k = len(others)
+    if me_in and k == 0:
+        return ""                                 # 나 혼자 받은 쪽지 — 따로 적지 않는다
+    if total >= MASS_LIMIT:                       # 전체 발송: 이름 생략, 머릿수만
+        base = f"{total}명 (전체 발송)"
+        return "나 포함 " + base if me_in else base
+    shown = [names.get(i, i) for i in others]
+    if k > NAME_LIMIT:
+        text = ", ".join(shown[:NAME_LIMIT]) + f" 외 {k - NAME_LIMIT}명"
+    else:
+        text = ", ".join(shown)
+    return f"나 외 {k}명 — {text}" if me_in else text
+
+
+def _load_members(conn, db_path):
+    """{번호: 이름} 지도와 나(파일 주인)의 번호. 이름은 ':' 앞(부서 떼고)만 쓴다."""
+    names, owner = {}, None
+    stem = os.path.splitext(os.path.basename(db_path))[0]
+    try:
+        rows = conn.execute("SELECT K_MemberID, MemberID, MemberName FROM tbl_member").fetchall()
+    except sqlite3.Error:
+        return names, owner
+    for k, mid, nm in rows:
+        base = (nm or "").split(":")[0].strip()
+        names[str(k)] = base or (mid or str(k))
+        if owner is None and (base == stem or (mid or "") == stem):
+            owner = str(k)
+    return names, owner
+
+
+class _Conn(sqlite3.Connection):
+    """이름 지도(cp_names)·나의 번호(cp_owner)를 붙여 두려고 둔 서브클래스.
+    sqlite3.Connection 자체에는 임의 속성을 못 붙인다."""
+    cp_names = {}
+    cp_owner = None
+
+
+def connect(db_path):
+    uri = "file:" + db_path.replace("\\", "/") + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=5, check_same_thread=False, factory=_Conn)
+    conn.cp_names, conn.cp_owner = _load_members(conn, db_path)   # 이름 풀이에 쓴다
+    return conn
+
+
+def max_key(conn):
+    return conn.execute("SELECT COALESCE(MAX(MessageKey), 0) FROM tbl_recv").fetchone()[0]
+
+
+_COLS = ("SELECT MessageKey, Sender, Title, MessageText, ReceiveDate, FilePath, LinkURL, "
+         "ReferenceList, CCList FROM tbl_recv")
+
+
+def fetch_after(conn, since_key, limit=200):
+    rows = conn.execute(
+        _COLS + " WHERE MessageKey > ? ORDER BY MessageKey ASC LIMIT ?",
+        (since_key, limit)).fetchall()
+    return [_to_message(conn, r) for r in rows]
+
+
+def fetch_range(conn, lo, hi):
+    """lo < MessageKey <= hi 인 쪽지 전부 (밀린 쪽지 구간)."""
+    rows = conn.execute(
+        _COLS + " WHERE MessageKey > ? AND MessageKey <= ? ORDER BY MessageKey ASC",
+        (lo, hi)).fetchall()
+    return [_to_message(conn, r) for r in rows]
+
+
+def fetch_latest(conn, n):
+    rows = conn.execute(
+        _COLS + " ORDER BY MessageKey DESC LIMIT ?", (n,)).fetchall()
+    return [_to_message(conn, r) for r in reversed(rows)]
+
+
+def _to_message(conn, r):
+    key, sender, title, text, received, file_path, link, ref, cc = r
+    names = getattr(conn, "cp_names", {})
+    owner = getattr(conn, "cp_owner", None)
+    return Message(key=key, sender=sender or "", title=title or "", text=text or "",
+                   received=received or "", files=parse_files(file_path),
+                   sizes=parse_sizes(file_path), link=link or "",
+                   to_line=_people_line(parse_people(ref), names, owner),
+                   cc_line=_people_line(parse_people(cc), names, owner))
+
+
+# ── 꿀메신저(폰 앱)용 조회 ─────────────────────────────────────────────────
+def fetch_before(conn, before, n):
+    """MessageKey < before 인 받은 쪽지 n통 (옛 쪽지 더 보기). 오래된 것이 앞."""
+    rows = conn.execute(
+        _COLS + " WHERE MessageKey < ? ORDER BY MessageKey DESC LIMIT ?", (before, n)).fetchall()
+    return [_to_message(conn, r) for r in reversed(rows)]
+
+
+def fetch_key(conn, key):
+    """받은 쪽지 한 통. 없으면 None."""
+    row = conn.execute(_COLS + " WHERE MessageKey = ?", (key,)).fetchone()
+    return _to_message(conn, row) if row else None
+
+
+def fetch_sent(conn, before, n):
+    """보낸 쪽지 n통 (MessageKey < before, before 가 0 이면 최신부터). 오래된 것이 앞.
+    Message 의 sender 칸에 '받는 사람'을, received 칸에 보낸 시각을 담는다."""
+    where = "WHERE MessageKey < ? " if before else ""
+    args = (before, n) if before else (n,)
+    rows = conn.execute(
+        "SELECT MessageKey, Receiver, Title, MessageText, SendDate, FilePath, LinkURL, "
+        "ReferenceList, CCList FROM tbl_send " + where + "ORDER BY MessageKey DESC LIMIT ?",
+        args).fetchall()
+    out = []
+    for r in reversed(rows):
+        m = _to_message(conn, r)
+        m.to_line = ""            # 받는 사람은 sender 칸(Receiver 글자)에 이미 있다
+        out.append(m)
+    return out

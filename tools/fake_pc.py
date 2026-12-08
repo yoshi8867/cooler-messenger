@@ -32,13 +32,13 @@ import urllib.parse
 import aiohttp
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "pc-reference"))
+sys.path.insert(0, os.path.join(HERE, "..", "pc", "honeypc"))
 import wire  # noqa: E402
 
 KEY_FILE = os.path.join(HERE, ".fake_pc_key")       # 깃에 올리지 않는다. 지우면 새 열쇠(다시 짝짓기)
 BATCH, FIRST_SYNC, TS_WINDOW_MS = 30, 200, 120_000
 FILE_PART, FILE_MAX = 192 * 1024, 50 * 1024 * 1024       # 첨부 한 조각(원본 바이트), 상한
-NOTE = ("쿨러메신저 가짜 첨부입니다.\n폰에서 이 글이 열리면 받기·검증·저장이 된 것입니다.\n" * 40).encode("utf-8")
+NOTE = ("꿀메신저 가짜 첨부입니다.\n폰에서 이 글이 열리면 받기·검증·저장이 된 것입니다.\n" * 40).encode("utf-8")
 SAMPLE_FILES = [{"name": "안내문.txt", "size": len(NOTE)}, {"name": "연수자료_5MB.zip", "size": 5_000_000}]
 FILES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_files")   # 깃에 올리지 않는다
 if os.path.isdir(FILES_DIR):                             # 여기 넣어 둔 진짜 파일도 첨부로 내준다

@@ -79,7 +79,7 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
                 if (on && Build.VERSION.SDK_INT >= 33) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.setKeepAlive(on)
             }
             SwitchRow("알림에 제목 보이기", showTitle, enabled = keepAlive) { vm.setShowTitle(it) }
-            Text("켜 두면 「쿨러메신저 — PC 연결됨」 표시가 알림창과 상태표시줄에 늘 떠 있습니다(안드로이드가 연결 유지 앱에 붙이는 표시). 아래 버튼으로 들어가 그 알림을 끄면 표시만 사라지고 새 메시지 알림은 그대로 옵니다.", color = sub, fontSize = 13.sp)
+            Text("켜 두면 「꿀메신저 — PC 연결됨」 표시가 알림창과 상태표시줄에 늘 떠 있습니다(안드로이드가 연결 유지 앱에 붙이는 표시). 아래 버튼으로 들어가 그 알림을 끄면 표시만 사라지고 새 메시지 알림은 그대로 옵니다.", color = sub, fontSize = 13.sp)
             OutlinedButton(enabled = keepAlive, onClick = {
                 runCatching {
                     ctx.startActivity(

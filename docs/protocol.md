@@ -1,6 +1,6 @@
-# 쿨러메신저 — 폰 ⇄ PC 규약
+# 꿀메신저 — 폰 ⇄ PC 규약
 
-기준 구현은 PC 쪽 `coolpass/coolpass/wire.py`(봉투)와 `bridge.py`(요청 처리)다. 여기 적힌 것과 코드가 다르면 코드가 맞다.
+기준 구현은 PC 쪽 `pc/honeypc/wire.py`(봉투)와 `bridge.py`(요청 처리)다. 여기 적힌 것과 코드가 다르면 코드가 맞다.
 
 ## 연결
 
