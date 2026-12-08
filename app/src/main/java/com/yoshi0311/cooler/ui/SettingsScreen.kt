@@ -1,6 +1,13 @@
 package com.yoshi0311.cooler.ui
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Switch
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +44,12 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
     var askClear by remember { mutableStateOf(false) }
     var askUnpair by remember { mutableStateOf(false) }
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
+    val keepAlive by vm.keepAlive.collectAsStateWithLifecycle()
+    val showTitle by vm.showTitle.collectAsStateWithLifecycle()
+    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        vm.setKeepAlive(true)
+        if (!granted) vm.notify("알림 권한이 꺼져 있어 연결만 유지합니다. 폰 설정에서 알림을 허용해 주세요")
+    }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         HeaderBar { HeaderTitle("설정") }
@@ -47,7 +60,15 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
             Section("연결 상태")
             Text(state.sentence(), color = MaterialTheme.colorScheme.onSurface)
             Text("중계 서버  " + (url ?: "(없음)"), color = sub, fontSize = 13.sp)
-            Text("앱이 화면에 있을 때만 연결합니다.", color = sub, fontSize = 13.sp)
+            Text(if (keepAlive) "앱을 닫아도 연결을 유지합니다." else "앱이 화면에 있을 때만 연결합니다.", color = sub, fontSize = 13.sp)
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Section("알림")
+            SwitchRow("새 메시지 알림 (연결 유지)", keepAlive) { on ->
+                if (on && Build.VERSION.SDK_INT >= 33) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.setKeepAlive(on)
+            }
+            SwitchRow("알림에 제목 보이기", showTitle, enabled = keepAlive) { vm.setShowTitle(it) }
+            Text("켜 두면 상단에 「쿨러메신저 — PC 연결됨」 표시가 늘 떠 있습니다. 화면을 오래 꺼 두었을 때 알림이 늦으면 폰 설정 → 배터리에서 이 앱을 '제한 없음'으로 바꿔 주세요.", color = sub, fontSize = 13.sp)
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Section("PC와 짝짓기")
@@ -83,6 +104,14 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
             confirmButton = { TextButton(onClick = { askUnpair = false; vm.unpair() }) { Text("짝 풀기") } },
             dismissButton = { TextButton(onClick = { askUnpair = false }) { Text("취소") } },
         )
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
 

@@ -47,17 +47,31 @@ fun MainNavigation(vm: AppViewModel) {
             showing = launch { snackbar.showSnackbar(text) }
         }
     }
+    // ponytail: 탭은 깊이 1. 첫 탭 위에 탭 하나만 올려 뒤로가기가 항상 첫 탭으로 오게
+    fun goTab(key: NavKey) {
+        if (current == key) return
+        while (backStack.size > 1) backStack.removeLastOrNull()
+        if (key != OrgChart) backStack.add(key)
+    }
+    // 알림을 눌러 들어오면 메시지함 위에 그 쪽지를 연다
+    val open by vm.openRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(open) {
+        val key = open ?: return@LaunchedEffect
+        vm.openRequest.value = null
+        while (backStack.size > 1) backStack.removeLastOrNull()
+        backStack.add(Inbox)
+        backStack.add(MessageView("recv", key))
+    }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),   // 머리띠·아래 띠는 각 화면이 스스로 비킨다
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (current !is MessageView) {
+            if (current is OrgChart || current is Inbox || current is Settings) {
                 NavigationBar {
                     tabs.forEach { (key, label, icon) ->
                         NavigationBarItem(
                             selected = current == key,
-                            // ponytail: 탭은 깊이 1. 첫 탭 위에 탭 하나만 올려 뒤로가기가 항상 첫 탭으로 오게
-                            onClick = { if (current != key) { while (backStack.size > 1) backStack.removeLastOrNull(); if (key != OrgChart) backStack.add(key) } },
+                            onClick = { goTab(key) },
                             icon = {
                                 BadgedBox(badge = {
                                     if (key == Inbox && unread > 0) Badge { Text(if (unread > 99) "99+" else unread.toString()) }
@@ -75,10 +89,33 @@ fun MainNavigation(vm: AppViewModel) {
             onBack = { backStack.removeLastOrNull() },
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
             entryProvider = entryProvider {
-                entry<OrgChart> { OrgChartScreen(state) }
-                entry<Inbox> { InboxScreen(vm, state, onOpen = { box, key -> backStack.add(MessageView(box, key)) }) }
+                entry<OrgChart> {
+                    OrgChartScreen(
+                        vm, state,
+                        onWrite = { p -> vm.startCompose(Draft.SEND, to = p); backStack.add(Compose) },
+                        // 받은·보낸 양쪽에서 이 사람 이름으로 거른 목록(보낸 쪽지의 from 칸은 받는 사람이다)
+                        onHistory = { p -> vm.query.value = InboxQuery(scope = 2, text = p.name); goTab(Inbox) },
+                    )
+                }
+                entry<Inbox> { InboxScreen(vm, state, onOpen = { box, key -> backStack.add(MessageView(box, key)) }, onWrite = { vm.startCompose(Draft.SEND); backStack.add(Compose) }, onCompose = { backStack.add(Compose) }) }
                 entry<Settings> { SettingsScreen(vm, state) }
-                entry<MessageView> { key -> MessageScreen(vm, key.box, key.key, onBack = { backStack.removeLastOrNull() }) }
+                entry<MessageView> { key ->
+                    MessageScreen(
+                        vm, key.box, key.key, onBack = { backStack.removeLastOrNull() },
+                        onCompose = { mode, m -> vm.startCompose(mode, orig = m); backStack.add(Compose) },
+                        onWrite = { p -> vm.startCompose(Draft.SEND, to = p); backStack.add(Compose) },
+                        onHistory = { p -> vm.query.value = InboxQuery(scope = 2, text = p.name); backStack.removeLastOrNull() },
+                    )
+                }
+                entry<Compose> { ComposeScreen(vm, state, onPick = { cc -> vm.pickingCc = cc; backStack.add(PickPerson) }, onBack = { backStack.removeLastOrNull() }) }
+                entry<PickPerson> {
+                    OrgChartScreen(
+                        vm, state, onWrite = {}, onHistory = {},
+                        onPick = { list -> vm.setPeople(list, vm.pickingCc); backStack.removeLastOrNull() },
+                        picked = vm.draft.value?.let { if (vm.pickingCc) it.ccs else it.tos }.orEmpty(),
+                        onClose = { backStack.removeLastOrNull() },
+                    )
+                }
             },
         )
     }

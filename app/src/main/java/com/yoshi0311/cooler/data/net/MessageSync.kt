@@ -4,7 +4,10 @@ import com.yoshi0311.cooler.data.MessageDao
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import com.yoshi0311.cooler.data.MessageEntity
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -23,6 +26,10 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
     /** 더 불러올 옛 쪽지가 없는 함 */
     val ended: StateFlow<Set<String>> = _ended
 
+    private val _arrived = MutableSharedFlow<List<MessageEntity>>(extraBufferCapacity = 16)
+    /** 방금 새로 들어온 받은 쪽지(밀려온 것, 또는 끊겼다 붙어 한꺼번에 받은 것). 첫 동기화는 내지 않는다 */
+    val arrived: SharedFlow<List<MessageEntity>> = _arrived
+
     init {
         scope.launch {
             conn.state.collect { if (it == ConnState.Ready) runCatching { hello() } }
@@ -30,7 +37,7 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
         scope.launch {
             conn.pushes.collect { f ->
                 val m = f.optJSONObject("m")?.let { messageOf(it, RECV, unread = true) } ?: return@collect
-                runCatching { dao.upsert(listOf(m)) }
+                if (runCatching { dao.upsert(listOf(m)) }.getOrDefault(0) > 0) _arrived.tryEmit(listOf(m))
             }
         }
     }
@@ -39,7 +46,8 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
     suspend fun hello() = mutex.withLock {
         val since = dao.maxKey(RECV) ?: 0L
         val frames = conn.request("hello", mapOf("since" to since))
-        dao.upsert(messagesOf(frames, RECV, unread = since > 0))
+        val list = messagesOf(frames, RECV, unread = since > 0)
+        if (dao.upsert(list) > 0 && since > 0) _arrived.tryEmit(list.filter { it.key > since })
     }
 
     /** 가진 것보다 옛 쪽지를 더 받는다. 받은 함이 비어 있으면 hello 로 대신한다 */

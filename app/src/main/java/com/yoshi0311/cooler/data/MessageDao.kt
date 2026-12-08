@@ -40,7 +40,7 @@ abstract class MessageDao {
      * filter 0 전체 · 1 안 읽음 · 2 첨부 있음 · 3 별표 / scope 0 내용 · 1 제목 · 2 보낸사람 / q 는 likeEscape 를 거친 글자(빈 글자면 전부)
      */
     @Query(
-        "SELECT box, `key`, sender, title, at, toLine, filesJson, unread, starred FROM messages WHERE box = :box " +
+        "SELECT box, `key`, sender, title, at, toLine, filesJson, unread, starred FROM messages WHERE box = :box AND deleted = 0 " +
             "AND (:filter = 0 OR (:filter = 1 AND unread = 1) OR (:filter = 2 AND filesJson != '') OR (:filter = 3 AND starred = 1)) " +
             "AND (:q = '' OR (:scope = 0 AND text LIKE '%' || :q || '%' ESCAPE '\\') " +
             "OR (:scope = 1 AND title LIKE '%' || :q || '%' ESCAPE '\\') " +
@@ -60,10 +60,10 @@ abstract class MessageDao {
     @Query("SELECT MIN(`key`) FROM messages WHERE box = :box")
     abstract suspend fun minKey(box: String): Long?
 
-    @Query("SELECT COUNT(*) FROM messages WHERE box = 'recv' AND unread = 1")
+    @Query("SELECT COUNT(*) FROM messages WHERE box = 'recv' AND unread = 1 AND deleted = 0")
     abstract fun unreadCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM messages")
+    @Query("SELECT COUNT(*) FROM messages WHERE deleted = 0")
     abstract fun count(): Flow<Int>
 
     @Query("UPDATE messages SET unread = 0 WHERE box = :box AND `key` = :key AND unread = 1")
@@ -71,6 +71,13 @@ abstract class MessageDao {
 
     @Query("UPDATE messages SET starred = NOT starred WHERE box = :box AND `key` = :key")
     abstract suspend fun toggleStar(box: String, key: Long)
+
+    @Query("SELECT * FROM messages WHERE box = :box AND `key` = :key")
+    abstract suspend fun get(box: String, key: Long): MessageEntity?
+
+    /** 폰에서만 지운다(목록에서 감춤) */
+    @Query("UPDATE messages SET deleted = 1, unread = 0 WHERE box = :box AND `key` = :key")
+    abstract suspend fun hide(box: String, key: Long)
 
     @Query("DELETE FROM messages")
     abstract suspend fun clear()

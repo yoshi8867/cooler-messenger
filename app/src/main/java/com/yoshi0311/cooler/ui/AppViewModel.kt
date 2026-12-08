@@ -7,9 +7,14 @@ import com.yoshi0311.cooler.data.MessageEntity
 import com.yoshi0311.cooler.data.MessageRow
 import com.yoshi0311.cooler.data.PairSettings
 import com.yoshi0311.cooler.data.likeEscape
+import com.yoshi0311.cooler.data.nameOf
+import com.yoshi0311.cooler.data.roleOf
 import com.yoshi0311.cooler.data.net.ConnState
 import com.yoshi0311.cooler.data.net.Connection
 import com.yoshi0311.cooler.data.net.MessageSync
+import com.yoshi0311.cooler.data.net.Notifier
+import com.yoshi0311.cooler.data.net.OrgStore
+import com.yoshi0311.cooler.data.net.Person
 import com.yoshi0311.cooler.data.net.RequestError
 import com.yoshi0311.cooler.data.parsePairLink
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -24,7 +29,20 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
 import javax.inject.Inject
+
+/** 쓰고 있는 글. mode 는 규약의 요청 이름 그대로 */
+data class Draft(
+    val mode: String, val orig: MessageEntity? = null,
+    /** 받는사람·참조. 회신은 받는 사람이 원문의 보낸 사람으로 정해져 있어 둘 다 쓰지 않는다 */
+    val tos: List<Person> = emptyList(), val ccs: List<Person> = emptyList(),
+    val title: String = "", val body: String = "",
+) {
+    companion object { const val SEND = "send"; const val REPLY = "reply"; const val FORWARD = "forward" }
+}
 
 /** 메시지함의 고른 것들 */
 data class InboxQuery(val box: String = MessageSync.RECV, val filter: Int = 0, val scope: Int = 0, val text: String = "")
@@ -39,6 +57,8 @@ class AppViewModel @Inject constructor(
     private val sync: MessageSync,
     private val dao: MessageDao,
     private val pair: PairSettings,
+    private val org: OrgStore,
+    private val notifier: Notifier,
 ) : ViewModel() {
     val state: StateFlow<ConnState> = conn.state
     val serverUrl: StateFlow<String?> = pair.url
@@ -65,8 +85,25 @@ class AppViewModel @Inject constructor(
 
     fun notify(text: String) { _notices.trySend(text) }
 
-    fun onStart() = conn.connect()
-    fun onStop() = conn.disconnect()
+    fun onStart() {
+        notifier.appVisible = true
+        conn.connect()
+        notifier.startIfWanted()
+    }
+
+    /** 알림(연결 유지)을 켰으면 화면을 떠나도 끊지 않는다 */
+    fun onStop() {
+        notifier.appVisible = false
+        if (!notifier.keepAlive.value) conn.disconnect()
+    }
+
+    val keepAlive = notifier.keepAlive
+    val showTitle = notifier.showTitle
+    fun setKeepAlive(on: Boolean) = notifier.setKeepAlive(on)
+    fun setShowTitle(on: Boolean) = notifier.setShowTitle(on)
+
+    /** 알림을 눌러 들어왔을 때 열 받은 쪽지 번호 */
+    val openRequest = MutableStateFlow<Long?>(null)
 
     /** 짝짓기 링크를 받아 저장하고 곧바로 붙는다. 링크가 틀리면 false */
     fun pairWith(link: String): Boolean {
@@ -130,6 +167,123 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch {
             try { sync.loadOlder(box) } catch (e: RequestError) { notify(e.message ?: "불러오지 못했습니다") } finally { loadingOlder.value = false }
         }
+    }
+
+    val orgGroups = org.groups
+    val orgCollapsed = org.collapsed
+    val orgFavorites = org.favorites
+    val orgRefreshing = MutableStateFlow(false)
+    fun toggleOrgGroup(path: String) = org.toggleCollapsed(path)
+    fun toggleOrgFavorite(id: String) = org.toggleFavorite(id)
+
+    /** 조직도 새로 받기. quiet 는 화면이 알아서 부르는 것(1분마다) — 돌림 표시도 실패 안내도 없다 */
+    fun refreshOrg(quiet: Boolean) {
+        if (orgRefreshing.value) return
+        if (!quiet) orgRefreshing.value = true
+        viewModelScope.launch {
+            try { org.refresh() } catch (e: RequestError) { if (!quiet) notify(e.message ?: "불러오지 못했습니다") } finally { orgRefreshing.value = false }
+        }
+    }
+
+    // ponytail: 쓰던 글은 앱이 살아 있는 동안만 남는다. 앱이 죽어도 남기려면 prefs 에 적는다
+    val draft = MutableStateFlow<Draft?>(null)
+    val sending = MutableStateFlow(false)
+    private var sendId: String? = null      // 답을 못 들은 발송은 같은 id 로 다시 보낸다(PC 가 두 번 보내지 않게)
+
+    /** 쓰기 화면을 열기 전에 부른다. 새 메시지는 쓰던 글이 있으면 이어 쓴다(받는 사람만 바꿈) */
+    fun startCompose(mode: String, orig: MessageEntity? = null, to: Person? = null) {
+        val d = draft.value
+        if (mode == Draft.SEND && d?.mode == Draft.SEND && (d.body.isNotBlank() || d.title.isNotBlank() || to == null)) {
+            if (to != null) addPerson(to, cc = false)
+            return
+        }
+        val title = when (mode) {
+            Draft.REPLY -> "RE: " + orig?.title.orEmpty()
+            Draft.FORWARD -> "FW: " + orig?.title.orEmpty()
+            else -> ""
+        }
+        draft.value = Draft(mode, orig, listOfNotNull(to), title = title.take(TITLE_MAX))
+        sendId = null
+    }
+
+    fun editDraft(change: (Draft) -> Draft) {
+        draft.value = draft.value?.let(change)
+        sendId = null
+    }
+
+    /** 받는 사람 고르기 화면이 어느 칸을 채우는 중인가 */
+    var pickingCc = false
+
+    /** 받는사람(또는 참조)에 더한다. 이미 어느 칸에든 있는 사람은 그 칸으로 옮긴다 */
+    fun addPerson(p: Person, cc: Boolean) = editDraft { d ->
+        val same = { x: Person -> x.id == p.id }
+        val tos = d.tos.filterNot(same)
+        val ccs = d.ccs.filterNot(same)
+        if (cc) d.copy(tos = tos, ccs = ccs + p) else d.copy(tos = tos + p, ccs = ccs)
+    }
+
+    /** 고르기 화면의 「완료」: 그 칸을 고른 사람들로 바꾼다. 다른 칸에 있던 같은 사람은 뺀다 */
+    fun setPeople(list: List<Person>, cc: Boolean) = editDraft { d ->
+        val ids = list.map { it.id }.toSet()
+        if (cc) d.copy(tos = d.tos.filterNot { it.id in ids }, ccs = list) else d.copy(tos = list, ccs = d.ccs.filterNot { it.id in ids })
+    }
+
+    fun removePerson(p: Person) = editDraft { d -> d.copy(tos = d.tos - p, ccs = d.ccs - p) }
+
+    /** 보낸다. 끝나면 done(실패 사유 또는 null). 성공하면 쓰던 글을 비우고 보낸함을 새로 받는다 */
+    fun send(done: (String?) -> Unit) {
+        val d = draft.value ?: return
+        if (sending.value) return
+        sending.value = true
+        val id = sendId ?: UUID.randomUUID().toString().also { sendId = it }
+        val fields = buildMap<String, Any?> {
+            put("title", d.title.trim())
+            put("body", d.body)
+            if (d.mode != Draft.SEND) put("key", d.orig?.key)
+            if (d.mode != Draft.REPLY) {
+                // 한 명·참조 없음은 옛 꼴(to·dept) 그대로. 여럿이면 tos·ccs — 이를 모르는 PC 는 거절한다(일부에게만 가는 일이 없게)
+                if (d.tos.size == 1 && d.ccs.isEmpty()) { put("to", d.tos[0].name); put("dept", d.tos[0].dept) }
+                else { put("tos", people(d.tos)); if (d.ccs.isNotEmpty()) put("ccs", people(d.ccs)) }
+            }
+        }
+        viewModelScope.launch {
+            try {
+                conn.request(d.mode, fields, id)
+                draft.value = null
+                sendId = null
+                notify("보냈습니다")
+                done(null)
+                runCatching { sync.refreshSent() }
+            } catch (e: RequestError) {
+                if (e.fromPc) sendId = null       // PC 가 거절했다 — 같은 id 로는 같은 거절만 돌아온다
+                done(e.message ?: "보내지 못했습니다")
+            } finally {
+                sending.value = false
+            }
+        }
+    }
+
+    private fun people(list: List<Person>) = JSONArray(list.map { JSONObject().put("to", it.name).put("dept", it.dept) })
+
+    /** 목록에서 밀어 회신: 그 쪽지를 읽어 회신 글을 시작하고 then(쓰기 화면 열기) */
+    fun startReply(key: Long, then: () -> Unit) {
+        viewModelScope.launch {
+            val m = dao.get(MessageSync.RECV, key) ?: return@launch
+            startCompose(Draft.REPLY, orig = m)
+            then()
+        }
+    }
+
+    fun deleteLocal(box: String, key: Long) {
+        viewModelScope.launch { dao.hide(box, key); notify("폰에서 지웠습니다 (쿨메신저에는 그대로 있습니다)") }
+    }
+
+    /** 쪽지의 보낸사람(`이름:담당(아이디)`)을 조직도에서 찾는다. 없으면 이름·담당만 아는 사람 */
+    fun personOf(sender: String): Person {
+        val name = nameOf(sender)
+        val role = roleOf(sender)
+        val all = org.groups.value.flatMap { it.people }.filter { it.name == name }
+        return all.firstOrNull { it.role == role } ?: all.firstOrNull() ?: Person(name, role, "", "", "?", "")
     }
 
     fun message(box: String, key: Long): Flow<MessageEntity?> = dao.one(box, key)

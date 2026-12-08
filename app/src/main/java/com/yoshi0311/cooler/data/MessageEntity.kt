@@ -26,6 +26,8 @@ data class MessageEntity(
     val filesJson: String = "",
     val unread: Boolean = false,
     val starred: Boolean = false,
+    /** 폰에서 지웠다. 줄은 남겨 둔다 — 지우면 다음에 PC 에서 다시 받아 되살아난다 */
+    val deleted: Boolean = false,
 )
 
 /** 목록에 쓰는 줄(본문은 싣지 않는다) */

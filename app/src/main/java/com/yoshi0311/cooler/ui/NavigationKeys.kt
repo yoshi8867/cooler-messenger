@@ -8,3 +8,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object Settings : NavKey
 /** 메시지 한 통 읽기 */
 @Serializable data class MessageView(val box: String, val key: Long) : NavKey
+/** 메시지 쓰기·회신·전달(쓰는 글은 AppViewModel.draft) */
+@Serializable data object Compose : NavKey
+/** 쓰기 화면에서 받는 사람 고르기 */
+@Serializable data object PickPerson : NavKey

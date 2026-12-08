@@ -1,6 +1,8 @@
 package com.yoshi0311.cooler.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -27,7 +29,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,7 +74,7 @@ import java.time.LocalDate
 /** 메시지함: 쿨메신저의 메시지 관리함을 두 줄 카드 목록으로 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: Long) -> Unit) {
+fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: Long) -> Unit, onWrite: () -> Unit, onCompose: () -> Unit) {
     val q by vm.query.collectAsStateWithLifecycle()
     val rows by vm.rows.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
@@ -113,7 +118,14 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
                         }
                     }
                 } else if (list != null) {
-                    items(list, key = { it.key }) { row -> MessageRowItem(row, today) { onOpen(row.box, row.key) } }
+                    items(list, key = { it.key }) { row ->
+                        MessageRowItem(
+                            row, today,
+                            onReply = { vm.startReply(row.key, onCompose) },
+                            onStar = { vm.toggleStar(row.box, row.key) },
+                            onDelete = { vm.deleteLocal(row.box, row.key) },
+                        ) { onOpen(row.box, row.key) }
+                    }
                     if (plain && (loadingOlder || q.box in ended)) {
                         item(key = "foot") {
                             Text(
@@ -126,7 +138,7 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
                 }
             }
         }
-        SearchBar(q, onScope = { vm.query.value = q.copy(scope = it) }, onText = { vm.query.value = q.copy(text = it) }, onWrite = { vm.notify(NEXT_STEP) })
+        SearchBar(q, onScope = { vm.query.value = q.copy(scope = it) }, onText = { vm.query.value = q.copy(text = it) }, onWrite = onWrite)
     }
 }
 
@@ -168,16 +180,41 @@ private fun BoxTab(label: String, selected: Boolean, onClick: () -> Unit) {
     )
 }
 
+/** 받은 쪽지는 왼쪽으로 밀면 회신(줄은 제자리로 돌아온다), 길게 누르면 별표·폰에서 지우기 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MessageRowItem(row: MessageRow, today: LocalDate, onReply: () -> Unit, onStar: () -> Unit, onDelete: () -> Unit, onClick: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val reply by rememberUpdatedState(onReply)
+    val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { if (it == SwipeToDismissBoxValue.EndToStart) reply(); false })
+    SwipeToDismissBox(
+        state = swipe, enableDismissFromStartToEnd = false, enableDismissFromEndToStart = row.box == MessageSync.RECV,
+        backgroundContent = {
+            Box(Modifier.fillMaxSize().background(HeaderBlueDeep).padding(horizontal = 18.dp), contentAlignment = Alignment.CenterEnd) {
+                Text("↩ 회신", color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
+        },
+    ) {
+        Box(Modifier.background(MaterialTheme.colorScheme.background)) {
+            MessageRowCard(row, today, Modifier.combinedClickable(onClick = onClick, onLongClick = { menu = true }))
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text(if (row.starred) "별표 풀기" else "별표") }, onClick = { menu = false; onStar() })
+                DropdownMenuItem(text = { Text("폰에서 지우기") }, onClick = { menu = false; onDelete() })
+            }
+        }
+    }
+}
+
 /** 두 줄 카드: 이름(+받는 사람 요약)·날짜 / 제목·첨부 수. 안 읽은 것은 굵게 */
 @Composable
-private fun MessageRowItem(row: MessageRow, today: LocalDate, onClick: () -> Unit) {
+private fun MessageRowCard(row: MessageRow, today: LocalDate, modifier: Modifier) {
     val sent = row.box == MessageSync.SENT
     val name = remember(row.sender, sent) { if (sent) namesLine(row.sender) else nameOf(row.sender) }
     val summary = remember(row.toLine, sent) { if (sent) "" else toSummary(row.toLine) }
     val fileCount = remember(row.filesJson) { filesOf(row.filesJson).size }
     val ink = if (row.unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     val weight = if (row.unread) FontWeight.Bold else FontWeight.Normal
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    Column(modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(

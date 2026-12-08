@@ -42,7 +42,7 @@ enum class ConnState {
 }
 
 /** 요청 실패. message 는 사용자에게 그대로 보여 줄 수 있는 한국어 문장(PC 가 준 `why` 포함) */
-class RequestError(why: String) : Exception(why)
+class RequestError(why: String, /** PC 가 거절한 것(`err` 답). false 면 끊김·무응답이라 PC 가 했는지 모른다 */ val fromPc: Boolean = false) : Exception(why)
 
 /**
  * 중계 서버와의 웹소켓 한 줄. docs/protocol.md 대로 봉투를 싸고 푼다.
@@ -158,7 +158,11 @@ class Connection @Inject constructor(private val pair: PairSettings) {
     private fun handle(text: String) {
         if (text.startsWith("{\"sys\"")) {            // 중계 서버가 하는 말 — 암호문이 아니다
             val sys = runCatching { JSONObject(text).getJSONObject("sys") }.getOrNull() ?: return
-            if (sys.has("pc")) _state.value = if (sys.optBoolean("pc")) ConnState.Ready else ConnState.NoPc
+            if (sys.has("pc")) {
+                val up = sys.optBoolean("pc")
+                _state.value = if (up) ConnState.Ready else ConnState.NoPc
+                if (!up) failPending()                // PC 가 나갔다 — 답은 오지 않는다. 30초 기다리게 두지 않는다
+            }
             return
         }
         val k = key ?: return
@@ -173,9 +177,9 @@ class Connection @Inject constructor(private val pair: PairSettings) {
     /**
      * PC 에 요청하고 답을 모아 돌려준다. `msgs` 답은 `more=false` 까지 여러 프레임, 그 밖은 한 프레임.
      * 실패(`err` 답, 끊김, 30초 동안 답 없음)는 [RequestError].
+     * 같은 id 로 다시 부르면 PC 는 다시 실행하지 않고 전의 답을 준다(발송이 두 번 나가지 않게).
      */
-    suspend fun request(t: String, fields: Map<String, Any?> = emptyMap()): List<JSONObject> {
-        val id = UUID.randomUUID().toString()
+    suspend fun request(t: String, fields: Map<String, Any?> = emptyMap(), id: String = UUID.randomUUID().toString()): List<JSONObject> {
         val ch = Channel<JSONObject>(Channel.UNLIMITED)
         val frame = synchronized(lock) {
             val ws = socket
@@ -192,7 +196,7 @@ class Connection @Inject constructor(private val pair: PairSettings) {
             while (true) {
                 val f = withTimeout(TIMEOUT_MS) { ch.receive() }
                 val kind = f.optString("t")
-                if (kind == "err") throw RequestError(f.optString("why").ifEmpty { "PC가 요청을 거절했습니다." })
+                if (kind == "err") throw RequestError(f.optString("why").ifEmpty { "PC가 요청을 거절했습니다." }, fromPc = true)
                 out += f
                 if (kind != "msgs" || !f.optBoolean("more", false)) break
             }

@@ -19,6 +19,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
 
     <application
         android:allowBackup="true"
@@ -50,6 +53,8 @@
                 <data android:scheme="cooler" android:host="pair" />
             </intent-filter>
         </activity>
+        <!-- 새 메시지 알림을 켰을 때 연결을 붙들고 있는다 (PC → 폰으로 쪽지를 건네받는 용도) -->
+        <service android:name=".data.net.KeepAliveService" android:exported="false" android:foregroundServiceType="remoteMessaging" />
     </application>
 
 </manifest>

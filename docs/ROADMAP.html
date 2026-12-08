@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>쿨러메신저 로드맵</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2330; --sub:#5b6677; --line:#dfe3ea; --accent:#1f6feb;
+          --ok:#1a7f4b; --warn:#b4540a; --chip:#eef2f8; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12151b; --card:#1b2029; --ink:#e7ebf2; --sub:#9aa5b5; --line:#2e3541; --accent:#6aa5ff;
+            --ok:#5fd397; --warn:#f0a35a; --chip:#252c38; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); line-height:1.65;
+         font-family:"Pretendard","Malgun Gothic","Apple SD Gothic Neo",sans-serif; font-size:15.5px; }
+  main { max-width:860px; margin:0 auto; padding:32px 20px 80px; }
+  h1 { font-size:28px; margin:0 0 4px; }
+  h2 { font-size:19px; margin:40px 0 6px; padding-top:18px; border-top:1px solid var(--line); }
+  p { margin:8px 0; }
+  .sub { color:var(--sub); }
+  code { background:var(--chip); padding:1px 6px; border-radius:5px; font-size:13.5px;
+         font-family:Consolas,"D2Coding",monospace; }
+  .flow { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:16px 0; font-size:14px; }
+  .flow span { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 12px; }
+  .flow span.fake { border-color:var(--accent); color:var(--accent); font-weight:600; }
+  .flow i { color:var(--sub); font-style:normal; }
+  ol.steps { list-style:none; padding:0; margin:12px 0; counter-reset:s; }
+  ol.steps > li { counter-increment:s; background:var(--card); border:1px solid var(--line); border-radius:12px;
+                  padding:14px 18px 14px 58px; margin:10px 0; position:relative; }
+  ol.steps > li::before { content:counter(s); position:absolute; left:16px; top:14px; width:28px; height:28px;
+                  border-radius:50%; background:var(--chip); color:var(--sub); font-weight:700; font-size:14px;
+                  display:grid; place-items:center; }
+  ol.steps > li.now { border-color:var(--accent); }
+  ol.steps > li.now::before { background:var(--accent); color:#fff; }
+  ol.steps b.t { font-size:16.5px; }
+  ol.steps ul { margin:6px 0 4px; padding-left:18px; }
+  ol.steps .check { color:var(--sub); font-size:14px; margin-top:6px; }
+  ol.steps .check::before { content:"확인 "; font-weight:700; color:var(--ok); }
+  .tag { display:inline-block; font-size:12.5px; font-weight:600; padding:1px 8px; border-radius:99px;
+         background:var(--chip); color:var(--sub); margin-left:6px; white-space:nowrap; vertical-align:2px; }
+  .tag.now { background:var(--accent); color:#fff; }
+  .tag.hand { color:var(--warn); }
+  ul.plain { padding-left:20px; }
+  .done { color:var(--sub); font-size:14.5px; }
+  .done li { text-decoration:line-through; }
+</style>
+</head>
+<body>
+<main>
+<h1>쿨러메신저 로드맵</h1>
+<p class="sub">2026-12-08 · 집 노트북 기준. Render에 올리기 전까지 폰은 USB로 이 노트북에 붙는다(<code>adb reverse tcp:8787 tcp:8787</code> — 풀리면 다시 건다). 끝난 단계는 이 목록에서 지우고 맨 아래 「끝난 것」으로 내린다.<br>
+기획안은 <a href="PLAN.html">PLAN.html</a>, 전체 상태는 <code>STATUS.md</code>.</p>
+
+<h2>집에서 어떻게 시험하나</h2>
+<p>쿨메신저는 교무실 PC에만 있다. 집에서는 PC 자리에 <b>가짜 PC</b>를 세운다 — 진짜와 같은 봉투·규약으로 말하되,
+쪽지·조직도는 지어낸 표본이고 「발송」은 보낸 척만 한다. 앱 입장에서는 진짜 PC와 구별되지 않으므로
+화면·연결·알림을 여기서 끝까지 만들 수 있다.</p>
+<div class="flow">
+  <span class="fake">가짜 PC (파이썬, 표본 자료)</span><i>⇄</i>
+  <span>중계 서버 (처음엔 이 노트북, 나중엔 Render)</span><i>⇄</i>
+  <span>앱 (에뮬레이터 또는 내 폰)</span>
+</div>
+
+<h2>집에서 할 일 — 순서대로</h2>
+<ol class="steps">
+  <li class="now"><b class="t">Render에 중계 서버 올리기</b><span class="tag now">지금</span><span class="tag hand">선생님 손이 필요</span>
+    <ul>
+      <li>Render 새 계정 만들기·깃헙 저장소 연결은 직접 하셔야 한다(로그인이 걸려 있다). 그 뒤는 <code>render.yaml</code>이 알아서 한다.</li>
+      <li>올라가면 가짜 PC와 앱을 Render 주소로 바꿔 붙여 본다 — 이때부터 <b>실제 폰</b>으로도 시험할 수 있다.</li>
+      <li>무료 요금제는 한동안 조용하면 잠든다. 깨어나는 데 걸리는 시간과 다시 붙는 동작을 여기서 재 둔다.</li>
+    </ul>
+    <div class="check"><code>/health</code>가 ok, 가짜 PC ⇄ Render ⇄ 앱 왕복.</div>
+  </li>
+</ol>
+
+<h2>집에서 더 다듬을 수 있는 것 <span class="tag">필요해지면</span></h2>
+<ul class="plain">
+  <li>알림: 화면을 오래 끈 뒤에도 제때 오는지, 배터리 소모 — 실제 폰으로 하루 재 보기(Render에 올린 뒤).</li>
+  <li>폰을 껐다 켜면 앱을 한 번 열어야 알림이 다시 돈다(부팅 때 자동 시작 없음).</li>
+  <li>쓰던 글은 앱이 살아 있는 동안만 남는다.</li>
+  <li>전화 걸기(내선 → 직통번호 규칙이 정해지면), 첨부 메일로 받기.</li>
+</ul>
+
+<h2>교무실 PC에서 할 일 <span class="tag">집에서는 못 한다</span></h2>
+<ul class="plain">
+  <li><code>%APPDATA%\CoolPass\config.json</code>의 <code>cooler_url</code>에 Render 주소를 넣고 <code>bridge</code>를 붙인다.</li>
+  <li>쿨패스 설정 창에 짝짓기 링크·QR 보여 주기를 넣는다.</li>
+  <li>진짜 쪽지로 왕복: 받기, 새 쪽지 밀어주기(<code>msg</code>는 아직 실물 미확인), 「테스트장기호」에게 발송·회신·전달.</li>
+  <li><b>받는사람 여러 명·참조</b>: 앱과 가짜 PC는 됐다(<code>tos</code>·<code>ccs</code>, <code>protocol.md</code>). 진짜 <code>bridge.py</code>·<code>compose</code>가 쿨메신저 쓰기 창에 여러 명과 참조를 넣도록 만들어야 한다 — 그 전에는 PC가 거절한다.</li>
+  <li>제목 없는 새 메시지를 쿨메신저가 받아 주는지 확인(앱은 제목을 필수로 하지 않는다).</li>
+  <li><code>bridge</code>를 쿨패스 트레이에 묶어 늘 돌게 한다.</li>
+  <li>발송 잠금(<code>cooler_allow</code>) 풀기 — 맨 마지막.</li>
+</ul>
+
+<h2>정해 주실 것 <span class="tag">급하지 않다 — 해당 단계에서 다시 여쭙는다</span></h2>
+<ul class="plain">
+  <li>알림 방식: 연결 유지로 시작(권고) / FCM. → 7번 전에.</li>
+  <li>쪽지 DB를 구글 백업·기기 이전에서 뺄지(지금은 열쇠만 빠져 있다). 권고는 <b>뺀다</b> — 다시 받으면 되는 자료다.</li>
+  <li>전화: 내선 → 직통번호 규칙. → 조직도 화면에서 전화 걸기를 넣을 때.</li>
+  <li>첨부 메일 발송 방법(Gmail API / SMTP), 디스코드 전달 병행 기간. → 후순위.</li>
+</ul>
+
+<h2>끝난 것</h2>
+<ul class="plain done">
+  <li>알림 — 연결 유지 서비스, 새 메시지 알림(누르면 그 쪽지), 설정의 켜기·제목 보이기 (앱을 닫은 채 알림 확인)</li>
+  <li>남은 손짓 — 줄 밀어 회신, 길게 눌러 별표·폰에서 지우기, 보낸사람 → 사람 메뉴</li>
+  <li>쓰기 · 회신 · 전달 — 받는사람 여러 명·참조, 조직도에서 여러 명·폴더째 체크, 제목 없어도 됨</li>
+  <li>조직도 화면 — 묶음 접기·펴기, 상태 점, 이름·초성·부서 검색, 온라인만, 사람 메뉴, 즐겨찾기, 1분마다 갱신</li>
+  <li>폰에서 첫 실행 — 짝짓기·받은함·보낸함·읽기 확인 (에뮬레이터 대신 실제 폰, USB)</li>
+  <li>가짜 PC — <code style="text-decoration:none">tools/fake_pc.py</code> (스스로 시험: 요청 14개 왕복 통과)</li>
+  <li>0. 사전 시험 — 암호 규약 일치, 잠금 중 발송·답장, 첨부 포함 전달</li>
+  <li>1. PC 연결부 + 중계 서버 (로컬 왕복 16/16)</li>
+  <li>2. 앱 뼈대 (뭐먹 복제, 탭 3개)</li>
+  <li>3. 연결·짝짓기·메시지 받기 — 코드와 단위 테스트 34개 <span style="text-decoration:none;display:inline-block">(기기 확인은 위 2번)</span></li>
+</ul>
+</main>
+</body>
+</html>

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import com.yoshi0311.cooler.data.net.Notifier
 import com.yoshi0311.cooler.ui.theme.CoolerTheme
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -51,8 +52,9 @@ class MainActivity : ComponentActivity() {
 
     /** cooler://pair?u=…&k=… 로 열렸으면 짝짓는다. 열쇠가 든 링크는 어디에도 찍지 않는다 */
     private fun handleLink(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return   // 최근 앱에서 다시 연 것
+        if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return   // 최근 앱에서 다시 연 것
+        intent.getLongExtra(Notifier.EXTRA_KEY, -1L).takeIf { it >= 0 }?.let { vm.openRequest.value = it }   // 알림을 눌렀다
+        val data = intent.data ?: return
         if (data.scheme.equals("cooler", ignoreCase = true)) vm.pairWith(data.toString())
     }
 }
