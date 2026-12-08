@@ -1,0 +1,7 @@
+<!-- 로그오프: 회색 사람 + 빨간 X -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+  <path android:pathData="M4,21.5 C4,16 7.5,13.6 12,13.6 C16.5,13.6 20,16 20,21.5 Z" android:fillColor="#F4F4F4" android:strokeColor="#A6A6A6" android:strokeWidth="1.5" android:strokeLineJoin="round"/>
+  <path android:pathData="M12,3 A4.6,4.6 0 1,0 12,12.2 A4.6,4.6 0 1,0 12,3 Z" android:fillColor="#FFFFFF" android:strokeColor="#A6A6A6" android:strokeWidth="1.5"/>
+  <path android:pathData="M17.5,12.5 A5,5 0 1,0 17.5,22.5 A5,5 0 1,0 17.5,12.5 Z" android:fillColor="#D83A2C"/>
+  <path android:pathData="M15.6,15.6 L19.4,19.4 M19.4,15.6 L15.6,19.4" android:strokeColor="#FFFFFF" android:strokeWidth="1.6" android:strokeLineCap="round"/>
+</vector>

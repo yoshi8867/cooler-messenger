@@ -6,6 +6,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -104,7 +105,7 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
                         Box(Modifier.fillParentMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                             Text(
                                 when {
-                                    state == ConnState.Unpaired -> "설정에서 PC와 짝지어 주세요"
+                                    state == ConnState.Unpaired -> "설정에서 PC와 연동해 주세요"
                                     !plain -> "찾는 메시지가 없습니다"
                                     q.box == MessageSync.SENT -> "아직 보낸 메시지가 없습니다"
                                     else -> "아직 받은 메시지가 없습니다"
@@ -145,17 +146,12 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
     }
 }
 
-/** 머리띠: 연결 상태 한 줄 + 흰 탭 「받은메시지 | 보낸메시지」 + 「전체 메시지 ▾」 */
+/** 머리띠: 「전체 메시지 ▾」(받은 메시지에서만, 왼쪽) · 연결 표시(오른쪽 끝) 한 줄 + 흰 탭 「받은 메시지 | 보낸 메시지」 */
 @Composable
 private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit, onFilter: (Int) -> Unit) {
     Column(Modifier.fillMaxWidth().background(HeaderBlue).statusBarsPadding()) {
-        Text(state.shortLabel(), color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 2.dp))
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.Bottom) {
-            BoxTab("받은 메시지", q.box == MessageSync.RECV) { onBox(MessageSync.RECV) }
-            Spacer(Modifier.width(4.dp))
-            BoxTab("보낸 메시지", q.box == MessageSync.SENT) { onBox(MessageSync.SENT) }
-            Spacer(Modifier.weight(1f))
-            Box(Modifier.padding(bottom = 6.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 8.dp, end = 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (q.box == MessageSync.RECV) Box {
                 var open by remember { mutableStateOf(false) }
                 Text(
                     FILTERS[q.filter] + " ▾", color = Color.White, fontSize = 13.sp,
@@ -168,6 +164,13 @@ private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit
                     }
                 }
             }
+            Spacer(Modifier.weight(1f))
+            StatePill(state)
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.Bottom) {
+            BoxTab("받은 메시지", q.box == MessageSync.RECV) { onBox(MessageSync.RECV) }
+            Spacer(Modifier.width(4.dp))
+            BoxTab("보낸 메시지", q.box == MessageSync.SENT) { onBox(MessageSync.SENT) }
         }
     }
 }

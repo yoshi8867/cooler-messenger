@@ -10,7 +10,7 @@
   · udb 는 읽기 전용. 쿨메신저 창을 건드리는 것은 compose 뿐이다.
 
 실행: python -X utf8 -m coolpass.bridge            (설정의 cooler_url·cooler_key 사용)
-      python -X utf8 -m coolpass.bridge --pair     (열쇠가 없으면 만들고, 짝짓기 글자를 보여 준다)
+      python -X utf8 -m coolpass.bridge --pair     (열쇠가 없으면 만들고, 연동 글자를 보여 준다)
 """
 import asyncio
 import base64
@@ -119,12 +119,13 @@ def _read_part(path, off):
 
 
 def org_groups():
-    """조직도 → [{"dept": 바로 위 폴더, "path": 뿌리부터의 길, "people": [...]}] (쿨메신저 순서)."""
+    """조직도 → [{"dept": 바로 위 폴더, "path": 뿌리부터의 길, "people": [...]}] (쿨메신저 순서).
+    길에는 맨 위 묶음(학교 이름)도 넣는다 — 쿨메신저가 주는 글자 그대로, 여기서 정해 두지 않는다."""
     groups, stack, cur = [], [], None
     for depth, text, img, status in org.read_org():
         if text.startswith("("):
             if cur is None:
-                cur = {"dept": stack[-1] if stack else "", "path": " › ".join(stack[1:]), "people": []}
+                cur = {"dept": stack[-1] if stack else "", "path": " › ".join(stack), "people": []}
                 groups.append(cur)
             name, role, tail, ext = parse_person(text)
             cur["people"].append({"name": name, "role": role, "tail": tail, "ext": ext, "st": status})
@@ -440,7 +441,7 @@ class Bridge:
 
 
 def pair_link(url, key_text):
-    """폰 앱이 여는 짝짓기 링크. 열쇠가 들어 있다 — 로그에 찍거나 파일로 남기지 않는다."""
+    """폰 앱이 여는 연동 링크. 열쇠가 들어 있다 — 로그에 찍거나 파일로 남기지 않는다."""
     return "cooler://pair?u=" + urllib.parse.quote(url.rstrip("/"), safe="") + "&k=" + key_text
 
 
@@ -470,7 +471,7 @@ class Runner:
         try:
             key = wire.key_from_text(key_text)
         except ValueError:
-            self.log("[폰] 설정의 열쇠가 잘못됐습니다 — 설정에서 다시 짝지어 주세요")
+            self.log("[폰] 설정의 열쇠가 잘못됐습니다 — 설정에서 다시 연동해 주세요")
             return False
         ready = threading.Event()
 
@@ -526,7 +527,7 @@ def _main():
         print("설정에 cooler_url(중계 서버 주소)과 cooler_key(열쇠)가 있어야 합니다. 열쇠는 --pair 로 만듭니다.")
         raise SystemExit(2)
     if "--pair" in sys.argv:
-        print("짝짓기 링크·QR 은 쿨패스 설정 창의 「폰과 짝짓기」에서 봅니다.")
+        print("연동 링크·QR 은 쿨패스 설정 창의 「폰과 연동」에서 봅니다.")
     b = Bridge(url, wire.key_from_text(key_text), config.resolve_db_path(cfg),
                allow=cfg.get("cooler_allow"), log=lambda s: print(time.strftime("%H:%M:%S"), s, flush=True))
     try:

@@ -72,7 +72,10 @@ fun MainNavigation(vm: AppViewModel) {
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             if (current is OrgChart || current is Inbox || current is Settings) {
-                NavigationBar {
+                // 아래 띠는 바탕색 그대로(안드로이드의 뒤로·홈 단추 자리와 이어 보이게), 위쪽에 경계선 하나
+                androidx.compose.foundation.layout.Column {
+                androidx.compose.material3.HorizontalDivider(color = androidx.compose.material3.MaterialTheme.colorScheme.outline)
+                NavigationBar(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.background, tonalElevation = androidx.compose.ui.unit.Dp(0f)) {
                     tabs.forEach { (key, label, icon) ->
                         NavigationBarItem(
                             selected = current == key,
@@ -85,6 +88,7 @@ fun MainNavigation(vm: AppViewModel) {
                             label = { Text(label) },
                         )
                     }
+                }
                 }
             }
         },

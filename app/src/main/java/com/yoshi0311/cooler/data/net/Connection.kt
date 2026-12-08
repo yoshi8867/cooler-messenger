@@ -29,7 +29,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 enum class ConnState {
-    /** 짝짓기 안 됨 */
+    /** 연동 안 됨 */
     Unpaired,
     /** 중계 서버에 붙는 중 */
     Connecting,
@@ -84,7 +84,7 @@ class Connection @Inject constructor(private val pair: PairSettings) {
         _state.value = idle()
     }
 
-    /** 짝짓기 정보가 바뀌었을 때: 끊고 새 정보로 다시 붙는다 */
+    /** 연동 정보가 바뀌었을 때: 끊고 새 정보로 다시 붙는다 */
     fun reconnect() = synchronized(lock) {
         closeLocked()
         delaySec = FIRST_DELAY

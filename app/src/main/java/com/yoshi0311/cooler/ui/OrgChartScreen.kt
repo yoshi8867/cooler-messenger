@@ -163,8 +163,7 @@ fun OrgChartScreen(
                 Ic(R.drawable.ic_close, Color.White, Modifier.clickable(onClick = stopSelecting).padding(10.dp), desc = "고르기 끝내기")
                 HeaderTitle("${chosen.size}명 선택", Modifier.weight(1f))
             } else {
-                HeaderTitle("조직도")
-                Spacer(Modifier.width(10.dp))
+                HeaderTitle("조직도", Modifier.weight(1f))
                 StatePill(state)
             }
         }
@@ -177,7 +176,7 @@ fun OrgChartScreen(
                             Text(
                                 when {
                                     groups.isNotEmpty() -> "찾는 사람이 없습니다"
-                                    state == ConnState.Unpaired -> "설정에서 PC와 짝지어 주세요"
+                                    state == ConnState.Unpaired -> "설정에서 PC와 연동해 주세요"
                                     state == ConnState.Ready -> "조직도를 받는 중…"
                                     else -> "PC와 연결되면 조직도를 받아 옵니다"
                                 },
@@ -285,12 +284,12 @@ private fun FolderRow(r: OrgRow, open: Boolean, mark: Int? = null, onMark: () ->
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).combinedClickable(onClick = onClick, onLongClick = onHold)) {
         Row(Modifier.padding(start = 10.dp + INDENT * r.depth, end = 12.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (mark != null) Ic(
-                mark, if (mark == R.drawable.ic_check_box_blank) sub else HeaderBlueDeep,
-                Modifier.padding(end = 6.dp).clickable(onClick = onMark), size = 24.dp,
+            FoldMark(open)
+            Spacer(Modifier.width(8.dp))
+            if (mark != null) CoolCheck(
+                when (mark) { R.drawable.ic_check_box -> 1; R.drawable.ic_check_box_some -> 2; else -> 0 },
+                Modifier.padding(end = 8.dp).clickable(onClick = onMark),
             )
-            Ic(R.drawable.ic_expand_more, sub, Modifier.rotate(if (open) 0f else -90f), size = 20.dp)
-            Spacer(Modifier.width(2.dp))
             Text(r.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text(r.count.toString(), color = sub, fontSize = 12.sp)
         }
@@ -298,17 +297,10 @@ private fun FolderRow(r: OrgRow, open: Boolean, mark: Int? = null, onMark: () ->
     }
 }
 
-/** 파랑=온라인, 주황=부재중, 회색=로그오프, 빈 동그라미=모름 */
+/** 재실·부재중·로그오프 아이콘 */
 @Composable
 private fun StatusDot(st: String) {
-    val gray = MaterialTheme.colorScheme.outline
-    val m = Modifier.size(10.dp)
-    when (st) {
-        ONLINE -> Box(m.background(HeaderBlueDeep, CircleShape))
-        "부재중" -> Box(m.background(Color(0xFFF0A030), CircleShape))
-        "로그오프" -> Box(m.background(gray, CircleShape))
-        else -> Box(m.border(1.5.dp, gray, CircleShape))
-    }
+    StatusIcon(st)
 }
 
 @Composable
@@ -325,10 +317,10 @@ private fun PersonRow(p: Person, depth: Int, starred: Boolean, checked: Boolean?
 private fun PersonRowBody(p: Person, depth: Int, starred: Boolean, checked: Boolean?, onHold: () -> Unit, onClick: () -> Unit) {
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).combinedClickable(onClick = onClick, onLongClick = onHold)) {
-        Row(Modifier.padding(start = 16.dp + INDENT * depth, end = 14.dp, top = 11.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (checked != null) Ic(if (checked) R.drawable.ic_check_box else R.drawable.ic_check_box_blank, if (checked) HeaderBlueDeep else sub, Modifier.padding(end = 10.dp), size = 24.dp)
+        Row(Modifier.padding(start = 16.dp + INDENT * depth, end = 14.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (checked != null) CoolCheck(if (checked) 1 else 0, Modifier.padding(end = 8.dp))
             StatusDot(p.st)
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             if (starred) Ic(R.drawable.ic_star, StarYellow, Modifier.padding(end = 3.dp), size = 15.dp)
             Text(p.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (p.st == "로그오프") sub else MaterialTheme.colorScheme.onSurface)
             Text(

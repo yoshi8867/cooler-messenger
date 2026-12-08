@@ -79,7 +79,7 @@ fun sizeLabel(bytes: Long?): String = when {
 fun likeEscape(q: String): String =
     q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
-/** 짝짓기 링크에서 꺼낸 것 */
+/** 연동 링크에서 꺼낸 것 */
 data class PairLink(val url: String, val keyText: String)
 
 /**

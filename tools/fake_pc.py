@@ -146,7 +146,7 @@ def make_boxes(now=None):
 
 
 def org_groups():
-    return [{"dept": d, "path": (f"{p} › {d}" if p else d),
+    return [{"dept": d, "path": "가짜고등학교 › " + (f"{p} › {d}" if p else d),       # 맨 위 묶음(학교)도 길에 든다
              "people": [{"name": n, "role": r, "tail": (f"내선 {e}" if e else ""), "ext": e, "st": st}
                         for n, r, e, st in ps]} for d, p, ps in ORG]
 

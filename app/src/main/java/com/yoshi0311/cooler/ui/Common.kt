@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -38,9 +39,30 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yoshi0311.cooler.data.net.ConnState
 
-/** 쿨메신저 머리띠 파랑. 다크 테마에서도 그대로 쓴다 */
-val HeaderBlue = Color(0xFF4A9FDC)
-val HeaderBlueDeep = Color(0xFF2E86C9)
+/** 머리띠 색 넷(쿨메신저 PC판의 색 그대로). deep 은 버튼·눌린 탭에 쓰는 한 단계 짙은 색 */
+enum class Accent(val label: String, val main: Color, val deep: Color) {
+    BLUE("하늘", Color(0xFF56A6DD), Color(0xFF3B8DC8)),
+    NAVY("남색", Color(0xFF565D7A), Color(0xFF41475F)),
+    PINK("분홍", Color(0xFFEF87D3), Color(0xFFD768B9)),
+    VIOLET("보라", Color(0xFF6C55AD), Color(0xFF574293)),
+}
+
+/** 지금 고른 색. 바꾸면 화면 전체가 따라 바뀐다 */
+var accent by mutableStateOf(Accent.BLUE)
+    private set
+
+fun loadAccent(ctx: android.content.Context) {
+    accent = Accent.entries.getOrElse(ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).getInt("accent", 0)) { Accent.BLUE }
+}
+
+fun saveAccent(ctx: android.content.Context, a: Accent) {
+    accent = a
+    ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).edit().putInt("accent", a.ordinal).apply()
+}
+
+/** 머리띠 색. 다크 테마에서도 그대로 쓴다 (이름은 처음 색이 파랑뿐이던 때의 것) */
+val HeaderBlue: Color get() = accent.main
+val HeaderBlueDeep: Color get() = accent.deep
 val StarYellow = Color(0xFFF2B01E)
 
 /** 전화·문자 앱을 연다(tel: 은 번호만 채워 주고 걸지는 않는다 — 권한이 필요 없다) */
@@ -50,18 +72,9 @@ fun android.content.Context.openUri(uri: String) {
 
 const val NEXT_STEP = "다음 단계에서 됩니다"
 
-/** 머리띠에 붙이는 짧은 연결 상태 */
-fun ConnState.shortLabel(): String = when (this) {
-    ConnState.Unpaired -> "○ 짝짓기 안 됨"
-    ConnState.Connecting -> "연결 중…"
-    ConnState.NoPc -> "○ PC 꺼짐"
-    ConnState.Ready -> "● PC 연결됨"
-    ConnState.Retrying -> "○ 끊김 · 다시 연결 중…"
-}
-
 /** 설정 화면에 쓰는 문장 */
 fun ConnState.sentence(): String = when (this) {
-    ConnState.Unpaired -> "아직 PC와 짝지어지지 않았습니다."
+    ConnState.Unpaired -> "아직 PC와 연동되지 않았습니다."
     ConnState.Connecting -> "중계 서버에 연결하는 중입니다…"
     ConnState.NoPc -> "중계 서버에는 연결됐지만 PC가 꺼져 있습니다(쿨패스가 돌고 있는지 확인해 주세요)."
     ConnState.Ready -> "PC와 연결되어 있습니다."
@@ -76,10 +89,61 @@ fun Ic(id: Int, tint: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, de
 
 @Composable
 fun StatePill(state: ConnState, modifier: Modifier = Modifier) {
+    // 머리띠 오른쪽 끝에 붙는 연결 표시: 초록 = PC 와 연결됨, 빨강 = 꺼짐·연동 안 됨, 회색 = 붙는 중
+    val (label, bg) = when (state) {
+        ConnState.Ready -> "PC ON" to Color(0xFF2E9E4F)
+        ConnState.NoPc -> "PC OFF" to Color(0xFFD83A2C)
+        ConnState.Unpaired -> "연동 안 됨" to Color(0xFFD83A2C)
+        else -> "연결 중" to Color(0xFF8A8F96)
+    }
     Text(
-        state.shortLabel(), color = Color.White, fontSize = 12.sp,
-        modifier = modifier.background(HeaderBlueDeep, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+        label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+        modifier = modifier.background(bg, RoundedCornerShape(4.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
     )
+}
+
+/** 쿨메신저 조직도의 체크 칸. 0 = 빈 칸, 1 = 체크, 2 = 일부만 고름(회색 바탕에 회색 체크) */
+@Composable
+fun CoolCheck(state: Int, modifier: Modifier = Modifier, size: Dp = 22.dp) {
+    androidx.compose.foundation.Canvas(modifier.size(size)) {
+        val w = this.size.width
+        val r = androidx.compose.ui.geometry.CornerRadius(w * 0.14f)
+        drawRoundRect(if (state == 2) Color(0xFFDCDCDC) else Color.White, cornerRadius = r)
+        drawRoundRect(Color(0xFFB9B9B9), cornerRadius = r, style = androidx.compose.ui.graphics.drawscope.Stroke(w * 0.07f))
+        if (state != 0) {
+            val p = androidx.compose.ui.graphics.Path().apply { moveTo(w * 0.24f, w * 0.52f); lineTo(w * 0.43f, w * 0.71f); lineTo(w * 0.78f, w * 0.30f) }
+            drawPath(
+                p, if (state == 2) Color(0xFF8E8E8E) else Color(0xFF333333),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(w * 0.13f, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round),
+            )
+        }
+    }
+}
+
+/** 묶음이 접혔나(▶) 펴졌나(◢) — 쿨메신저 조직도의 세모 */
+@Composable
+fun FoldMark(open: Boolean, modifier: Modifier = Modifier, size: Dp = 14.dp) {
+    androidx.compose.foundation.Canvas(modifier.size(size)) {
+        val w = this.size.width
+        val p = androidx.compose.ui.graphics.Path().apply {
+            if (open) { moveTo(w * 0.88f, w * 0.18f); lineTo(w * 0.88f, w * 0.88f); lineTo(w * 0.18f, w * 0.88f) }
+            else { moveTo(w * 0.28f, w * 0.10f); lineTo(w * 0.82f, w * 0.50f); lineTo(w * 0.28f, w * 0.90f) }
+            close()
+        }
+        drawPath(p, if (open) Color(0xFFA9A9A9) else Color(0xFF7D7D7D))
+    }
+}
+
+/** 재실·부재중·로그오프 아이콘(쿨메신저 조직도의 것을 본떴다). 모르면 회색 사람 */
+@Composable
+fun StatusIcon(st: String, modifier: Modifier = Modifier, size: Dp = 24.dp) {
+    val id = when (st) {
+        "온라인" -> com.yoshi0311.cooler.R.drawable.ic_st_online
+        "부재중" -> com.yoshi0311.cooler.R.drawable.ic_st_away
+        "로그오프" -> com.yoshi0311.cooler.R.drawable.ic_st_off
+        else -> com.yoshi0311.cooler.R.drawable.ic_st_unknown
+    }
+    androidx.compose.foundation.Image(painterResource(id), contentDescription = st, modifier = modifier.size(size))
 }
 
 /** 파란 머리띠 한 줄(상태 표시줄 아래까지 파랗게) */

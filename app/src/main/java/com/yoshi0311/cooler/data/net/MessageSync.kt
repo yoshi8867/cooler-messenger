@@ -63,7 +63,7 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
 
     /** 못 받은 받은 쪽지를 채운다. 아무것도 없는 첫 동기화(최근 200통)는 읽은 것으로 넣는다 */
     suspend fun hello() = mutex.withLock {
-        // 다른 PC 와 짝지었으면(열쇠가 바뀌었으면) 옛 PC 의 메시지는 버린다 — 번호 체계가 달라 섞이면 안 된다
+        // 다른 PC 와 연동했으면(열쇠가 바뀌었으면) 옛 PC 의 메시지는 버린다 — 번호 체계가 달라 섞이면 안 된다
         val room = pair.key()?.let { Wire.roomOf(it) }
         val moved = room != null && room != pair.dbRoom
         if (moved) {

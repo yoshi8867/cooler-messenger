@@ -47,7 +47,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- 짝짓기 링크 cooler://pair?u=…&k=… (QR 을 찍거나 링크를 누르면 열린다) -->
+            <!-- 연동 링크 cooler://pair?u=…&k=… (QR 을 찍거나 링크를 누르면 열린다) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

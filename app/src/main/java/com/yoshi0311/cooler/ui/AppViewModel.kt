@@ -133,24 +133,24 @@ class AppViewModel @Inject constructor(
     /** 알림을 눌러 들어왔을 때 열 받은 쪽지 번호 */
     val openRequest = MutableStateFlow<Long?>(null)
 
-    /** 짝짓기 링크를 받아 저장하고 곧바로 붙는다. 링크가 틀리면 false */
+    /** 연동 링크를 받아 저장하고 곧바로 붙는다. 링크가 틀리면 false */
     fun pairWith(link: String): Boolean {
         val parsed = parsePairLink(link)
         if (parsed == null) {
-            notify("짝짓기 링크가 아닙니다")
+            notify("연동 링크가 아닙니다")
             return false
         }
         pair.save(parsed)
         sentLoaded = false
         conn.reconnect()
-        notify("PC와 짝지어졌습니다")
+        notify("PC와 연동되었습니다")
         return true
     }
 
     fun unpair() {
         pair.clear()
         conn.reconnect()
-        notify("짝을 풀었습니다")
+        notify("연동을 해제했습니다")
     }
 
     fun clearAll() {

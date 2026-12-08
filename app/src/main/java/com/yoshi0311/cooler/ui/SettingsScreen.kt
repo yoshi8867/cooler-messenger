@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -89,14 +92,29 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
             Text("화면을 오래 꺼 두었을 때 알림이 늦으면 폰 설정 → 배터리에서 이 앱을 '제한 없음'으로 바꿔 주세요.", color = sub, fontSize = 13.sp)
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-            Section("PC와 짝짓기")
-            Text("PC가 보여 주는 QR을 카메라로 찍으면 바로 짝지어집니다. 링크(cooler://pair?…)를 복사해 아래에 붙여 넣어도 됩니다.", color = sub, fontSize = 13.sp)
+            Section("색")
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Accent.entries.forEach { a ->
+                    val on = a == accent
+                    androidx.compose.foundation.layout.Box(
+                        Modifier.size(if (on) 48.dp else 40.dp)
+                            .then(if (on) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, androidx.compose.foundation.shape.RoundedCornerShape(8.dp)) else Modifier)
+                            .padding(if (on) 5.dp else 0.dp)
+                            .background(a.main, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                            .clickable { saveAccent(ctx, a) },
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Section("PC와 연동")
+            Text("PC가 보여 주는 QR을 카메라로 찍으면 바로 연동됩니다. 링크(cooler://pair?…)를 복사해 아래에 붙여 넣어도 됩니다.", color = sub, fontSize = 13.sp)
             OutlinedTextField(
                 value = link, onValueChange = { link = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("cooler://pair?u=…&k=…") },
             )
-            Button(onClick = { if (vm.pairWith(link)) link = "" }, enabled = link.isNotBlank()) { Text("짝짓기") }
-            OutlinedButton(onClick = { askUnpair = true }, enabled = url != null) { Text("연결 끊기(짝 풀기)") }
+            Button(onClick = { if (vm.pairWith(link)) link = "" }, enabled = link.isNotBlank()) { Text("연동") }
+            OutlinedButton(onClick = { askUnpair = true }, enabled = url != null) { Text("연동 해제") }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Section("교사 연락처")
@@ -171,9 +189,9 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
     if (askUnpair) {
         AlertDialog(
             onDismissRequest = { askUnpair = false },
-            title = { Text("짝을 풀까요?") },
-            text = { Text("이 폰에서 중계 서버 주소와 열쇠를 지웁니다. 저장된 메시지는 남습니다. 다시 쓰려면 PC의 짝짓기 링크로 다시 짝지어야 합니다.") },
-            confirmButton = { TextButton(onClick = { askUnpair = false; vm.unpair() }) { Text("짝 풀기") } },
+            title = { Text("연동을 해제할까요?") },
+            text = { Text("이 폰에서 중계 서버 주소와 열쇠를 지웁니다. 저장된 메시지는 남습니다. 다시 쓰려면 PC의 연동 QR·링크로 다시 연동해야 합니다.") },
+            confirmButton = { TextButton(onClick = { askUnpair = false; vm.unpair() }) { Text("연동 해제") } },
             dismissButton = { TextButton(onClick = { askUnpair = false }) { Text("취소") } },
         )
     }

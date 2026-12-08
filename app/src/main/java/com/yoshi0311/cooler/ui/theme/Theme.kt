@@ -22,5 +22,9 @@ private val LightColorScheme = lightColorScheme(
 
 @Composable
 fun CoolerTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme, typography = Typography, content = content)
+    // 고른 머리띠 색이 버튼·스위치·커서 색도 된다. 다크에서는 어두운 바탕에서 보이게 조금 밝힌다
+    val a = com.yoshi0311.cooler.ui.accent
+    val scheme = if (darkTheme) DarkColorScheme.copy(primary = androidx.compose.ui.graphics.lerp(a.main, Color.White, 0.35f))
+    else LightColorScheme.copy(primary = a.main)
+    MaterialTheme(colorScheme = scheme, typography = Typography, content = content)
 }

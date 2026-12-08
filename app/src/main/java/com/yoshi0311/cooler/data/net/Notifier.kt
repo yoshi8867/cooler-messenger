@@ -70,7 +70,7 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
             .setContentTitle("쿨러메신저 — " + when (state) {
                 ConnState.Ready -> "PC 연결됨"
                 ConnState.NoPc -> "PC 꺼짐"
-                ConnState.Unpaired -> "짝짓기 안 됨"
+                ConnState.Unpaired -> "연동 안 됨"
                 else -> "연결 중…"
             })
             .setContentIntent(open(null))

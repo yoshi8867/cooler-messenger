@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
         // 머리띠가 늘 파랑이라 상태 표시줄 글자는 늘 밝게
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
+        loadAccent(this)
         if (savedInstanceState == null) handleLink(intent)
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { v, i ->
             imeBottom.intValue = i.getInsets(WindowInsetsCompat.Type.ime()).bottom
@@ -84,7 +85,7 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) vm.onStop()
     }
 
-    /** cooler://pair?u=…&k=… 로 열렸으면 짝짓는다. 열쇠가 든 링크는 어디에도 찍지 않는다 */
+    /** cooler://pair?u=…&k=… 로 열렸으면 연동한다. 열쇠가 든 링크는 어디에도 찍지 않는다 */
     private fun handleLink(intent: Intent?) {
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return   // 최근 앱에서 다시 연 것
         intent.getLongExtra(Notifier.EXTRA_KEY, -1L).takeIf { it >= 0 }?.let { vm.openRequest.value = it }   // 알림을 눌렀다
