@@ -42,6 +42,17 @@ android {
         }
     }
 
+    // 디버그 서명 열쇠를 저장소에 둔다 — 교무실 PC 와 집 노트북에서 빌드한 것이 같은 서명이어야
+    // 폰의 앱을 지우지 않고 덮어 깔 수 있다(안드로이드 기본 디버그 열쇠, 비밀번호도 기본값)
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
