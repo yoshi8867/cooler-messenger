@@ -1,0 +1,69 @@
+package com.yoshi0311.cooler.data
+
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * PC ↔ 폰 암호 규약. PC쪽 파이썬 구현과 바이트 단위로 같아야 한다(WireTest 의 기준값이 그 증거).
+ * - 열쇠 K: 32바이트. 글자 표현은 base64url(패딩 없음)
+ * - 암호 열쇠 = SHA-256("cooler-enc-v1" + K), 방 번호 = SHA-256("cooler-room-v1" + K) 16진수 앞 32자
+ * - 봉투 = {"n":"<nonce 12바이트 base64>","c":"<암호문+태그 16바이트 base64>"} (이 순서, 공백 없음)
+ * - AES-256-GCM, AAD = 보낸 쪽 이름 "pc" 또는 "phone"
+ */
+object Wire {
+    const val KEY_BYTES = 32
+    const val NONCE_BYTES = 12
+    private const val TAG_BITS = 128
+
+    private val N_RE = Regex("\"n\"\\s*:\\s*\"([A-Za-z0-9+/=]*)\"")
+    private val C_RE = Regex("\"c\"\\s*:\\s*\"([A-Za-z0-9+/=]*)\"")
+
+    fun roomOf(key: ByteArray): String =
+        derive("cooler-room-v1", key).joinToString("") { "%02x".format(it) }.take(32)
+
+    fun keyFromText(s: String): ByteArray =
+        Base64.getUrlDecoder().decode(s.trim()).also { checkKey(it) }
+
+    fun keyToText(k: ByteArray): String {
+        checkKey(k)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(k)
+    }
+
+    /** plainJson 을 봉투 글자로. nonce 는 시험용으로만 넘기고 평소엔 비워 둔다(매번 새로 뽑음) */
+    fun seal(key: ByteArray, sender: String, plainJson: String, nonce: ByteArray? = null): String {
+        val n = nonce ?: ByteArray(NONCE_BYTES).also { SecureRandom().nextBytes(it) }
+        require(n.size == NONCE_BYTES) { "nonce 는 ${NONCE_BYTES}바이트" }
+        val c = cipher(Cipher.ENCRYPT_MODE, key, sender, n).doFinal(plainJson.toByteArray(Charsets.UTF_8))
+        val enc = Base64.getEncoder()
+        return "{\"n\":\"${enc.encodeToString(n)}\",\"c\":\"${enc.encodeToString(c)}\"}"
+    }
+
+    /** 봉투를 풀어 알맹이 JSON 글자로. 형식이 틀리거나 열쇠·보낸 쪽·내용이 안 맞으면 예외 */
+    fun open(key: ByteArray, sender: String, frame: String): String {
+        val nText = N_RE.find(frame)?.groupValues?.get(1) ?: throw IllegalArgumentException("봉투에 n 이 없음")
+        val cText = C_RE.find(frame)?.groupValues?.get(1) ?: throw IllegalArgumentException("봉투에 c 가 없음")
+        val dec = Base64.getDecoder()
+        val n = dec.decode(nText)
+        require(n.size == NONCE_BYTES) { "nonce 는 ${NONCE_BYTES}바이트" }
+        return String(cipher(Cipher.DECRYPT_MODE, key, sender, n).doFinal(dec.decode(cText)), Charsets.UTF_8)
+    }
+
+    private fun cipher(mode: Int, key: ByteArray, sender: String, nonce: ByteArray): Cipher {
+        require(sender == "pc" || sender == "phone") { "보낸 쪽은 pc 또는 phone" }
+        return Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(mode, SecretKeySpec(derive("cooler-enc-v1", key), "AES"), GCMParameterSpec(TAG_BITS, nonce))
+            updateAAD(sender.toByteArray(Charsets.US_ASCII))
+        }
+    }
+
+    private fun derive(label: String, key: ByteArray): ByteArray {
+        checkKey(key)
+        return MessageDigest.getInstance("SHA-256").digest(label.toByteArray(Charsets.US_ASCII) + key)
+    }
+
+    private fun checkKey(k: ByteArray) = require(k.size == KEY_BYTES) { "열쇠는 ${KEY_BYTES}바이트" }
+}
