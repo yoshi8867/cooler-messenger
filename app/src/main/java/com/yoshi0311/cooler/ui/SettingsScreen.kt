@@ -11,7 +11,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -60,7 +59,7 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
         if (!granted) vm.notify("알림 권한이 꺼져 있어 연결만 유지합니다. 폰 설정에서 알림을 허용해 주세요")
     }
 
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize().keyboardPadding()) {
         HeaderBar { HeaderTitle("설정") }
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),

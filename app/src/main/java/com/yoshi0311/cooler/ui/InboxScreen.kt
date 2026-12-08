@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -29,10 +28,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -98,7 +94,7 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
         }.distinctUntilChanged().collect { (atEnd, _) -> if (atEnd && hasRows) vm.loadOlder() }
     }
 
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize().keyboardPadding()) {
         InboxHeader(q, state, onBox = { vm.selectBox(it) }, onFilter = { vm.query.value = q.copy(filter = it) })
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
             val list = rows
@@ -122,6 +118,7 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
                         MessageRowItem(
                             row, today,
                             onReply = { vm.startReply(row.key, onCompose) },
+                            onForward = { vm.startForward(row.box, row.key, onCompose) },
                             onStar = { vm.toggleStar(row.box, row.key) },
                             onDelete = { vm.deleteLocal(row.box, row.key) },
                         ) { onOpen(row.box, row.key) }
@@ -186,23 +183,14 @@ private fun BoxTab(label: String, selected: Boolean, onClick: () -> Unit) {
     )
 }
 
-/** 받은 쪽지는 왼쪽으로 밀면 회신(줄은 제자리로 돌아온다), 길게 누르면 별표·폰에서 지우기 */
+/** 왼쪽으로 밀면 회신(받은 쪽지만), 오른쪽으로 밀면 전달 — 줄은 제자리로 돌아온다. 길게 누르면 별표·폰에서 지우기 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageRowItem(row: MessageRow, today: LocalDate, onReply: () -> Unit, onStar: () -> Unit, onDelete: () -> Unit, onClick: () -> Unit) {
+private fun MessageRowItem(row: MessageRow, today: LocalDate, onReply: () -> Unit, onForward: () -> Unit, onStar: () -> Unit, onDelete: () -> Unit, onClick: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    val reply by rememberUpdatedState(onReply)
-    val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { if (it == SwipeToDismissBoxValue.EndToStart) reply(); false })
-    SwipeToDismissBox(
-        state = swipe, enableDismissFromStartToEnd = false, enableDismissFromEndToStart = row.box == MessageSync.RECV,
-        backgroundContent = {
-            Box(Modifier.fillMaxSize().background(HeaderBlueDeep).padding(horizontal = 18.dp), contentAlignment = Alignment.CenterEnd) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Ic(R.drawable.ic_reply, Color.White, size = 20.dp)
-                    Text("  회신", color = Color.White, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        },
+    SwipeRow(
+        start = R.drawable.ic_forward to "전달", end = if (row.box == MessageSync.RECV) R.drawable.ic_reply to "회신" else null,
+        onSwipe = { toLeft -> if (toLeft) onReply() else onForward() },
     ) {
         Box(Modifier.background(MaterialTheme.colorScheme.background)) {
             MessageRowCard(row, today, Modifier.combinedClickable(onClick = onClick, onLongClick = { menu = true }))

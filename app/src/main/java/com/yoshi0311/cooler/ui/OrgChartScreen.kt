@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -81,7 +80,6 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 이만큼 밀고 손을 떼야 넘어간다 */
-private val SWIPE_GO = 150.dp
 
 private const val ONLINE = "온라인"
 private const val FAV_PATH = "즐겨찾기"
@@ -155,7 +153,7 @@ fun OrgChartScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize().keyboardPadding()) {
         HeaderBar {
             if (onPick != null) {
                 Ic(R.drawable.ic_close, Color.White, Modifier.clickable(onClick = onClose).padding(10.dp), desc = "닫기")
@@ -315,31 +313,11 @@ private fun StatusDot(st: String) {
 
 @Composable
 private fun PersonRow(p: Person, depth: Int, starred: Boolean, checked: Boolean? = null, onHold: () -> Unit = {}, onSwipe: ((write: Boolean) -> Unit)? = null, onClick: () -> Unit) {
-    // 왼쪽으로 밀면 오른쪽에서 「메시지 보내기」가, 오른쪽으로 밀면 왼쪽에서 「받은 메시지」가 따라 나온다.
-    // 손을 뗐을 때 SWIPE_GO 넘게 밀려 있으면 그리로 간다(넘으면 바탕이 파래진다). 덜 밀고 떼면 아무 일도 없다.
-    // ponytail: 미는 빠르기(플링)는 안 본다 — 뗀 자리만 본다
-    val go by rememberUpdatedState(onSwipe)
-    var x by remember { mutableFloatStateOf(0f) }
-    val limit = with(LocalDensity.current) { SWIPE_GO.toPx() }
-    Box {
-        if (x != 0f) Row(
-            Modifier.matchParentSize().background(if (abs(x) >= limit) HeaderBlueDeep else Color(0xFF9AA3AD)).padding(horizontal = 18.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (x > 0) Arrangement.Start else Arrangement.End,
-        ) {
-            if (x > 0) Ic(R.drawable.ic_mail, Color.White, size = 22.dp)
-            Text(if (x > 0) "  받은 메시지" else "메시지 보내기  ", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            if (x < 0) Ic(R.drawable.ic_mail, Color.White, size = 22.dp)
-        }
-        Box(
-            Modifier.offset { IntOffset(x.roundToInt(), 0) }.draggable(
-                rememberDraggableState { d -> x += d }, Orientation.Horizontal, enabled = onSwipe != null,
-                onDragStopped = {
-                    if (abs(x) >= limit) go?.invoke(x < 0)
-                    animate(x, 0f) { v, _ -> x = v }   // 덜 밀고 떼면 제자리로
-                },
-            )
-        ) { PersonRowBody(p, depth, starred, checked, onHold, onClick) }
-    }
+    val mail = R.drawable.ic_mail
+    SwipeRow(
+        start = if (onSwipe != null) mail to "받은 메시지" else null, end = if (onSwipe != null) mail to "메시지 보내기" else null,
+        onSwipe = { toLeft -> onSwipe?.invoke(toLeft) },
+    ) { PersonRowBody(p, depth, starred, checked, onHold, onClick) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

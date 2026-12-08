@@ -1,6 +1,21 @@
 package com.yoshi0311.cooler.ui
 
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -82,4 +97,40 @@ fun HeaderBar(content: @Composable RowScope.() -> Unit) {
 @Composable
 fun HeaderTitle(text: String, modifier: Modifier = Modifier) {
     Text(text, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = modifier)
+}
+
+private val SWIPE_GO = 105.dp
+
+/**
+ * 옆으로 미는 줄(조직도·메시지함이 같이 쓴다). 오른쪽으로 밀면 왼쪽에서 [start](아이콘·이름)가, 왼쪽으로 밀면 오른쪽에서 [end] 가 따라 나온다.
+ * 손을 뗐을 때 SWIPE_GO 넘게 밀려 있으면 [onSwipe] 를 한 번 부른다(넘으면 회색 바탕이 파래진다). 덜 밀고 떼면 아무 일도 없다.
+ * null 인 쪽으로는 밀리지 않는다.
+ * ponytail: 미는 빠르기(플링)는 안 본다 — 뗀 자리만 본다
+ */
+@Composable
+fun SwipeRow(start: Pair<Int, String>?, end: Pair<Int, String>?, onSwipe: (toLeft: Boolean) -> Unit, content: @Composable () -> Unit) {
+    val go by rememberUpdatedState(onSwipe)
+    var x by remember { mutableFloatStateOf(0f) }
+    val limit = with(LocalDensity.current) { SWIPE_GO.toPx() }
+    Box {
+        val side = if (x > 0) start else end
+        if (x != 0f && side != null) Row(
+            Modifier.matchParentSize().background(if (abs(x) >= limit) HeaderBlueDeep else Color(0xFF9AA3AD)).padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (x > 0) Arrangement.Start else Arrangement.End,
+        ) {
+            if (x > 0) Ic(side.first, Color.White, size = 22.dp)
+            Text(if (x > 0) "  " + side.second else side.second + "  ", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            if (x < 0) Ic(side.first, Color.White, size = 22.dp)
+        }
+        Box(
+            Modifier.offset { IntOffset(x.roundToInt(), 0) }.draggable(
+                rememberDraggableState { d -> x = (x + d).coerceIn(if (end != null) -Float.MAX_VALUE else 0f, if (start != null) Float.MAX_VALUE else 0f) },
+                Orientation.Horizontal, enabled = start != null || end != null,
+                onDragStopped = {
+                    if (abs(x) >= limit) go(x < 0)
+                    animate(x, 0f) { v, _ -> x = v }   // 제자리로
+                },
+            )
+        ) { content() }
+    }
 }

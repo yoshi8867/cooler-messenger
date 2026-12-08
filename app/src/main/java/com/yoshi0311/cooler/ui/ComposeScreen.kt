@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -65,8 +64,8 @@ private const val QUOTE_SHOWN = 600
 fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> Unit, onBack: () -> Unit) {
     val draft by vm.draft.collectAsStateWithLifecycle()
     val sending by vm.sending.collectAsStateWithLifecycle()
-    val d = draft ?: return
-    var confirm by remember { mutableStateOf(false) }
+    // 쓰던 글이 없으면(보내기에 성공했거나, 이 화면이 두 번 쌓였거나) 빈 화면으로 남지 않고 닫는다
+    val d = draft ?: run { LaunchedEffect(Unit) { onBack() }; return }
     var failure by remember { mutableStateOf<String?>(null) }
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     val ink = MaterialTheme.colorScheme.onSurface
@@ -93,7 +92,7 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
         else -> null
     }
 
-    Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().navigationBarsPadding().keyboardPadding()) {
         HeaderBar {
             Ic(R.drawable.ic_close, Color.White, Modifier.clickable(onClick = onBack).padding(10.dp), desc = "닫기")
             HeaderTitle(when (d.mode) { Draft.REPLY -> "메시지 회신"; Draft.FORWARD -> "메시지 전달"; else -> "메시지 전송" })
@@ -141,21 +140,12 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
             val on = missing == null && !sending
             Text(
                 if (sending) "보내는 중…" else "보내기", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, textAlign = TextAlign.Center,
-                modifier = Modifier.background(if (on) HeaderBlueDeep else line, RoundedCornerShape(8.dp)).clickable(enabled = on) { confirm = true }
+                modifier = Modifier.background(if (on) HeaderBlueDeep else line, RoundedCornerShape(8.dp)).clickable(enabled = on) { vm.send { err -> failure = err } }
                     .padding(horizontal = 22.dp, vertical = 10.dp),
             )
         }
     }
 
-    if (confirm) {
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text("보낼까요?") },
-            text = { Text("$toLabel 에게 보냅니다." + (if (!reply && d.ccs.isNotEmpty()) "\n참조  " + d.ccs.joinToString(", ") { it.name } else "") + "\n\n" + "제목  ${d.title.ifBlank { "(없음)" }}\n본문  ${d.body.lines().count { it.isNotBlank() }}줄 · ${d.body.length}자") },
-            confirmButton = { TextButton(onClick = { confirm = false; vm.send { err -> if (err == null) onBack() else failure = err } }) { Text("보내기") } },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("취소") } },
-        )
-    }
     failure?.let { why ->
         AlertDialog(
             onDismissRequest = { failure = null },

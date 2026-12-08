@@ -334,6 +334,22 @@ class AppViewModel @Inject constructor(
         }
     }
 
+    /**
+     * 목록에서 밀어 전달. 받은 쪽지는 PC 가 쿨메신저의 전달로 보낸다(첨부도 함께 간다).
+     * ponytail: 보낸 쪽지는 PC 에 전달하는 길이 없어 원문을 붙인 새 메시지로 쓴다 — 첨부는 따라가지 않는다
+     */
+    fun startForward(box: String, key: Long, then: () -> Unit) {
+        viewModelScope.launch {
+            val m = dao.get(box, key) ?: return@launch
+            if (box == MessageSync.RECV) startCompose(Draft.FORWARD, orig = m)
+            else {
+                draft.value = Draft(Draft.SEND, title = ("FW: " + m.title).take(TITLE_MAX), body = "\n\n----- 보낸글 ${m.at} -----\n${m.text}")
+                sendId = null
+            }
+            then()
+        }
+    }
+
     private fun people(list: List<Person>) = JSONArray(list.map { JSONObject().put("to", it.name).put("dept", it.dept) })
 
     /** 목록에서 밀어 회신: 그 쪽지를 읽어 회신 글을 시작하고 then(쓰기 화면 열기) */

@@ -56,6 +56,8 @@ fun MainNavigation(vm: AppViewModel) {
         while (backStack.size > 1) backStack.removeLastOrNull()
         if (key != OrgChart) backStack.add(key)
     }
+    // 쓰기 화면은 한 번만 쌓는다 — 목록에서 밀어 회신하면 밀기 한 번이 여러 번 불릴 수 있고, 같은 화면이 겹치면 보낸 뒤 빈 화면이 남는다
+    fun openCompose() { if (backStack.lastOrNull() != Compose) backStack.add(Compose) }
     // 알림을 눌러 들어오면 메시지함 위에 그 쪽지를 연다
     val open by vm.openRequest.collectAsStateWithLifecycle()
     LaunchedEffect(open) {
@@ -99,19 +101,19 @@ fun MainNavigation(vm: AppViewModel) {
                 entry<OrgChart> {
                     OrgChartScreen(
                         vm, state,
-                        onWrite = { p -> vm.startCompose(Draft.SEND, to = p); backStack.add(Compose) },
+                        onWrite = { p -> vm.startCompose(Draft.SEND, to = p); openCompose() },
                         // 받은·보낸 양쪽에서 이 사람 이름으로 거른 목록(보낸 쪽지의 from 칸은 받는 사람이다)
                         onHistory = { p -> vm.query.value = InboxQuery(scope = 2, text = p.name); goTab(Inbox) },
-                        onWriteMany = { list -> vm.startComposeTo(list); backStack.add(Compose) },
+                        onWriteMany = { list -> vm.startComposeTo(list); openCompose() },
                     )
                 }
-                entry<Inbox> { InboxScreen(vm, state, onOpen = { box, key -> backStack.add(MessageView(box, key)) }, onWrite = { vm.startCompose(Draft.SEND); backStack.add(Compose) }, onCompose = { backStack.add(Compose) }) }
+                entry<Inbox> { InboxScreen(vm, state, onOpen = { box, key -> backStack.add(MessageView(box, key)) }, onWrite = { vm.startCompose(Draft.SEND); openCompose() }, onCompose = { openCompose() }) }
                 entry<Settings> { SettingsScreen(vm, state) }
                 entry<MessageView> { key ->
                     MessageScreen(
                         vm, key.box, key.key, onBack = { backStack.removeLastOrNull() },
-                        onCompose = { mode, m -> vm.startCompose(mode, orig = m); backStack.add(Compose) },
-                        onWrite = { p -> vm.startCompose(Draft.SEND, to = p); backStack.add(Compose) },
+                        onCompose = { mode, m -> vm.startCompose(mode, orig = m); openCompose() },
+                        onWrite = { p -> vm.startCompose(Draft.SEND, to = p); openCompose() },
                         onHistory = { p -> vm.query.value = InboxQuery(scope = 2, text = p.name); backStack.removeLastOrNull() },
                     )
                 }
