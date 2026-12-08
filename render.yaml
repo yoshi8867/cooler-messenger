@@ -1,0 +1,10 @@
+# Render 배포 설정. 중계 서버(relay/)만 올라간다 — 안드로이드 앱 코드는 Render 와 무관.
+services:
+  - type: web
+    name: cooler-relay
+    runtime: python
+    plan: free
+    rootDir: relay
+    buildCommand: pip install -r requirements.txt
+    startCommand: python server.py
+    healthCheckPath: /health

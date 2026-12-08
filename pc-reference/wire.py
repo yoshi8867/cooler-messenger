@@ -1,0 +1,60 @@
+# -*- coding: utf-8 -*-
+"""쿨러메신저 — PC 와 폰이 주고받는 봉투(암호화) 규약. 폰 앱(코틀린)과 똑같이 맞춰야 한다.
+
+  열쇠 K      : 무작위 32바이트. PC 와 폰만 안다.
+  암호 열쇠   : SHA-256("cooler-enc-v1" + K)
+  방 번호     : SHA-256("cooler-room-v1" + K) 의 16진수 앞 32자 (중계 서버가 아는 유일한 것)
+  봉투        : {"n":"<난수 12바이트 base64>","c":"<암호문+인증표 base64>"}   (글자 그대로 이 순서)
+  암호        : AES-256-GCM, 덧붙임 인증값(AAD) = 보낸 쪽 이름 b"pc" 또는 b"phone"
+                → 폰이 보낸 것을 폰에게 되돌려도, PC 가 보낸 것을 PC 에 되돌려도 풀리지 않는다.
+  알맹이      : UTF-8 JSON. 폰→PC 명령에는 "id"(한 번만 쓰는 번호)와 "ts"(밀리초 시각)가 든다.
+"""
+import base64
+import hashlib
+import json
+import os
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+PC, PHONE = b"pc", b"phone"
+
+
+def new_key():
+    return os.urandom(32)
+
+
+def key_to_text(key):
+    return base64.urlsafe_b64encode(key).decode().rstrip("=")
+
+
+def key_from_text(text):
+    key = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    if len(key) != 32:
+        raise ValueError("열쇠 길이가 32바이트가 아닙니다.")
+    return key
+
+
+def room_of(key):
+    return hashlib.sha256(b"cooler-room-v1" + key).hexdigest()[:32]
+
+
+def _enc_key(key):
+    return hashlib.sha256(b"cooler-enc-v1" + key).digest()
+
+
+def seal(key, sender, obj, nonce=None):
+    """obj(dict) → 봉투 글자. sender 는 PC 또는 PHONE. nonce 는 시험용으로만 준다."""
+    nonce = nonce or os.urandom(12)
+    plain = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ct = AESGCM(_enc_key(key)).encrypt(nonce, plain, sender)
+    return '{"n":"%s","c":"%s"}' % (base64.b64encode(nonce).decode(), base64.b64encode(ct).decode())
+
+
+def open_(key, sender, frame):
+    """봉투 글자 → dict. sender 는 보낸 쪽(기대하는 쪽). 못 풀면 ValueError."""
+    try:
+        env = json.loads(frame)
+        plain = AESGCM(_enc_key(key)).decrypt(base64.b64decode(env["n"]), base64.b64decode(env["c"]), sender)
+        return json.loads(plain.decode("utf-8"))
+    except Exception as e:
+        raise ValueError("봉투를 풀지 못했습니다.") from e

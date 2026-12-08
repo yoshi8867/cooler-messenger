@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>쿨러메신저 기획안</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2330; --sub:#5b6677; --line:#dfe3ea; --accent:#1f6feb;
+          --ok:#1a7f4b; --warn:#b4540a; --bad:#b00020; --chip:#eef2f8; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12151b; --card:#1b2029; --ink:#e7ebf2; --sub:#9aa5b5; --line:#2e3541; --accent:#6aa5ff;
+            --ok:#5fd397; --warn:#f0a35a; --bad:#ff7b8a; --chip:#252c38; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); line-height:1.65;
+         font-family:"Pretendard","Malgun Gothic","Apple SD Gothic Neo",sans-serif; font-size:15.5px; }
+  main { max-width:940px; margin:0 auto; padding:32px 20px 80px; }
+  h1 { font-size:28px; margin:0 0 4px; }
+  h2 { font-size:20px; margin:44px 0 12px; padding-top:18px; border-top:1px solid var(--line); }
+  h3 { font-size:16px; margin:22px 0 8px; }
+  p { margin:8px 0; }
+  .sub { color:var(--sub); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin:12px 0; }
+  table { width:100%; border-collapse:collapse; margin:10px 0; font-size:14.5px; background:var(--card);
+          border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { background:var(--chip); font-weight:600; white-space:nowrap; }
+  tr:last-child td { border-bottom:0; }
+  code { background:var(--chip); padding:1px 6px; border-radius:5px; font-size:13.5px;
+         font-family:Consolas,"D2Coding",monospace; }
+  .tag { display:inline-block; font-size:12.5px; font-weight:600; padding:1px 8px; border-radius:99px;
+         background:var(--chip); color:var(--sub); margin-right:4px; white-space:nowrap; }
+  .tag.rec { background:var(--accent); color:#fff; }
+  .tag.ok { color:var(--ok); } .tag.warn { color:var(--warn); } .tag.bad { color:var(--bad); }
+  .flow { display:flex; gap:10px; align-items:stretch; flex-wrap:wrap; margin:14px 0; }
+  .node { flex:1 1 200px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .node b { display:block; font-size:16px; margin-bottom:4px; }
+  .node small { color:var(--sub); display:block; }
+  .arrow { align-self:center; color:var(--sub); font-size:13px; text-align:center; min-width:70px; }
+  .phones { display:flex; gap:18px; flex-wrap:wrap; margin:14px 0; }
+  .phone { width:210px; border:2px solid var(--line); border-radius:22px; background:var(--card); padding:10px;
+           font-size:12.5px; line-height:1.45; }
+  .phone h4 { margin:2px 4px 8px; font-size:14px; }
+  .row { border-bottom:1px solid var(--line); padding:6px 4px; }
+  .row b { display:block; }
+  .row span { color:var(--sub); }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; }
+  .on { background:#2aa866; } .away { background:#e0a020; } .off { background:#aab; }
+  .tabs { display:flex; justify-content:space-around; margin-top:8px; padding-top:6px; border-top:1px solid var(--line);
+          color:var(--sub); }
+  .tabs .cur { color:var(--accent); font-weight:700; }
+  .btn { display:inline-block; background:var(--accent); color:#fff; border-radius:8px; padding:3px 10px; }
+  .cap { color:var(--sub); font-size:12.5px; margin:6px 4px 0; }
+  ol, ul { padding-left:22px; margin:8px 0; }
+  li { margin:3px 0; }
+  .decide td:first-child { font-weight:600; width:26%; }
+
+  /* 화면 시안 */
+  .mp { width:268px; border:2px solid var(--line); border-radius:24px; background:var(--card); overflow:hidden;
+        font-size:12.5px; line-height:1.45; display:flex; flex-direction:column; position:relative; }
+  .mp > .cap { padding:0 10px 10px; }
+  .m-top { background:#4a9fdc; color:#fff; padding:10px 12px; display:flex; align-items:center; gap:10px; }
+  .m-top.bar { justify-content:space-between; font-size:14px; }
+  .m-top.tabs2 { padding:8px 8px 0; gap:4px; align-items:flex-end; }
+  .m-top .t { padding:6px 10px; border-radius:6px 6px 0 0; background:#2e86c9; font-weight:600; }
+  .m-top .t.cur { background:var(--card); color:var(--ink); }
+  .m-drop { margin-left:auto; margin-bottom:5px; font-size:11.5px; background:#2e86c9; padding:2px 7px; border-radius:4px; }
+  .m-ava { width:38px; height:38px; border-radius:50%; background:#fff; display:flex; align-items:center; justify-content:center; font-size:22px; }
+  .m-me { flex:1; display:flex; flex-direction:column; gap:2px; }
+  .m-pill { font-size:11px; background:#2e86c9; border-radius:4px; padding:1px 6px; align-self:flex-start; }
+  .m-ico { font-size:18px; } .m-ico sup, .m-tabs sup { background:#e5484d; color:#fff; border-radius:99px; padding:0 5px; font-size:10px; }
+  .m-body { flex:1; min-height:236px; padding:4px 0; }
+  .m-body.dim { opacity:.35; min-height:90px; flex:0; }
+  .m-dept { padding:5px 12px; font-weight:700; }
+  .m-p { padding:5px 12px 5px 28px; border-bottom:1px solid var(--line); }
+  .m-p span, .m-sheet-h span, .m-act span { color:var(--sub); font-size:11.5px; }
+  .st { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
+  .st.on { background:#3b8fe0; } .st.away { background:#e8a020; } .st.off { background:#b9bfca; }
+  .m-search { display:flex; gap:6px; padding:8px 10px; border-top:1px solid var(--line); align-items:center; }
+  .m-chip { border:1px solid var(--line); border-radius:6px; padding:3px 7px; white-space:nowrap; font-size:11.5px; }
+  .m-input { flex:1; border:1px solid var(--line); border-radius:8px; padding:5px 8px; color:var(--sub); }
+  .m-fab { background:#4a9fdc; color:#fff; border-radius:8px; padding:4px 9px; font-size:14px; }
+  .m-tabs { display:flex; justify-content:space-around; padding:8px 0 10px; border-top:1px solid var(--line); color:var(--sub); }
+  .m-tabs .cur { color:#2e86c9; font-weight:700; }
+  .m-sheet { border-top:2px solid var(--line); border-radius:14px 14px 0 0; padding:8px 0 10px; flex:1; }
+  .m-sheet-h { padding:6px 14px 8px; border-bottom:1px solid var(--line); }
+  .m-act { padding:9px 14px; border-bottom:1px solid var(--line); }
+  .m-msg { padding:7px 12px; border-bottom:1px solid var(--line); color:var(--sub); }
+  .m-msg div { display:flex; justify-content:space-between; } .m-msg p { margin:1px 0 0; }
+  .m-msg em { font-style:normal; font-size:11px; } .m-msg small { font-weight:400; font-size:11px; }
+  .m-msg b { font-weight:500; } .m-msg.un, .m-msg.un b { color:var(--ink); font-weight:700; }
+  .m-head { padding:10px 12px; border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:2px; }
+  .m-head b { font-size:14px; } .m-head span { color:var(--sub); font-size:11.5px; }
+  .m-text { padding:10px 12px; min-height:60px; } .ph { color:var(--sub); }
+  .m-file { margin:6px 10px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; display:flex; gap:6px; align-items:center; }
+  .m-file small { color:var(--sub); } .m-btn2 { margin-left:auto; background:#4a9fdc; color:#fff; border-radius:6px; padding:2px 7px; font-size:11.5px; white-space:nowrap; }
+  .m-actbar { display:flex; justify-content:space-around; padding:10px 6px 12px; border-top:1px solid var(--line); font-weight:600; color:#2e86c9; }
+  .m-actbar.send { justify-content:space-between; padding:8px 12px 12px; }
+  .go { background:#4a9fdc; color:#fff; border-radius:8px; padding:4px 16px; } .off { opacity:.4; }
+  .m-form { background:#4a9fdc; padding:2px 10px 10px; display:flex; flex-direction:column; gap:5px; }
+  .m-form > div { display:flex; gap:6px; align-items:center; }
+  .m-form label { width:58px; color:#fff; font-weight:700; text-align:center; font-size:12px; }
+  .m-form label.b { background:#2e86c9; border-radius:4px; padding:3px 0; }
+  .m-in { flex:1; background:var(--card); border-radius:5px; padding:4px 7px; min-height:25px; display:flex; justify-content:space-between; }
+  .m-in small { color:var(--sub); } .m-who { background:var(--chip); border-radius:4px; padding:0 5px; }
+  .m-quote { margin:4px 12px; padding:6px 8px; border-left:3px solid var(--line); color:var(--sub); font-size:11.5px; }
+  .m-note { margin:8px 12px; font-size:11.5px; color:var(--bad); }
+  .m-confirm { margin:14px 12px 8px; border:1px solid var(--line); border-radius:12px; padding:12px; }
+  .m-confirm i { color:var(--sub); font-style:normal; margin-right:4px; }
+  .m-two { display:flex; justify-content:flex-end; gap:14px; margin-top:10px; align-items:center; }
+  .m-state { margin:10px 12px; font-size:11.5px; color:var(--sub); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>쿨러메신저 기획안</h1>
+<p class="sub">2026-12-08 · 검토용 초안 · 승인 전에는 구현하지 않습니다</p>
+
+<div class="card">
+  <b>한 줄 요약</b>
+  <p>교무실 PC의 쿨메신저를 폰에서 쓰는 개인용 안드로이드 앱입니다. 쪽지 받기·보내기·답장, 조직도와 접속 상태 보기, 사람을 눌러 전화 걸기를 합니다.
+  PC와 폰 사이는 Render 중계 서버가 잇되, 내용은 PC와 폰만 아는 열쇠로 암호화해 서버는 읽지 못합니다.</p>
+  <p>앱은 처음부터 만들지 않고 <b>뭐먹(meal-plan)을 복제해 고치는 쪽</b>을 권합니다. 이 PC에서 이미 빌드되는 조합이고, 구조(Compose·Room·Hilt·서버 동기화·비밀값 암호화 저장)가 거의 그대로 쓰입니다.</p>
+  <p>승인받을 결정은 맨 아래 <a href="#decide">11. 결정해 주실 것</a>에 모았습니다.</p>
+</div>
+
+<h2>1. 지금 갖춰진 것</h2>
+<table>
+  <tr><th>부품</th><th>상태</th><th>위치</th></tr>
+  <tr><td>새 쪽지 감지·읽기</td><td><span class="tag ok">동작 확인</span> 쿨패스가 매일 쓰는 중</td><td><code>coolpass/db.py</code>, <code>forwarder.py</code></td></tr>
+  <tr><td>조직도·접속 상태 읽기</td><td><span class="tag ok">동작 확인</span> 온라인·부재중·로그오프, 내선번호 포함</td><td><code>coolpass/org.py</code></td></tr>
+  <tr><td>쪽지 보내기·답장</td><td><span class="tag ok">동작 확인</span> 오늘 테스트 계정에 26통. 화면 잠금 중은 <span class="tag warn">미시험</span></td><td><code>coolpass/compose.py</code></td></tr>
+  <tr><td>안드로이드 빌드 환경</td><td><span class="tag ok">준비됨</span> SDK 36, 내장 JDK 21, Gradle 9.3.1, adb, aliyun 미러 설정</td><td>뭐먹을 12월 3일에 이 PC에서 빌드</td></tr>
+  <tr><td>중계 서버·폰 앱·PC 연결부</td><td><span class="tag bad">없음</span> 이번에 만들 것</td><td></td></tr>
+</table>
+<p class="sub">참고: 기획 전환 전에 중계 서버 초안(<code>cooler/server.py</code>, 파이썬)을 한 파일 써 두었습니다. 실행한 적은 없고, 아래 결정에 따라 로컬 시험용으로만 쓰거나 버립니다.</p>
+
+<h2>2. 구성</h2>
+<div class="flow">
+  <div class="node"><b>교무실 PC</b>쿨메신저 + 쿨패스<small>쪽지 DB 읽기, 조직도 읽기, 쿨메신저 창에 발송 지시. 열쇠 보관.</small></div>
+  <div class="arrow">암호문<br>⇄<br>웹소켓</div>
+  <div class="node"><b>Render 중계</b>암호문을 건네주기만<small>저장 없음, 내용 로그 없음. 열쇠를 모름.</small></div>
+  <div class="arrow">암호문<br>⇄<br>웹소켓</div>
+  <div class="node"><b>폰 앱</b>쿨러메신저<small>받은 쪽지를 폰 안(Room)에 저장. 열쇠는 안드로이드 Keystore로 보호.</small></div>
+</div>
+<ul>
+  <li>PC도 폰도 <b>밖으로 나가는 연결</b>만 겁니다. 학내망에 들어오는 구멍을 내지 않습니다.</li>
+  <li>PC가 꺼져 있거나 쿨메신저가 로그아웃이면 앱은 "PC 연결 끊김"으로 표시하고, 저장해 둔 쪽지는 계속 볼 수 있습니다.</li>
+  <li>폰이 꺼져 있던 동안 온 쪽지는 다시 연결될 때 PC가 DB에서 읽어 채워 줍니다(서버가 보관하지 않아도 빠지지 않습니다).</li>
+</ul>
+
+<h2>3. 기능 범위</h2>
+<table>
+  <tr><th>구분</th><th>내용</th></tr>
+  <tr><td><span class="tag rec">첫 판</span></td><td>
+    받은 쪽지 목록·읽기(실시간), 처음 연결 때 최근 200통 가져오기와 위로 더 불러오기<br>
+    보낸 쪽지 목록(읽기 전용)<br>
+    새 메시지 쓰기(한 명에게, 글만), 회신, 전달<br>
+    첨부파일 메일로 받기(누를 때만)<br>
+    조직도(부서별)·접속 상태·내선번호, 이름·초성 검색<br>
+    사람을 눌러 전화(내선 → 직통번호 규칙, 개인 번호는 폰에만 저장)<br>
+    새 쪽지 알림, PC 연결 상태 표시
+  </td></tr>
+  <tr><td><span class="tag">이후</span></td><td>여러 명에게 보내기·참조, 전체 회신, 폰에서 파일 첨부해 보내기, 큰 파일(드라이브 링크), 서식(굵게·표) 표시, 예약 발송, 지난 쪽지 전체 가져오기</td></tr>
+  <tr><td><span class="tag">안 함</span></td><td>쿨메신저 통신 규약 해석·서버 직접 접속, 채팅·설문·원격지원, 다른 사람이 쓰는 배포판</td></tr>
+</table>
+<h3>알아 두실 동작</h3>
+<ul>
+  <li><b>폰에서 읽어도 쿨메신저에서는 '안 읽음'입니다.</b> 보낸 사람에게는 PC에서 열 때까지 읽지 않은 것으로 보입니다. 앱의 읽음 표시는 폰 안에서만 씁니다.</li>
+  <li><b>답장하면 그 쪽지는 읽음이 됩니다.</b> 답장 과정에서 메시지 관리함이 열리며 맨 위의 안 읽은 쪽지가 함께 읽음이 될 수 있습니다. 앱의 답장 화면에 이 안내를 넣습니다.</li>
+  <li><b>제목은 30자까지</b>입니다(쿨메신저 제한). 앱에서 30자에서 입력을 막습니다.</li>
+  <li>본문은 첫 판에서 글자만 보여 줍니다. 쿨메신저가 따로 적어 두는 글자본이라 표·그림은 빠집니다.</li>
+</ul>
+
+<h2>4. 화면 설계</h2>
+<p>겉모습은 쿨메신저를 따릅니다. 파란 머리띠, 펭귄 프로필, 조직도 나무, "받은메시지 / 보낸메시지" 탭, 쓰기 창의 "제목 · 받는사람 · 참조" 배치와 버튼 이름("메시지 회신", "전달", "보내기")을 그대로 씁니다.
+손에 쥐고 쓰는 물건에 맞게 바꾸는 것은 아래 세 가지입니다.</p>
+<ul>
+  <li><b>검색창과 주요 버튼은 아래쪽</b>에 둡니다. 엄지가 닿는 곳입니다.</li>
+  <li>쿨메신저의 왼쪽 세로 메뉴(조직도·공지·설문…)는 <b>아래 탭 3개</b>(조직도 · 메시지함 · 설정)로 줄입니다. 공지·설문·학사일정 등은 넣지 않습니다.</li>
+  <li>PC의 우클릭 메뉴는 <b>사람을 누르면 아래에서 올라오는 메뉴</b>로 바꿉니다.</li>
+</ul>
+
+<h3>① 조직도 (첫 화면)</h3>
+<div class="phones">
+  <div class="mp">
+    <div class="m-top">
+      <div class="m-ava">🐧</div>
+      <div class="m-me"><b>내선 815</b><span class="m-pill">● PC 연결됨</span></div>
+      <div class="m-ico">✉<sup>3</sup></div>
+    </div>
+    <div class="m-body">
+      <div class="m-dept">▾ ★ 즐겨찾기</div>
+      <div class="m-p"><i class="st on"></i><b>김○○</b> <span>부장 · 내선 711</span></div>
+      <div class="m-p"><i class="st away"></i><b>이○○</b> <span>기획2 · 내선 793</span></div>
+      <div class="m-dept">▾ 교과별 › 정보</div>
+      <div class="m-p"><i class="st on"></i><b>박○○</b> <span>NEIS, 생기부 · 내선 719</span></div>
+      <div class="m-p"><i class="st off"></i><b>정○○</b> <span>정보교육기자재 · 내선 819</span></div>
+      <div class="m-p"><i class="st away"></i><b>테스트장기호</b></div>
+      <div class="m-dept">▸ 교과별 › 보건</div>
+      <div class="m-dept">▸ 교과별 › 중국어</div>
+    </div>
+    <div class="m-search"><span class="m-chip">온라인만</span><span class="m-input">🔍 이름 · 초성 · 부서 검색</span></div>
+    <div class="m-tabs"><span class="cur">조직도</span><span>메시지함 <sup>3</sup></span><span>설정</span></div>
+  </div>
+
+  <div class="mp">
+    <div class="m-top">
+      <div class="m-ava">🐧</div>
+      <div class="m-me"><b>내선 815</b><span class="m-pill">● PC 연결됨</span></div>
+      <div class="m-ico">✉<sup>3</sup></div>
+    </div>
+    <div class="m-body dim">
+      <div class="m-dept">▾ 교과별 › 정보</div>
+      <div class="m-p"><i class="st on"></i><b>박○○</b> <span>NEIS, 생기부 · 내선 719</span></div>
+      <div class="m-p"><i class="st off"></i><b>정○○</b> <span>정보교육기자재</span></div>
+    </div>
+    <div class="m-sheet">
+      <div class="m-sheet-h"><i class="st on"></i><b>박○○</b> <span>정보 · NEIS, 생기부 · 온라인</span></div>
+      <div class="m-act">✉ 메시지 보내기</div>
+      <div class="m-act">📞 내선 719로 전화</div>
+      <div class="m-act">📱 휴대폰으로 전화 <span>(번호 메모 없음 — 눌러서 입력)</span></div>
+      <div class="m-act">🗂 주고받은 메시지 보기</div>
+      <div class="m-act">★ 즐겨찾기에 추가</div>
+    </div>
+  </div>
+</div>
+<table>
+  <tr><th>요소</th><th>동작</th></tr>
+  <tr><td>머리띠</td><td>쿨메신저와 같은 파란 띠에 펭귄, 내 내선. 그 옆에 <b>PC 연결 상태</b>(연결됨 / PC 꺼짐 / 쿨메신저 로그아웃)를 늘 보여 줍니다. 오른쪽 봉투는 안 읽은 메시지 수.</td></tr>
+  <tr><td>나무</td><td>부서를 눌러 접고 펴며, 접은 상태를 기억합니다. 사람 줄은 쿨메신저의 <code>(이름:담당)내선</code>을 <b>이름 · 담당 · 내선</b>으로 풀어 적습니다. 상태 아이콘은 파랑=온라인, 주황=부재중, 회색=로그오프.</td></tr>
+  <tr><td>아래 검색</td><td>이름·초성(ㅂㅎㅎ)·부서·담당 업무로 찾습니다. 치는 동안 나무가 결과 목록으로 바뀝니다. "온라인만" 칩으로 자리에 있는 사람만 추립니다.</td></tr>
+  <tr><td>사람 누르기</td><td>아래에서 메뉴가 올라옵니다(쿨메신저 우클릭 메뉴에서 쓸 것만). 전화는 다이얼 화면에 번호를 채워 열기까지만 합니다.</td></tr>
+  <tr><td>추가 기능</td><td>즐겨찾기 묶음(맨 위), 최근에 보낸 사람, 당겨서 새로고침. 화면이 떠 있는 동안 1분마다 상태 갱신.</td></tr>
+</table>
+
+<h3>② 메시지함 (쿨메신저의 메시지 관리함)</h3>
+<div class="phones">
+  <div class="mp">
+    <div class="m-top tabs2"><span class="t cur">받은메시지</span><span class="t">보낸메시지</span><span class="m-drop">전체 메시지 ▾</span></div>
+    <div class="m-body">
+      <div class="m-msg un"><div><b>김○○</b><em>11:09</em></div><p>기말고사 감독 배정 안내 📎1</p></div>
+      <div class="m-msg un"><div><b>이○○</b><em>10:42</em></div><p>품의 관련 확인 부탁드립니다</p></div>
+      <div class="m-msg"><div><b>박○○ <small>→ 나 포함 62명</small></b><em>어제</em></div><p>[전체] 12월 교직원 회의 안내</p></div>
+      <div class="m-msg"><div><b>정○○ <small>→ 나 외 3명</small></b><em>12/05</em></div><p>RE: 기자재 수요 조사 📎2</p></div>
+      <div class="m-msg"><div><b>최○○</b><em>12/05</em></div><p>방과후 강사료 지급 건</p></div>
+    </div>
+    <div class="m-search"><span class="m-chip">내용 ▾</span><span class="m-input">🔍 메시지 검색</span><span class="m-fab">✎</span></div>
+    <div class="m-tabs"><span>조직도</span><span class="cur">메시지함</span><span>설정</span></div>
+  </div>
+
+  <div class="mp">
+    <div class="m-top bar"><span>‹</span><b>메시지</b><span>☆</span></div>
+    <div class="m-body">
+      <div class="m-head"><b>기말고사 감독 배정 안내</b>
+        <span>보낸사람 <u>김○○</u> (교무기획부 · 부장)</span>
+        <span>받는사람 나 외 3명 — 이○○, 박○○, 정○○</span>
+        <span>2026/12/08 11:09 (화)</span></div>
+      <div class="m-text">선생님들께,<br>기말고사 감독 배정표를 보내드립니다. 확인 부탁드립니다.<br><br>…</div>
+      <div class="m-file">📎 감독표(최종).hwp <small>48KB</small><span class="m-btn2">메일로 받기</span></div>
+    </div>
+    <div class="m-actbar"><span>↩ 메시지 회신</span><span>↪ 전달</span><span>📞 전화</span></div>
+  </div>
+</div>
+<table>
+  <tr><th>요소</th><th>동작</th></tr>
+  <tr><td>머리띠 탭</td><td>쿨메신저와 같은 "받은메시지 / 보낸메시지" 흰 탭. 옆의 "전체 메시지 ▾"로 전체 · 안 읽음 · 첨부 있음 · 별표를 고릅니다.</td></tr>
+  <tr><td>목록</td><td>PC의 네 칸(보낸사람 · 제목 · 날짜 · 첨부)을 두 줄 카드로 접었습니다. 안 읽은 것은 굵게. 받는 사람이 여럿이면 쿨패스 카드와 같은 규칙("나 외 3명", "나 포함 62명")으로 붙입니다.</td></tr>
+  <tr><td>아래 검색</td><td>쿨메신저처럼 범위(내용 · 제목 · 보낸사람)를 고르고 찾습니다. 폰에 저장된 메시지를 뒤지므로 PC가 꺼져 있어도 됩니다. 옆의 ✎는 새 메시지 쓰기.</td></tr>
+  <tr><td>줄 밀기</td><td>왼쪽으로 밀면 회신, 길게 누르면 별표 · 폰에서 지우기(쿨메신저의 메시지는 지우지 않습니다).</td></tr>
+  <tr><td>읽기 화면</td><td>보낸사람 이름을 누르면 ①의 사람 메뉴가 뜹니다. 아래 띠에 회신 · 전달 · 전화. 첨부는 이름과 크기를 보여 주고 "메일로 받기" 버튼을 답니다(아래 「첨부파일은 메일로」).</td></tr>
+</table>
+
+<h3>③ 메시지 쓰기 · 회신 · 전달 (쿨메신저의 메시지 전송 창)</h3>
+<div class="phones">
+  <div class="mp">
+    <div class="m-top bar"><span>✕</span><b>메시지 전송</b><span></span></div>
+    <div class="m-form">
+      <div><label>제 목</label><span class="m-in">내일 회의 자료 <small>8/30</small></span></div>
+      <div><label class="b">받는사람</label><span class="m-in"><span class="m-who">박○○(정보) ✕</span></span></div>
+      <div><label class="b off">참 조</label><span class="m-in off">다음 판</span></div>
+    </div>
+    <div class="m-body"><div class="m-text">내일 2교시 후 회의 자료 미리 보내드립니다.<br>확인 부탁드립니다.</div></div>
+    <div class="m-actbar send"><span class="off">파일첨부</span><span class="go">보내기</span></div>
+    <p class="cap">새 메시지. "받는사람"을 누르면 조직도에서 고르는 화면이 뜹니다.</p>
+  </div>
+
+  <div class="mp">
+    <div class="m-top bar"><span>✕</span><b>메시지 회신</b><span></span></div>
+    <div class="m-form">
+      <div><label>제 목</label><span class="m-in">RE: 기말고사 감독 배정 안내</span></div>
+      <div><label class="b">받는사람</label><span class="m-in"><span class="m-who">김○○(교무기획부)</span></span></div>
+    </div>
+    <div class="m-body">
+      <div class="m-text">확인했습니다. 감사합니다.</div>
+      <div class="m-quote"><b>김○○님이 보낸글 &gt;&gt;</b> 2026/12/08 11:09:00 (화)<br>선생님들께, 기말고사 감독 배정표를…</div>
+      <div class="m-note">회신하면 이 메시지는 쿨메신저에서 '읽음'이 됩니다.</div>
+    </div>
+    <div class="m-actbar send"><span></span><span class="go">보내기</span></div>
+    <p class="cap">회신. 받는 사람은 고정, 원문 인용은 쿨메신저가 붙이는 그대로 미리 보여 줍니다.</p>
+  </div>
+
+  <div class="mp">
+    <div class="m-top bar"><span>✕</span><b>메시지 전달</b><span></span></div>
+    <div class="m-form">
+      <div><label>제 목</label><span class="m-in">FW: 기말고사 감독 배정 안내</span></div>
+      <div><label class="b">받는사람</label><span class="m-in ph">조직도에서 고르기 ›</span></div>
+    </div>
+    <div class="m-body">
+      <div class="m-text ph">덧붙일 말 (없어도 됨)</div>
+      <div class="m-quote"><b>김○○님이 보낸글 &gt;&gt;</b> 2026/12/08 11:09:00 (화)<br>선생님들께, 기말고사 감독 배정표를…</div>
+      <div class="m-file">📎 감독표(최종).hwp <small>함께 전달</small></div>
+    </div>
+    <div class="m-actbar send"><span></span><span class="go">보내기</span></div>
+    <p class="cap">전달. 원문과 첨부가 따라갑니다(첨부 전달은 사전 시험 필요).</p>
+  </div>
+
+  <div class="mp">
+    <div class="m-top bar"><span></span><b>보내는 중</b><span></span></div>
+    <div class="m-body">
+      <div class="m-confirm"><b>박○○</b> (정보 · NEIS, 생기부)<br>에게 보냅니다.<br><br><i>제목</i> 내일 회의 자료<br><i>본문</i> 2줄 · 41자
+        <div class="m-two"><span>취소</span><span class="go">보내기</span></div></div>
+      <div class="m-state">① 확인 ✔ &nbsp; ② PC 전달 ✔ &nbsp; ③ 쿨메신저 발송 … &nbsp; ④ 보낸함 기록</div>
+      <div class="m-note">실패하면 사유를 보여 주고 글은 그대로 남깁니다. 자동으로 다시 보내지 않습니다.</div>
+    </div>
+    <p class="cap">보내기 전 확인과 진행 표시. 발송은 3~8초 걸립니다.</p>
+  </div>
+</div>
+<table>
+  <tr><th>기능</th><th>PC에서 일어나는 일</th><th>상태</th></tr>
+  <tr><td>발신 (새 메시지)</td><td>조직도에서 그 사람 선택 → 메시지 보내기 → 제목·본문 입력 → 받는 사람 대조 → 보내기 → 보낸함 확인</td><td><span class="tag ok">동작 확인</span></td></tr>
+  <tr><td>회신</td><td>메시지 관리함에서 그 메시지 선택 → 메시지 회신 → 본문 입력 → 보내기</td><td><span class="tag ok">동작 확인</span></td></tr>
+  <tr><td>전달 (글만)</td><td>새 메시지로 보내되, 원문을 인용으로 본문에 붙임</td><td><span class="tag ok">지금 부품으로 가능</span></td></tr>
+  <tr><td>전달 (첨부 포함)</td><td>메시지 관리함의 「전달」 버튼 → 쓰기 창에서 받는 사람을 넣기</td><td><span class="tag warn">사전 시험 필요</span> 쓰기 창에 받는 사람을 넣는 방법을 아직 확인하지 않았습니다. 되면 여러 명에게 보내기·참조도 함께 풀립니다.</td></tr>
+  <tr><td>쓰다 만 글</td><td>폰에 임시 저장. 나갔다 들어와도 남습니다.</td><td>앱에서만 처리</td></tr>
+</table>
+
+<h3>④ 설정</h3>
+<ul>
+  <li><b>PC와 짝짓기</b>: 연결 상태, 다시 짝짓기, 연결 끊기</li>
+  <li><b>알림</b>: 새 메시지 알림, 알림에 내용 보이기 / 보낸사람만 보이기</li>
+  <li><b>전화</b>: 내선 → 직통번호 규칙</li>
+  <li><b>메일로 받기</b>: 받을 주소 표시(주소와 인증은 PC의 쿨패스에서 정합니다)</li>
+  <li><b>저장</b>: 폰에 저장된 메시지 수, 모두 지우기</li>
+</ul>
+
+<h2 id="mail">첨부파일은 메일로</h2>
+<p>파일은 중계 서버로 보내지 않습니다. <b>PC가 선생님 본인 메일로 직접 부치고</b>, 폰에서는 메일 앱으로 엽니다. 중계 서버로는 "이 파일을 메일로 보내라"는 명령과 결과만 지나갑니다.</p>
+<div class="flow">
+  <div class="node"><b>① 폰</b>첨부의 "메일로 받기"를 누름<small>명령만 암호화해 전송</small></div>
+  <div class="arrow">→</div>
+  <div class="node"><b>② PC</b>쿨메신저에서 그 첨부를 받음<small>이미 있는 첨부 받기 기능(<code>attach.py</code>). 이 순간 그 메시지는 '읽음'이 됩니다.</small></div>
+  <div class="arrow">→</div>
+  <div class="node"><b>③ PC → 메일</b>내 주소로 발송<small>제목 = 메시지 제목, 본문 = 보낸사람·시각</small></div>
+  <div class="arrow">→</div>
+  <div class="node"><b>④ 폰</b>"메일로 보냈습니다" 표시<small>메일 앱에서 열기</small></div>
+</div>
+<table>
+  <tr><th>항목</th><th>내용</th></tr>
+  <tr><td>될까?</td><td><span class="tag ok">가능</span> 이 PC에서 Gmail 발송 서버(SMTP 465·587)와 Gmail API 모두 학내망을 통과해 연결되는 것을 확인했습니다. 첨부를 PC로 받는 부분은 쿨패스의 "미리 받아두기"로 이미 돌고 있습니다.</td></tr>
+  <tr><td>보내는 방법</td><td><b>Gmail API(권장)</b>: "메일 보내기" 권한 하나만 받아 씁니다. 이 권한으로는 메일함을 읽지 못합니다. 캘린더 연동 때 만든 구글 인증 방식을 그대로 씁니다.<br><b>SMTP + 앱 비밀번호</b>: 더 단순하지만 학교 계정에서는 관리자가 앱 비밀번호를 막아 둔 경우가 많습니다.</td></tr>
+  <tr><td>한도</td><td>메일 한 통에 25MB까지입니다. 넘으면 보내지 않고 "너무 큽니다(○○MB)"라고 알립니다. 큰 파일까지 다루려면 내 구글 드라이브에 올리고 링크를 주는 방식을 나중에 더할 수 있습니다.</td></tr>
+  <tr><td>읽음 처리</td><td>첨부를 받는 순간 보낸 사람에게 읽은 것으로 보입니다. 그래서 자동이 아니라 <b>누를 때만</b> 받고, 버튼을 누르면 이 사실을 한 번 안내합니다.</td></tr>
+  <tr><td>보관 위치</td><td>파일은 PC의 쿨메신저 받은 파일 폴더와 선생님 메일함에만 있습니다. 주소와 인증 정보는 PC의 설정 파일에만 둡니다. 학생 정보가 든 파일이 메일함에 남는다는 점은 감안하셔야 합니다.</td></tr>
+  <tr><td>폰에서 파일 보내기</td><td>첫 판에는 넣지 않습니다. 반대 방향은 PC가 메일함을 읽어야 해서 권한이 커집니다. 전달할 때 원래 첨부가 따라가는 것까지만 목표로 합니다.</td></tr>
+</table>
+
+<h2>5. 암호화</h2>
+<table>
+  <tr><th>항목</th><th>설계</th></tr>
+  <tr><td>열쇠</td><td>쿨패스가 PC에서 무작위 32바이트를 만듭니다. PC에는 <code>%APPDATA%\CoolPass\config.json</code>에만, 폰에는 Keystore로 암호화해 저장합니다(뭐먹의 동기화 비밀번호 저장 방식 그대로).</td></tr>
+  <tr><td>짝짓기</td><td>쿨패스 설정 창이 QR을 띄웁니다. 폰 기본 카메라로 찍으면 앱이 열리며 열쇠가 들어갑니다. 열쇠는 화면에서 폰으로 직접 가므로 어떤 서버도 거치지 않습니다.</td></tr>
+  <tr><td>암호</td><td>AES-256-GCM. 메시지마다 새 난수(nonce). 보낸 쪽(PC/폰)을 인증 정보에 묶어, 되돌려 보내기 공격을 막습니다.</td></tr>
+  <tr><td>방 번호</td><td>열쇠를 SHA-256으로 한 방향 변환한 값입니다. 서버는 방 번호만 보고 PC와 폰을 이어 주며, 방 번호로 열쇠를 되짚을 수 없습니다.</td></tr>
+  <tr><td>재전송 방지</td><td>폰의 명령마다 일련번호와 시각을 넣습니다. PC는 2분 넘게 지난 명령과 이미 처리한 번호를 버립니다. 같은 발송 명령이 두 번 와도 쪽지는 한 번만 나갑니다.</td></tr>
+  <tr><td>서버가 아는 것</td><td>방 번호, 접속 시각, 암호문의 크기뿐입니다. 저장하지 않고 접속 로그도 끕니다.</td></tr>
+  <tr><td>폰을 잃어버리면</td><td>쿨패스에서 "열쇠 새로 만들기"를 누르면 옛 폰은 더 이상 연결되지 않습니다. 폰에 저장된 쪽지는 폰 잠금이 지킵니다.</td></tr>
+</table>
+
+<h2>6. 주고받는 말 (암호문 안쪽)</h2>
+<table>
+  <tr><th>방향</th><th>종류</th><th>내용</th></tr>
+  <tr><td>폰 → PC</td><td><code>hello</code></td><td>"쪽지 N번까지 갖고 있다" → PC가 그 뒤 쪽지를 보냄</td></tr>
+  <tr><td>폰 → PC</td><td><code>history</code></td><td>더 옛 쪽지 50통, 보낸 쪽지 목록</td></tr>
+  <tr><td>폰 → PC</td><td><code>org</code></td><td>조직도와 접속 상태 요청 (조직도 화면이 떠 있는 동안 1분마다)</td></tr>
+  <tr><td>폰 → PC</td><td><code>send</code> / <code>reply</code> / <code>forward</code></td><td>받는 사람(이름+부서)·제목·본문 / 회신할 메시지 번호·본문 / 전달할 메시지 번호·받는 사람·덧붙일 말</td></tr>
+  <tr><td>폰 → PC</td><td><code>mailfile</code></td><td>이 메시지의 첨부를 내 메일로 보내라 → 결과(보냄 / 너무 큼 / 실패 사유)</td></tr>
+  <tr><td>PC → 폰</td><td><code>msg</code></td><td>새 쪽지 한 통 (보낸 사람, 제목, 본문, 시각, 받는 사람 표시, 첨부 이름·크기)</td></tr>
+  <tr><td>PC → 폰</td><td><code>sent</code></td><td>발송 결과: 성공(보낸함 번호) 또는 실패 사유</td></tr>
+</table>
+
+<h2>7. 알림 방식</h2>
+<table>
+  <tr><th>방식</th><th>장점</th><th>단점</th></tr>
+  <tr><td><span class="tag rec">권장</span> A. 앱이 연결을 계속 유지</td>
+      <td>구글 서비스(Firebase)가 필요 없음. 쪽지가 왔다는 사실조차 제3자를 거치지 않음. 만들 것이 적음.</td>
+      <td>상단에 "연결 중" 알림이 늘 떠 있음. 배터리 최적화 예외를 켜야 함. 폰이 깊은 절전에 들면 몇 분 늦을 수 있음.</td></tr>
+  <tr><td>B. FCM으로 깨우기</td>
+      <td>절전 중에도 즉시 울림. 상주 알림 없음.</td>
+      <td>Firebase 프로젝트를 만들어야 하고 중계 서버가 FCM 키를 가짐. "쪽지가 왔다"는 신호(내용 없음)가 구글을 거침. 빌드 설정이 늘어남.</td></tr>
+</table>
+<p>A로 시작하고, 써 보시고 늦게 울리는 일이 잦으면 B를 더하는 순서를 권합니다. 그동안 디스코드 전달을 그대로 두면 알림을 놓칠 걱정이 없습니다.</p>
+
+<h2>8. 앱을 만드는 방법 — 뭐먹 복제</h2>
+<p>뭐먹은 코틀린 2,000줄 규모이고, 쿨러메신저도 비슷한 크기(2,000~2,500줄)로 예상합니다.</p>
+<table>
+  <tr><th>뭐먹의 것</th><th>쿨러메신저에서</th></tr>
+  <tr><td>빌드 설정 전부 (AGP 9.0.1 · Kotlin 2.3.10 · KSP · Compose BOM · aliyun 미러)</td><td><span class="tag ok">그대로</span> 패키지 이름만 <code>com.yoshi0311.cooler</code>로</td></tr>
+  <tr><td>하단 탭 + Navigation3 뼈대, 테마</td><td><span class="tag ok">그대로</span> 탭을 쪽지·조직도·설정으로</td></tr>
+  <tr><td>Room + Hilt 구성</td><td><span class="tag ok">틀 유지</span> 표를 쪽지·보낸쪽지·사람 메모로 교체</td></tr>
+  <tr><td>비밀값 Keystore 암호화 저장 (<code>SyncSettings</code>)</td><td><span class="tag ok">그대로</span> 비밀번호 대신 열쇠 저장</td></tr>
+  <tr><td>초성 검색 (<code>HangulMatch</code> + 단위 테스트)</td><td><span class="tag ok">그대로</span> 조직도·쪽지 검색에</td></tr>
+  <tr><td>서버 동기화 (HTTP 주고받기)</td><td><span class="tag warn">교체</span> 웹소켓 연결 + 암호화로</td></tr>
+  <tr><td>달력·식단 시트·통계 화면</td><td><span class="tag bad">삭제</span></td></tr>
+</table>
+<p><b>새로 들어가는 것</b>: OkHttp(웹소켓) 의존성 하나, 연결 유지 서비스와 알림, 전화 걸기(다이얼 화면 열기만 하므로 권한 불필요), QR 짝짓기용 앱 링크.</p>
+<p><b>빌드가 꼬일 위험</b>: 의존성 추가가 OkHttp 하나뿐이고 Maven Central에 있어 낮습니다. 복제 직후 아무것도 고치지 않은 상태로 먼저 빌드·설치해 확인하고 시작합니다.</p>
+
+<h2>9. PC 쪽과 중계 서버</h2>
+<ul>
+  <li><b>PC 연결부</b>(<code>coolpass/bridge.py</code>, 새 파일): 중계 서버에 붙어 암호를 풀고, 요청을 기존 부품(<code>db</code>·<code>org</code>·<code>compose</code>)에 넘깁니다. 쿨패스 트레이에 켜기/끄기와 짝짓기 QR을 넣습니다. 디스코드 전달과는 따로 돌아 서로 영향을 주지 않습니다.</li>
+  <li><b>개발 중 발송 잠금</b>: 설정에 허용 명단을 두어, 풀기 전에는 테스트 계정에게만 발송됩니다.</li>
+  <li><b>중계 서버</b>: 100줄 남짓의 웹소켓 중계입니다. 두 가지 길이 있습니다.
+    <ul>
+      <li>가계부 서버(<code>shared-ledger-api</code>)에 주소 하나를 얹기 — 뭐먹 동기화를 얹은 것과 같은 방식. 서비스가 늘지 않습니다.</li>
+      <li>새 Render 서비스로 분리 — 깔끔하지만, 무료 플랜은 계정 전체가 월 750시간을 나눠 써서 상시 켜진 서비스가 둘이면 모자랍니다.</li>
+    </ul>
+  </li>
+  <li>무료 플랜은 15분간 요청이 없으면 잠듭니다. PC가 붙어 있는 동안 깨어 있는지는 배포 후 확인이 필요하고, 안 되면 PC가 10분마다 한 번씩 두드리게 합니다.</li>
+</ul>
+
+<h2>10. 단계</h2>
+<table>
+  <tr><th>단계</th><th>하는 일</th><th>확인 방법</th></tr>
+  <tr><td>0. 사전 시험</td><td>화면 잠금(Win+L) 중 발송, 쓰기 창에 받는 사람 넣기(첨부 포함 전달용), 메일 발송, 파이썬↔코틀린 암호 호환</td><td>잠금 상태에서 테스트 계정에 예약 발송, 같은 입력에 같은 암호문이 풀리는지 단위 시험</td></tr>
+  <tr><td>1. PC 연결부 + 중계</td><td><code>bridge.py</code>, 중계 서버(로컬 실행)</td><td>명령줄 가짜 폰으로 쪽지 수신·조직도·테스트 발송</td></tr>
+  <tr><td>2. 앱 뼈대</td><td>뭐먹 복제, 이름 변경, 식단 화면 걷어내기</td><td>빈 앱이 폰에 설치됨</td></tr>
+  <tr><td>3. 연결·쪽지 받기</td><td>짝짓기, 암호화 연결, 받은 쪽지 목록·읽기, 폰 저장</td><td>PC와 USB로 이어 로컬 중계로 시험(Render 없이)</td></tr>
+  <tr><td>4. 조직도</td><td>부서별 목록, 상태, 검색, 전화</td><td>쿨메신저 화면과 상태 대조</td></tr>
+  <tr><td>5. 쓰기·회신·전달</td><td>쓰기 화면, 확인 절차, 결과 표시</td><td>폰에서 테스트 계정으로 발신·회신·전달</td></tr>
+  <tr><td>5-2. 첨부 메일로 받기</td><td>PC의 메일 발송, 앱의 버튼과 결과 표시</td><td>테스트 계정이 보낸 첨부를 메일로 받기</td></tr>
+  <tr><td>6. 알림</td><td>연결 유지 서비스, 새 쪽지 알림</td><td>화면 끈 채 쪽지 받기</td></tr>
+  <tr><td>7. 배포</td><td>Render 배포, 쿨패스 exe 재빌드, 발송 잠금 해제</td><td>학교 밖(LTE)에서 하루 사용</td></tr>
+</table>
+<p class="sub">각 단계가 끝나면 폰에서 확인하실 수 있는 상태로 멈추고 보고드립니다.</p>
+
+<h2>위험과 한계</h2>
+<ul>
+  <li><b>쿨메신저 판올림</b>: 발송은 쿨메신저 창의 버튼·메뉴 번호에 기대므로, 쿨메신저가 바뀌면 고쳐야 합니다. 어긋나면 보내지 않고 실패로 알립니다.</li>
+  <li><b>PC가 켜져 있어야</b> 합니다. 쿨메신저가 로그아웃되면 받기·보내기 모두 멈춥니다.</li>
+  <li><b>오발송</b>: 조직도에서 골라 보내기, 폰의 확인 화면, PC의 받는 사람 대조, 보낸함 확인으로 네 겹으로 막습니다.</li>
+  <li><b>학교 정책</b>: 쪽지 내용이 암호문으로나마 외부 서버를 지나고 폰에 저장됩니다. 지금의 디스코드 전달보다 노출은 줄지만, 판단은 선생님 몫입니다.</li>
+  <li><b>폰에 쌓이는 개인정보</b>: 폰 잠금과 앱 전용 저장소에 기대며, 설정에 "저장된 쪽지 지우기"를 둡니다.</li>
+</ul>
+
+<h2 id="decide">11. 결정해 주실 것</h2>
+<table class="decide">
+  <tr><th>항목</th><th>제 권고</th><th>다른 선택</th></tr>
+  <tr><td>① 앱 기반</td><td>뭐먹 복제 후 수정</td><td>빈 프로젝트에서 새로</td></tr>
+  <tr><td>② 앱 이름·위치</td><td>이름 "쿨러메신저", 패키지 <code>com.yoshi0311.cooler</code>, 폴더 <code>dev\cooler-messenger</code>, 비공개 레포 <code>yoshi8867/cooler-messenger</code></td><td>다른 이름</td></tr>
+  <tr><td>③ 중계 서버 위치</td><td>가계부 서버에 얹기 (무료 시간 한도 때문)</td><td>새 Render 서비스 (유료 플랜이면 이쪽이 깔끔)</td></tr>
+  <tr><td>④ 알림</td><td>A. 연결 유지로 시작</td><td>B. 처음부터 FCM</td></tr>
+  <tr><td>⑤ 짝짓기</td><td>QR을 폰 카메라로 찍어 앱 열기</td><td>열쇠 글자를 직접 붙여넣기</td></tr>
+  <tr><td>⑥ 처음 가져올 쪽지</td><td>최근 200통, 위로 당기면 50통씩 더</td><td>다른 통수 / 전체</td></tr>
+  <tr><td>⑦ 디스코드 전달</td><td>앱이 안정될 때까지 병행</td><td>앱 가동과 함께 끄기</td></tr>
+  <tr><td>⑧ 전화</td><td>설정에 "내선 → 직통번호" 규칙을 한 번 입력(예: 앞번호 + 내선). 개인 휴대폰은 사람별로 폰에 직접 메모</td><td>규칙을 알려 주시면 기본값으로 넣음</td></tr>
+  <tr><td>⑨ 화면</td><td>4번 시안대로(쿨메신저 모양 + 아래 검색·탭)</td><td>고칠 곳을 짚어 주시면 반영</td></tr>
+  <tr><td>⑩ 첨부 메일 발송</td><td>Gmail API(보내기 권한만), 받을 주소는 학교 구글 계정</td><td>SMTP+앱 비밀번호 / 다른 주소</td></tr>
+  <tr><td>⑪ 첫 판 범위</td><td>3번 표의 "첫 판" 그대로</td><td>넣거나 뺄 것</td></tr>
+</table>
+<p>①~⑪에 답을 주시면 0단계(사전 시험)부터 시작하겠습니다. 0단계는 허락하신 단위 시험 범위라, 화면 잠금 중 발송 시험은 지금이라도 할 수 있습니다.</p>
+
+</main>
+</body>
+</html>
