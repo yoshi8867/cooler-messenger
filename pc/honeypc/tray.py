@@ -6,6 +6,7 @@
 """
 import ctypes
 import os
+import sys
 import threading
 import tkinter as tk
 from collections import deque
@@ -21,23 +22,46 @@ from . import autostart, bridge, config
 APP = config.APP_NAME
 SLOGAN = "쿨메신저를 폰 앱 「꿀메신저」와 잇습니다."
 FONT = ("맑은 고딕", 10)
-HONEY = (240, 168, 30, 255)
-DOT = {"on": (46, 158, 79, 255), "wait": (138, 143, 150, 255), "off": (216, 58, 44, 255)}
+KINDS = ("on", "wait", "off")
 NOTICE = (
     "※ 쪽지는 이 PC와 폰만 아는 열쇠로 암호화되어 중계 서버를 지나갑니다.\n"
     "※ 이 PC가 켜져 있고 쿨메신저에 로그인돼 있는 동안에만 폰에서 쓸 수 있습니다."
 )
 
 
-def make_icon(kind="on", size=64):
-    """꿀색 둥근 네모에 흰 편지봉투. 오른쪽 아래 점: 초록 = 연결됨 / 회색 = 붙는 중 / 빨강 = 꺼짐. kind=None 이면 점 없음."""
-    img = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((8, 8, 248, 248), radius=56, fill=HONEY)
-    d.rounded_rectangle((52, 78, 204, 182), radius=12, fill="white")
-    d.line((56, 84, 128, 140, 200, 84), fill=HONEY, width=14, joint="curve")
-    if kind in DOT:
-        d.ellipse((150, 150, 252, 252), fill=DOT[kind], outline="white", width=12)
+def asset(name):
+    """그림 파일 경로. exe 로 묶였을 때는 풀린 임시 폴더(_MEIPASS)에서 찾는다."""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return os.path.join(base, "assets", name)
+
+
+def taskbar_is_light():
+    """작업 표시줄이 밝은 테마인가. 못 읽으면 어두운 것으로 본다(윈도우 기본값)."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+            return winreg.QueryValueEx(k, "SystemUsesLightTheme")[0] == 1
+    except OSError:
+        return False
+
+
+def make_icon(kind="on", size=64, tray=False):
+    """쿨패스와 같은 펭귄 얼굴. on(연결됨) = 그대로 / wait(붙는 중) = 오른쪽 아래 주황 점 / off(꺼짐) = 흐린 흑백.
+    tray=True 이고 작업 표시줄이 밝으면 테두리 없이 칸을 꽉 채운 그림을 쓴다."""
+    name = "face_tray.png" if tray and taskbar_is_light() else "face.png"
+    try:
+        img = Image.open(asset(name)).convert("RGBA")
+    except OSError:                           # 그림 파일이 없으면 동그라미로 대신한다
+        img = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+        ImageDraw.Draw(img).ellipse((16, 16, 240, 240), fill=(40, 40, 40, 255), outline="white", width=10)
+    img = img.resize((256, 256), Image.LANCZOS)
+    if kind == "off":
+        alpha = img.getchannel("A").point(lambda v: int(v * 0.45))
+        img = img.convert("LA").convert("RGBA")
+        img.putalpha(alpha)
+    elif kind == "wait":
+        ImageDraw.Draw(img).ellipse((150, 150, 252, 252), fill=(230, 126, 34, 255), outline="white", width=12)
     return img.resize((size, size), Image.LANCZOS)
 
 
@@ -46,14 +70,14 @@ class App:
         self.cfg = config.load_config()
         self.buf = deque(maxlen=1000)
         self.lock = threading.Lock()
-        self.icons = {k: make_icon(k) for k in DOT}
+        self.icons = {k: make_icon(k, tray=True) for k in KINDS}
         self.icon_kind = None
         self.phone = bridge.Runner(log=self.log)
 
         self.root = tk.Tk()
         self.root.withdraw()
         self.root.option_add("*Font", FONT)
-        self._win_icon = ImageTk.PhotoImage(make_icon(None, 64))
+        self._win_icon = ImageTk.PhotoImage(make_icon("on", 64))
         self.root.iconphoto(True, self._win_icon)
         self.settings_win = None
         self.log_win = None
