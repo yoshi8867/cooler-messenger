@@ -139,7 +139,7 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
             OutlinedTextField(
                 value = prefix, onValueChange = { vm.setExtPrefix(it.take(20)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 label = { Text("내선 앞 번호 (학교 공통)") }, placeholder = { Text("예: 02-000-0") },
-                supportingText = { Text("이 번호 뒤에 내선번호를 붙여 직통으로 겁니다.") },
+                supportingText = { Text("이 번호 뒤에 내선번호를 붙여 겁니다. zip에 prefix.txt가 있으면 저절로 채워집니다.") },
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)

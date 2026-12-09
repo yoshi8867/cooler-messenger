@@ -258,7 +258,7 @@ fun PersonSheet(p: Person, favorite: Boolean, phone: String, direct: String, ext
                 SheetItem(R.drawable.ic_call, "휴대전화  $phone") { onDismiss(); ctx.openUri("tel:$phone") }
                 SheetItem(R.drawable.ic_sms, "문자 보내기") { onDismiss(); ctx.openUri("smsto:$phone") }
             }
-            if (direct.isNotEmpty()) SheetItem(R.drawable.ic_call, "직통  $direct") { onDismiss(); ctx.openUri("tel:$direct") }
+            if (direct.isNotEmpty()) SheetItem(R.drawable.ic_call, "내선  $direct") { onDismiss(); ctx.openUri("tel:$direct") }
             else if (ext.isNotEmpty()) SheetItem(R.drawable.ic_call, "내선 $ext  (설정에 내선 앞 번호를 적으면 걸 수 있습니다)", enabled = false) {}
             SheetItem(R.drawable.ic_mail, "주고받은 메시지 보기") { onDismiss(); onHistory(p) }
             SheetItem(if (favorite) R.drawable.ic_star else R.drawable.ic_star_outline, if (favorite) "즐겨찾기에서 빼기" else "즐겨찾기에 추가") { onFavorite(); onDismiss() }

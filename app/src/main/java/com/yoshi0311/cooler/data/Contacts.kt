@@ -70,12 +70,17 @@ fun contactRows(rows: List<Map<String, String>>): List<PendingContact> = rows.ma
  * zip 에서 연락처. 「로그」 앱이 내보낸 zip 이면 teachers.csv 만 본다(students.csv 에도 name·phone 이 있다).
  * 없으면 이름·번호 열이 있는 CSV 를 모두 본다.
  */
-fun readContactsZip(stream: InputStream): List<PendingContact> {
+fun readContactsZip(stream: InputStream, onPrefix: (String) -> Unit = {}): List<PendingContact> {
     val teachers = ArrayList<PendingContact>()
     val others = ArrayList<PendingContact>()
     ZipInputStream(stream).use { zip ->
         while (true) {
             val e = zip.nextEntry ?: break
+            // prefix.txt: 내선 앞 번호(학교 공통) 한 줄. 있으면 설정의 그 칸을 채운다
+            if (!e.isDirectory && e.name.substringAfterLast('/').equals("prefix.txt", ignoreCase = true)) {
+                String(zip.readNBytesCompat(100), Charsets.UTF_8).removePrefix("﻿").trim().lineSequence().firstOrNull()?.trim()?.takeIf { it.isNotEmpty() && it.length <= 20 }?.let(onPrefix)
+                continue
+            }
             if (e.isDirectory || !e.name.endsWith(".csv", ignoreCase = true)) continue
             val bytes = zip.readNBytesCompat(CSV_MAX)
             val found = contactRows(parseCsv(String(bytes, Charsets.UTF_8)))
@@ -156,7 +161,7 @@ class ContactStore @Inject constructor(@ApplicationContext private val ctx: Cont
     suspend fun importFrom(uri: Uri): String = withContext(Dispatchers.IO) {
         val people = people()
         if (people.isEmpty()) return@withContext "조직도를 먼저 받아 주세요 (PC와 연결되면 받아 옵니다)"
-        val rows = runCatching { ctx.contentResolver.openInputStream(uri)!!.use(::readContactsZip) }.getOrElse { return@withContext "zip을 읽지 못했습니다" }
+        val rows = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { readContactsZip(it) { p -> setPrefix(p) } } }.getOrElse { return@withContext "zip을 읽지 못했습니다" }
         if (rows.isEmpty()) return@withContext "zip에서 이름과 번호·내선·업무가 든 CSV를 찾지 못했습니다"
         val m = matchContacts(rows, people)
         _contacts.value = _contacts.value + m.attached.mapValues { (id, c) -> c.over(_contacts.value[id]) }
