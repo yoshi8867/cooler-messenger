@@ -256,7 +256,7 @@ fun PersonSheet(p: Person, favorite: Boolean, phone: String, direct: String, ext
             SheetItem(R.drawable.ic_mail, "주고받은 메시지 보기") { onDismiss(); onHistory(p) }
             // 번호 줄은 메시지함·조직도와 같은 손짓: 왼쪽으로 밀면 전화, (휴대전화는) 오른쪽으로 밀면 문자. 눌러도 전화
             if (direct.isNotEmpty()) SwipeRow(start = null, end = R.drawable.ic_call to "전화 걸기", onSwipe = { onDismiss(); ctx.openUri("tel:$direct") }) {
-                Box(Modifier.background(card)) { SheetItem(R.drawable.ic_call, "내선번호  $direct", note = "← 전화") { onDismiss(); ctx.openUri("tel:$direct") } }
+                Box(Modifier.background(card)) { SheetItem(R.drawable.ic_call, "내선번호  $direct", note = "← 전화", strong = ext.length.coerceAtMost(direct.length)) { onDismiss(); ctx.openUri("tel:$direct") } }
             }
             else if (ext.isNotEmpty()) SheetItem(R.drawable.ic_call, "내선번호 $ext  (설정에 내선 앞 번호를 적으면 걸 수 있습니다)", enabled = false) {}
             if (phone.isNotEmpty()) SwipeRow(
@@ -280,13 +280,20 @@ fun PersonSheet(p: Person, favorite: Boolean, phone: String, direct: String, ext
     }
 }
 
+/** [strong] 은 굵게·밑줄로 보일 끝 글자 수(내선번호의 내선 부분) */
 @Composable
-private fun SheetItem(icon: Int, label: String, enabled: Boolean = true, note: String = "", onClick: () -> Unit) {
+private fun SheetItem(icon: Int, label: String, enabled: Boolean = true, note: String = "", strong: Int = 0, onClick: () -> Unit) {
     val ink = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 22.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Ic(icon, ink, size = 22.dp)
         Spacer(Modifier.width(14.dp))
-        Text(label, fontSize = 16.sp, color = ink, modifier = Modifier.weight(1f))
+        Text(
+            androidx.compose.ui.text.buildAnnotatedString {
+                append(label)
+                if (strong > 0) addStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline), label.length - strong, label.length)
+            },
+            fontSize = 16.sp, color = ink, modifier = Modifier.weight(1f),
+        )
         if (note.isNotEmpty()) Text(note, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
