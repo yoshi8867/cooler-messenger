@@ -35,7 +35,13 @@ class PairSettings @Inject constructor(@ApplicationContext ctx: Context, private
         get() = p.getString(DB_ROOM, null)
         set(v) = p.edit().putString(DB_ROOM, v).apply()
 
+    /** 이 폰(설치)의 표. 중계 서버가 같은 폰의 옛 연결을 알아보고 내보내는 데만 쓴다(아무 뜻 없는 무작위 글자) */
+    val deviceId: String by lazy {
+        p.getString(DEVICE, null) ?: java.util.UUID.randomUUID().toString().also { p.edit().putString(DEVICE, it).apply() }
+    }
+
     private companion object {
+        const val DEVICE = "device_id"
         const val DB_ROOM = "db_room"
         const val URL = "relay_url"
         const val KEY = "pair_key"

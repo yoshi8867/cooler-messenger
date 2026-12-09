@@ -100,9 +100,9 @@ fun parsePairLink(text: String): PairLink? {
     return PairLink(url, k)
 }
 
-/** 중계 서버 웹소켓 주소: `{base}/ws?room={방 번호}&role=phone` (`http`→`ws`, `https`→`wss`) */
-fun wsUrl(base: String, room: String): String {
+/** 중계 서버 웹소켓 주소: `{base}/ws?room={방 번호}&role=phone[&dev=기기 표]` (`http`→`ws`, `https`→`wss`) */
+fun wsUrl(base: String, room: String, dev: String = ""): String {
     val b = base.trim().trimEnd('/')
     val ws = if (b.startsWith("http", ignoreCase = true)) "ws" + b.substring(4) else b
-    return "$ws/ws?room=$room&role=phone"
+    return "$ws/ws?room=$room&role=phone" + if (dev.isEmpty()) "" else "&dev=$dev"
 }

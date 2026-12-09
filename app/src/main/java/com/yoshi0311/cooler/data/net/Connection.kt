@@ -99,7 +99,7 @@ class Connection @Inject constructor(private val pair: PairSettings) {
         key = k
         _state.value = showAs
         val req = try {
-            Request.Builder().url(wsUrl(url, Wire.roomOf(k))).build()
+            Request.Builder().url(wsUrl(url, Wire.roomOf(k), pair.deviceId)).build()
         } catch (e: IllegalArgumentException) {      // 주소가 틀림 — 다시 해도 같으므로 시도하지 않는다
             _state.value = ConnState.Retrying
             return
