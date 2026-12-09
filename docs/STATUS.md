@@ -22,7 +22,7 @@
 | 4. 조직도 | 완료(가짜 PC): 여러 겹 폴더 나무, 검색, 사람 메뉴, 즐겨찾기 |
 | 5. 쓰기·회신·전달 | 완료. 받는사람 여러 명·참조(`tos`·`ccs`)도 진짜 PC 에 들어갔다(두 명 이상 실제 발송만 미확인) |
 | 6. 알림 | 완료(가짜 PC): 연결 유지 서비스 + 새 메시지 알림. 오래 켜 둔 실사용은 미확인 |
-| 7. 배포 | Render(`https://cooler-relay.onrender.com`)에 올림. 교무실 꿀메신저PC(트레이)가 연결부를 품고 늘 붙어 있다. 남은 것: 내 폰을 진짜 PC 와 짝짓기, 발송 잠금 풀기 |
+| 7. 배포 | Render(`https://cooler-relay.onrender.com`)에 올림. 교무실 꿀메신저PC(트레이)가 연결부를 품고 늘 붙어 있다. 내 폰과 연동했고, 발송 잠금은 2026-12-09 에 풀었다 |
 
 남은 일과 순서는 `docs/ROADMAP.html` 에 있다(끝난 것은 거기서 지운다).
 
@@ -56,7 +56,7 @@ Start `python server.py`, Health Check `/health`. 환경 변수·DB 없음.
 - 앱은 Jetpack Compose, 뭐먹 복제 기반. 패키지 `com.yoshi0311.cooler`.
 - 화면은 쿨메신저와 겉모습을 닮게, 검색창·주요 버튼은 아래에.
 - 기능: 수신 · 발신 · 회신 · 전달. 첨부는 중계 서버를 거쳐 폰으로 받는다(메일로 부치는 방식은 버렸다).
-- 발송 시험은 「테스트장기호」 계정에게만(`cooler_allow` 잠금). 잠금 해제는 7단계에서.
+- 발송 잠금(`cooler_allow`)은 2026-12-09 에 풀었다(빈 목록 = 누구에게나). 개발 중 시험 발송은 여전히 「테스트장기호」 계정에게만 한다.
 
 ## 아직 정하지 않은 것
 - 알림 방식: 연결 유지(포그라운드 서비스) vs FCM — 기획안 7번. 권고는 연결 유지로 시작.
@@ -70,7 +70,7 @@ Start `python server.py`, Health Check `/health`. 환경 변수·DB 없음.
 
 ## 교무실 PC 쪽 (2026-12-09)
 - 꿀메신저PC 는 `pc\dist\꿀메신저PC.exe` 로 돌고, 윈도우 시작 때 함께 켜진다. 설정 창에 중계 서버 주소·「폰과 연동…」(QR)이 있다.
-- 설정 파일 `%APPDATA%\HoneyMessengerPC\config.json` 의 `cooler_url`·`cooler_key`·`cooler_allow`(지금은 「테스트장기호」만). 로그는 같은 폴더의 `honeypc.log`.
+- 설정 파일 `%APPDATA%\HoneyMessengerPC\config.json` 의 `cooler_url`·`cooler_key`·`cooler_allow`(비어 있음 = 잠금 없음). 로그는 같은 폴더의 `honeypc.log`.
 - PC 코드를 고치면 exe 를 다시 만들어 바꿔 끼워야 반영된다.
 - 첨부: 쿨메신저는 눌러야 내려받는다 → PC 에 없으면 요청 때 내려받게 한다(그 쪽지는 '읽음'이 된다).
 - 시험: `python -X utf8 pc/tests/test_wire.py`, `python -X utf8 pc/tests/live_bridge.py nosend`(쿨메신저가 켜져 있어야 한다. `nosend` 를 빼면 「테스트장기호」에게 실제로 나간다).
