@@ -47,7 +47,7 @@ def taskbar_is_light():
 
 
 def make_icon(kind="on", size=64, tray=False):
-    """쿨패스와 같은 펭귄 얼굴. on(연결됨) = 그대로 / wait(붙는 중) = 오른쪽 아래 주황 점 / off(꺼짐) = 흐린 흑백.
+    """폰 앱 「꿀메신저」 아이콘과 같은 펭귄 얼굴(칸을 꽉 채운다 — 쿨메신저 트레이 아이콘과 같은 크기). on(연결됨) = 그대로 / wait(붙는 중) = 오른쪽 아래 주황 점 / off(꺼짐) = 흐린 흑백.
     tray=True 이고 작업 표시줄이 밝으면 테두리 없이 칸을 꽉 채운 그림을 쓴다."""
     name = "face_tray.png" if tray and taskbar_is_light() else "face.png"
     try:
