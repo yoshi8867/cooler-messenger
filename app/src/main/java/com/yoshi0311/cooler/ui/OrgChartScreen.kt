@@ -204,7 +204,7 @@ fun OrgChartScreen(
                                 if (selecting && chosen.isEmpty()) selecting = false
                             },
                             onHold = { hold(underOf(r.path)) },
-                        ) { vm.toggleOrgGroup(r.path) }
+                        ) { if (q.isEmpty()) vm.toggleOrgGroup(r.path) }      // 찾는 중에는 다 펴 보이니 눌러도 그대로 — 안 보이는 채로 기억만 뒤집히지 않게
                     }
                     else PersonRow(
                         p, r.depth, p.id in favorites && r.path != FAV_PATH,
