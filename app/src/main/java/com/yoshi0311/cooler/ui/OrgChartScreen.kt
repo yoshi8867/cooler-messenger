@@ -256,9 +256,9 @@ fun PersonSheet(p: Person, favorite: Boolean, phone: String, direct: String, ext
             SheetItem(R.drawable.ic_mail, "주고받은 메시지 보기") { onDismiss(); onHistory(p) }
             // 번호 줄은 메시지함·조직도와 같은 손짓: 왼쪽으로 밀면 전화, (휴대전화는) 오른쪽으로 밀면 문자. 눌러도 전화
             if (direct.isNotEmpty()) SwipeRow(start = null, end = R.drawable.ic_call to "전화 걸기", onSwipe = { onDismiss(); ctx.openUri("tel:$direct") }) {
-                Box(Modifier.background(card)) { SheetItem(R.drawable.ic_call, "내선  $direct", note = "← 전화") { onDismiss(); ctx.openUri("tel:$direct") } }
+                Box(Modifier.background(card)) { SheetItem(R.drawable.ic_call, "내선번호  $direct", note = "← 전화") { onDismiss(); ctx.openUri("tel:$direct") } }
             }
-            else if (ext.isNotEmpty()) SheetItem(R.drawable.ic_call, "내선 $ext  (설정에 내선 앞 번호를 적으면 걸 수 있습니다)", enabled = false) {}
+            else if (ext.isNotEmpty()) SheetItem(R.drawable.ic_call, "내선번호 $ext  (설정에 내선 앞 번호를 적으면 걸 수 있습니다)", enabled = false) {}
             if (phone.isNotEmpty()) SwipeRow(
                 start = R.drawable.ic_sms to "문자 보내기", end = R.drawable.ic_call to "전화 걸기",
                 onSwipe = { toLeft -> onDismiss(); ctx.openUri(if (toLeft) "tel:$phone" else "smsto:$phone") },
