@@ -7,6 +7,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.Column
@@ -170,7 +173,7 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
         if (q.scope == MEANING) {
             val left by vm.ragLeft.collectAsStateWithLifecycle()
             LaunchedEffect(Unit) { vm.ragKick() }
-            val note = if (!vm.ragReady) "뜻으로 찾기 모델이 폰에 없습니다. 앱을 새로 깔면 PC에서 다시 넣어야 합니다 (tools/rag_model.py push)" else if (left > 0) "메시지를 읽어 두는 중 — ${left}통 남음 (그동안은 일부만 찾습니다)" else ""
+            val note = if (!vm.ragReady) "RAG 모델이 폰에 없습니다. 앱을 새로 깔면 PC에서 다시 넣어야 합니다 (tools/rag_model.py push)" else if (left > 0) "메시지를 읽어 두는 중 — ${left}통 남음 (그동안은 일부만 찾습니다)" else ""
             if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp))
         }
         SearchBar(q, onScope = { vm.query.value = q.copy(scope = it) }, onText = { if (it.isEmpty() && q.text.isNotEmpty()) clears++; vm.query.value = q.copy(text = it) }, onWrite = onWrite)
@@ -180,43 +183,42 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
 /** 머리띠 한 줄: 흰 탭 「받은 메시지 | 보낸 메시지」 · 「전체 메시지 ▾」(받은 메시지에서만) · 연결 표시(오른쪽 끝) */
 @Composable
 private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit, onFilter: (Int) -> Unit, onPeriod: (String, String) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(HeaderBlue).statusBarsPadding().padding(start = 8.dp, end = 10.dp, top = 8.dp), verticalAlignment = Alignment.Bottom) {
-        BoxTab("받은 메시지", q.box == MessageSync.RECV) { onBox(MessageSync.RECV) }
+    // 높이·오른쪽 여백·세로 가운데는 HeaderBar 와 같게 — 화면을 오가도 연결 표시가 제자리에 있다. 탭만 바닥에 붙인다
+    Row(Modifier.fillMaxWidth().background(HeaderBlue).statusBarsPadding().heightIn(min = 52.dp).padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.align(Alignment.Bottom).padding(top = 8.dp)) { BoxTab("받은 메시지", q.box == MessageSync.RECV) { onBox(MessageSync.RECV) } }
         Spacer(Modifier.width(4.dp))
-        BoxTab("보낸 메시지", q.box == MessageSync.SENT) { onBox(MessageSync.SENT) }
-        Spacer(Modifier.width(8.dp))
-        if (q.box == MessageSync.RECV) Box(Modifier.align(Alignment.Top)) {
-            var open by remember { mutableStateOf(false) }
-            Text(
-                FILTERS[q.filter] + " ▾", color = Color.White, fontSize = 12.sp, maxLines = 1,
-                modifier = Modifier.height(HEAD_H).background(HeaderBlueDeep, RoundedCornerShape(4.dp)).clickable { open = true }
-                    .padding(horizontal = 7.dp).wrapContentHeight(),
-            )
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                FILTERS.forEachIndexed { i, label ->
-                    DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onFilter(i) })
+        Box(Modifier.align(Alignment.Bottom).padding(top = 8.dp)) { BoxTab("보낸 메시지", q.box == MessageSync.SENT) { onBox(MessageSync.SENT) } }
+        // 「전체 ▾」·달력·연결 표시는 한 줄에서 같은 높이·같은 글자 크기(연결 표시에 맞춘다)
+        Row(Modifier.weight(1f).padding(start = 8.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+            if (q.box == MessageSync.RECV) Box {
+                var open by remember { mutableStateOf(false) }
+                Text(
+                    FILTERS[q.filter] + " ▾", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    modifier = Modifier.background(HeaderBlueDeep, RoundedCornerShape(4.dp)).clickable { open = true }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    FILTERS.forEachIndexed { i, label ->
+                        DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onFilter(i) })
+                    }
                 }
             }
+            // 기간: 달력 그림. 걸려 있으면 흰 바탕으로 눈에 띄게
+            var period by remember { mutableStateOf(false) }
+            val ranged = q.from.isNotEmpty() || q.to.isNotEmpty()
+            Box(
+                Modifier.padding(start = 6.dp).fillMaxHeight().aspectRatio(1.3f).background(if (ranged) Color.White else HeaderBlueDeep, RoundedCornerShape(4.dp))
+                    .clickable { period = true }.padding(5.dp),
+            ) { Icon(painterResource(R.drawable.ic_calendar_month), contentDescription = "기간", tint = if (ranged) HeaderBlueDeep else Color.White, modifier = Modifier.fillMaxSize()) }
+            if (period) PeriodDialog(dayOf(q.from), dayOf(q.to), onDismiss = { period = false }) { a, b ->
+                period = false
+                onPeriod(a?.dayText().orEmpty(), b?.dayText().orEmpty())
+            }
+            Spacer(Modifier.weight(1f))
+            StatePill(state)
         }
-        // 기간: 달력 그림. 걸려 있으면 흰 바탕으로 눈에 띄게
-        var period by remember { mutableStateOf(false) }
-        val ranged = q.from.isNotEmpty() || q.to.isNotEmpty()
-        Box(
-            Modifier.align(Alignment.Top).padding(start = 6.dp).size(HEAD_H).background(if (ranged) Color.White else HeaderBlueDeep, RoundedCornerShape(4.dp))
-                .clickable { period = true },
-            contentAlignment = Alignment.Center,
-        ) { Ic(R.drawable.ic_calendar_month, if (ranged) HeaderBlueDeep else Color.White, size = 20.dp, desc = "기간") }
-        if (period) PeriodDialog(dayOf(q.from), dayOf(q.to), onDismiss = { period = false }) { a, b ->
-            period = false
-            onPeriod(a?.dayText().orEmpty(), b?.dayText().orEmpty())
-        }
-        Spacer(Modifier.weight(1f))
-        StatePill(state, Modifier.padding(bottom = 10.dp))
     }
 }
-
-/** 머리띠의 「전체 ▾」와 달력 버튼이 함께 쓰는 높이. 탭의 위 끝에 맞춰 놓는다 */
-private val HEAD_H = 28.dp
 
 @Composable
 private fun BoxTab(label: String, selected: Boolean, onClick: () -> Unit) {

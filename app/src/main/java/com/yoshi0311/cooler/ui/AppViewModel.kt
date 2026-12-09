@@ -61,10 +61,10 @@ data class InboxQuery(val box: String = MessageSync.RECV, val filter: Int = 0, v
 }
 
 val FILTERS = listOf("전체", "안 읽음", "첨부", "별표")
-val SCOPES = listOf("내용", "제목", "발신자", "뜻으로")
+val SCOPES = listOf("내용", "제목", "발신자", "RAG")
 /** 찾는 범위의 이름. 보낸 메시지함에서는 그 칸이 받는 사람이므로 「수신자」 */
 fun scopeLabel(i: Int, box: String) = if (i == 2 && box == MessageSync.SENT) "수신자" else SCOPES[i]
-/** SCOPES 의 「뜻으로」: 글자가 아니라 뜻이 가까운 메시지를 찾는다([Rag]) */
+/** SCOPES 의 「RAG」: 글자가 아니라 뜻이 가까운 메시지를 찾는다([Rag]) */
 const val MEANING = 3
 
 /** 화면 전체가 함께 쓰는 상태(액티비티에 하나) */
