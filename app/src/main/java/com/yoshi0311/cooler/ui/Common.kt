@@ -89,16 +89,16 @@ fun Ic(id: Int, tint: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, de
 
 @Composable
 fun StatePill(state: ConnState, modifier: Modifier = Modifier) {
-    // 머리띠 오른쪽 끝에 붙는 연결 표시: 초록 = PC 와 연결됨, 빨강 = 꺼짐·연동 안 됨, 회색 = 붙는 중
-    val (label, bg) = when (state) {
-        ConnState.Ready -> "PC ON" to Color(0xFF2E9E4F)
-        ConnState.NoPc -> "PC OFF" to Color(0xFFD83A2C)
-        ConnState.Unpaired -> "연동 안 됨" to Color(0xFFD83A2C)
-        else -> "연결 중" to Color(0xFF8A8F96)
+    // 머리띠 오른쪽 끝에 붙는 연결 표시. 머리띠와 같은 계열 색 — 상태는 글자로만 가른다
+    val label = when (state) {
+        ConnState.Ready -> "PC ON"
+        ConnState.NoPc -> "PC OFF"
+        ConnState.Unpaired -> "연동 안 됨"
+        else -> "연결 중"
     }
     Text(
-        label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-        modifier = modifier.background(bg, RoundedCornerShape(4.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
+        label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        modifier = modifier.background(HeaderBlueDeep, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
     )
 }
 

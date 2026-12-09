@@ -37,17 +37,21 @@ abstract class MessageDao {
 
     /**
      * 한 함의 목록, 최신부터.
-     * filter 0 전체 · 1 안 읽음 · 2 첨부 있음 · 3 별표 / scope 0 내용 · 1 제목 · 2 보낸사람 / q 는 likeEscape 를 거친 글자(빈 글자면 전부)
+     * filter 0 전체 · 1 안 읽음 · 2 첨부 있음 · 3 별표 / scope 0 내용 · 1 제목 · 2 보낸사람 / q 는 likeEscape 를 거친 글자(빈 글자면 전부), raw 는 거치지 않은 글자
+     * 내용에서 찾았으면 snippet 에 맞은 곳 둘레 글이 실린다
      */
     @Query(
-        "SELECT box, `key`, sender, title, at, toLine, filesJson, unread, starred FROM messages WHERE box = :box AND deleted = 0 " +
+        "SELECT box, `key`, sender, title, at, toLine, filesJson, unread, starred, " +
+            "CASE WHEN :scope = 0 AND :raw != '' AND instr(lower(text), lower(:raw)) > 0 " +
+            "THEN substr(text, max(1, instr(lower(text), lower(:raw)) - 12), 100) ELSE '' END AS snippet " +
+            "FROM messages WHERE box = :box AND deleted = 0 " +
             "AND (:filter = 0 OR (:filter = 1 AND unread = 1) OR (:filter = 2 AND filesJson != '') OR (:filter = 3 AND starred = 1)) " +
             "AND (:q = '' OR (:scope = 0 AND text LIKE '%' || :q || '%' ESCAPE '\\') " +
             "OR (:scope = 1 AND title LIKE '%' || :q || '%' ESCAPE '\\') " +
             "OR (:scope = 2 AND sender LIKE '%' || :q || '%' ESCAPE '\\')) " +
             "ORDER BY sortAt DESC, `key` DESC"
     )
-    abstract fun rows(box: String, filter: Int, scope: Int, q: String): Flow<List<MessageRow>>
+    abstract fun rows(box: String, filter: Int, scope: Int, q: String, raw: String): Flow<List<MessageRow>>
 
     @Query("SELECT * FROM messages WHERE box = :box AND `key` = :key")
     abstract fun one(box: String, key: Long): Flow<MessageEntity?>
@@ -80,7 +84,7 @@ abstract class MessageDao {
     abstract suspend fun hide(box: String, key: Long)
 
     /** 고른 번호들의 목록 줄(뜻으로 찾은 결과) */
-    @Query("SELECT box, `key`, sender, title, at, toLine, filesJson, unread, starred FROM messages WHERE box = :box AND deleted = 0 AND `key` IN (:keys)")
+    @Query("SELECT box, `key`, sender, title, at, toLine, filesJson, unread, starred, '' AS snippet FROM messages WHERE box = :box AND deleted = 0 AND `key` IN (:keys)")
     abstract fun rowsOf(box: String, keys: List<Long>): Flow<List<MessageRow>>
 
     /** 이 모델(tag)의 벡터가 아직 없는 쪽지, 최신부터 */

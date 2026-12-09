@@ -30,7 +30,7 @@ data class MessageEntity(
     val deleted: Boolean = false,
 )
 
-/** 목록에 쓰는 줄(본문은 싣지 않는다) */
+/** 목록에 쓰는 줄(본문은 싣지 않는다 — 내용 검색에 맞은 곳 둘레만 [snippet] 으로) */
 data class MessageRow(
     val box: String,
     val key: Long,
@@ -41,4 +41,5 @@ data class MessageRow(
     val filesJson: String,
     val unread: Boolean,
     val starred: Boolean,
+    val snippet: String = "",
 )

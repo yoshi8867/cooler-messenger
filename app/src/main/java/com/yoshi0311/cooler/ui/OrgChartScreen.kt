@@ -107,7 +107,6 @@ fun OrgChartScreen(
     val favorites by vm.orgFavorites.collectAsStateWithLifecycle()
     val refreshing by vm.orgRefreshing.collectAsStateWithLifecycle()
     var text by rememberSaveable { mutableStateOf("") }
-    var onlineOnly by rememberSaveable { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<Person?>(null) }
     var selecting by remember { mutableStateOf(false) }     // 길게 눌러 켠 여러 명 고르기
     val marking = onPick != null || selecting
@@ -131,10 +130,10 @@ fun OrgChartScreen(
     }
 
     val q = text.trim()
-    val shown = remember(groups, favorites, q, onlineOnly) {
+    val shown = remember(groups, favorites, q) {
         val favs = groups.flatMap { it.people }.filter { it.id in favorites }.distinctBy { it.id }
         (if (favs.isEmpty() || q.isNotEmpty()) groups else listOf(OrgGroup("", FAV_PATH, favs)) + groups)
-            .map { g -> g.copy(people = g.people.filter { (!onlineOnly || it.st == ONLINE) && (q.isEmpty() || it.matches(g.path, q)) }) }
+            .map { g -> g.copy(people = g.people.filter { q.isEmpty() || it.matches(g.path, q) }) }
             .filter { it.people.isNotEmpty() }
     }
     val underOf = { path: String -> shown.filter { it.path == path || it.path.startsWith(path + PATH_SEP) }.flatMap { it.people }.distinctBy { it.id } }
@@ -146,7 +145,7 @@ fun OrgChartScreen(
     val keep = onPick == null
     val start = remember { if (keep) vm.orgScroll else 0 to 0 }
     val listState = rememberLazyListState(start.first, start.second)
-    val unfiltered by rememberUpdatedState(q.isEmpty() && !onlineOnly)
+    val unfiltered by rememberUpdatedState(q.isEmpty())
     if (keep) LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }.collect { moving ->
             if (!moving && unfiltered) vm.orgScroll = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
@@ -220,7 +219,7 @@ fun OrgChartScreen(
                 Text("  메시지 쓰기", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
         }
-        OrgSearchBar(text, onlineOnly, onText = { text = it }, onOnline = { onlineOnly = !onlineOnly })
+        OrgSearchBar(text, onText = { text = it })
     }
 
     sheet?.let { p ->
@@ -252,27 +251,43 @@ fun PersonSheet(p: Person, favorite: Boolean, phone: String, direct: String, ext
                 Text(p.name, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text("  " + listOf(p.dept, p.role, p.st.takeIf { it != "?" }.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (duty.isNotEmpty()) Text(duty, Modifier.padding(horizontal = 22.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, maxLines = 6, overflow = TextOverflow.Ellipsis)
+            val card = MaterialTheme.colorScheme.surfaceContainerLow      // 밀리는 줄 뒤로 색 띠가 비치지 않게
             SheetItem(R.drawable.ic_edit, "메시지 보내기") { onDismiss(); onWrite(p) }
-            if (phone.isNotEmpty()) {
-                SheetItem(R.drawable.ic_call, "휴대전화  $phone") { onDismiss(); ctx.openUri("tel:$phone") }
-                SheetItem(R.drawable.ic_sms, "문자 보내기") { onDismiss(); ctx.openUri("smsto:$phone") }
-            }
-            if (direct.isNotEmpty()) SheetItem(R.drawable.ic_call, "내선  $direct") { onDismiss(); ctx.openUri("tel:$direct") }
-            else if (ext.isNotEmpty()) SheetItem(R.drawable.ic_call, "내선 $ext  (설정에 내선 앞 번호를 적으면 걸 수 있습니다)", enabled = false) {}
             SheetItem(R.drawable.ic_mail, "주고받은 메시지 보기") { onDismiss(); onHistory(p) }
+            // 번호 줄은 메시지함·조직도와 같은 손짓: 왼쪽으로 밀면 전화, (휴대전화는) 오른쪽으로 밀면 문자. 눌러도 전화
+            if (direct.isNotEmpty()) SwipeRow(start = null, end = R.drawable.ic_call to "전화 걸기", onSwipe = { onDismiss(); ctx.openUri("tel:$direct") }) {
+                Box(Modifier.background(card)) { SheetItem(R.drawable.ic_call, "내선  $direct", note = "← 전화") { onDismiss(); ctx.openUri("tel:$direct") } }
+            }
+            else if (ext.isNotEmpty()) SheetItem(R.drawable.ic_call, "내선 $ext  (설정에 내선 앞 번호를 적으면 걸 수 있습니다)", enabled = false) {}
+            if (phone.isNotEmpty()) SwipeRow(
+                start = R.drawable.ic_sms to "문자 보내기", end = R.drawable.ic_call to "전화 걸기",
+                onSwipe = { toLeft -> onDismiss(); ctx.openUri(if (toLeft) "tel:$phone" else "smsto:$phone") },
+            ) {
+                Box(Modifier.background(card)) { SheetItem(R.drawable.ic_call, "휴대전화  $phone", note = "문자 →  ← 전화") { onDismiss(); ctx.openUri("tel:$phone") } }
+            }
+            if (duty.isNotEmpty()) {
+                var open by remember(p.id) { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 22.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) { FoldMark(open) }
+                    Spacer(Modifier.width(14.dp))
+                    Text("업무분장", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                    Text(if (open) "접기" else "더 보기", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (open) Text(duty, Modifier.padding(start = 58.dp, end = 22.dp, bottom = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 21.sp)
+            }
             SheetItem(if (favorite) R.drawable.ic_star else R.drawable.ic_star_outline, if (favorite) "즐겨찾기에서 빼기" else "즐겨찾기에 추가") { onFavorite(); onDismiss() }
         }
     }
 }
 
 @Composable
-private fun SheetItem(icon: Int, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun SheetItem(icon: Int, label: String, enabled: Boolean = true, note: String = "", onClick: () -> Unit) {
     val ink = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 22.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Ic(icon, ink, size = 22.dp)
         Spacer(Modifier.width(14.dp))
-        Text(label, fontSize = 16.sp, color = ink)
+        Text(label, fontSize = 16.sp, color = ink, modifier = Modifier.weight(1f))
+        if (note.isNotEmpty()) Text(note, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -332,22 +347,14 @@ private fun PersonRowBody(p: Person, depth: Int, starred: Boolean, checked: Bool
     }
 }
 
-/** 아래 검색 줄: 「온라인만」 칩 · 입력칸 */
+/** 아래 검색 줄 */
 @Composable
-private fun OrgSearchBar(text: String, onlineOnly: Boolean, onText: (String) -> Unit, onOnline: () -> Unit) {
+private fun OrgSearchBar(text: String, onText: (String) -> Unit) {
     val focus = LocalFocusManager.current
     val line = MaterialTheme.colorScheme.outline
     Column {
         HorizontalDivider(color = line)
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "온라인만", fontSize = 13.sp, maxLines = 1,
-                color = if (onlineOnly) Color.White else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .then(if (onlineOnly) Modifier.background(HeaderBlueDeep, RoundedCornerShape(6.dp)) else Modifier.border(1.dp, line, RoundedCornerShape(6.dp)))
-                    .clickable(onClick = onOnline).padding(horizontal = 8.dp, vertical = 9.dp),
-            )
-            Spacer(Modifier.width(6.dp))
             BasicTextField(
                 value = text, onValueChange = onText, singleLine = true,
                 textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp),

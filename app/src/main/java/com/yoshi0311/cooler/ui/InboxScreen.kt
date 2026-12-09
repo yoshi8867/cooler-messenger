@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -117,7 +119,7 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
                 } else if (list != null) {
                     items(list, key = { it.key }) { row ->
                         MessageRowItem(
-                            row, today,
+                            row, today, q, body = { vm.bodyOf(row.box, row.key) },
                             onReply = { vm.startReply(row.key, onCompose) },
                             onForward = { vm.startForward(row.box, row.key, onCompose) },
                             onStar = { vm.toggleStar(row.box, row.key) },
@@ -139,39 +141,36 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
         if (q.scope == MEANING) {
             val left by vm.ragLeft.collectAsStateWithLifecycle()
             LaunchedEffect(Unit) { vm.ragKick() }
-            val note = if (!vm.ragReady) "뜻으로 찾기 모델이 폰에 없습니다 — PC에서 tools/rag_model.py push" else if (left > 0) "메시지를 읽어 두는 중 — ${left}통 남음 (그동안은 일부만 찾습니다)" else ""
+            val note = if (!vm.ragReady) "뜻으로 찾기 모델이 폰에 없습니다. 앱을 새로 깔면 PC에서 다시 넣어야 합니다 (tools/rag_model.py push)" else if (left > 0) "메시지를 읽어 두는 중 — ${left}통 남음 (그동안은 일부만 찾습니다)" else ""
             if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp))
         }
         SearchBar(q, onScope = { vm.query.value = q.copy(scope = it) }, onText = { vm.query.value = q.copy(text = it) }, onWrite = onWrite)
     }
 }
 
-/** 머리띠: 「전체 메시지 ▾」(받은 메시지에서만, 왼쪽) · 연결 표시(오른쪽 끝) 한 줄 + 흰 탭 「받은 메시지 | 보낸 메시지」 */
+/** 머리띠 한 줄: 흰 탭 「받은 메시지 | 보낸 메시지」 · 「전체 메시지 ▾」(받은 메시지에서만) · 연결 표시(오른쪽 끝) */
 @Composable
 private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit, onFilter: (Int) -> Unit) {
-    Column(Modifier.fillMaxWidth().background(HeaderBlue).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 8.dp, end = 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (q.box == MessageSync.RECV) Box {
-                var open by remember { mutableStateOf(false) }
-                Text(
-                    FILTERS[q.filter] + " ▾", color = Color.White, fontSize = 13.sp,
-                    modifier = Modifier.background(HeaderBlueDeep, RoundedCornerShape(4.dp)).clickable { open = true }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    FILTERS.forEachIndexed { i, label ->
-                        DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onFilter(i) })
-                    }
+    Row(Modifier.fillMaxWidth().background(HeaderBlue).statusBarsPadding().padding(start = 8.dp, end = 10.dp, top = 8.dp), verticalAlignment = Alignment.Bottom) {
+        BoxTab("받은 메시지", q.box == MessageSync.RECV) { onBox(MessageSync.RECV) }
+        Spacer(Modifier.width(4.dp))
+        BoxTab("보낸 메시지", q.box == MessageSync.SENT) { onBox(MessageSync.SENT) }
+        Spacer(Modifier.width(8.dp))
+        if (q.box == MessageSync.RECV) Box(Modifier.padding(bottom = 7.dp)) {
+            var open by remember { mutableStateOf(false) }
+            Text(
+                FILTERS[q.filter] + " ▾", color = Color.White, fontSize = 12.sp, maxLines = 1,
+                modifier = Modifier.background(HeaderBlueDeep, RoundedCornerShape(4.dp)).clickable { open = true }
+                    .padding(horizontal = 7.dp, vertical = 4.dp),
+            )
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                FILTERS.forEachIndexed { i, label ->
+                    DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onFilter(i) })
                 }
             }
-            Spacer(Modifier.weight(1f))
-            StatePill(state)
         }
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.Bottom) {
-            BoxTab("받은 메시지", q.box == MessageSync.RECV) { onBox(MessageSync.RECV) }
-            Spacer(Modifier.width(4.dp))
-            BoxTab("보낸 메시지", q.box == MessageSync.SENT) { onBox(MessageSync.SENT) }
-        }
+        Spacer(Modifier.weight(1f))
+        StatePill(state, Modifier.padding(bottom = 10.dp))
     }
 }
 
@@ -179,24 +178,35 @@ private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit
 private fun BoxTab(label: String, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)
     Text(
-        label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+        label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1,
         color = if (selected) MaterialTheme.colorScheme.onBackground else Color.White,
         modifier = Modifier.background(if (selected) MaterialTheme.colorScheme.background else HeaderBlueDeep, shape)
-            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+            .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
     )
+}
+
+/** 찾는 글자가 든 곳마다 바탕을 칠한다(대소문자 안 가림) */
+private fun marked(text: String, hit: String): AnnotatedString = buildAnnotatedString {
+    append(text)
+    if (hit.isEmpty()) return@buildAnnotatedString
+    var i = text.indexOf(hit, ignoreCase = true)
+    while (i >= 0) {
+        addStyle(SpanStyle(background = Color(0xFFFFE08A), color = Color.Black), i, i + hit.length)
+        i = text.indexOf(hit, i + hit.length, ignoreCase = true)
+    }
 }
 
 /** 왼쪽으로 밀면 회신(받은 쪽지만), 오른쪽으로 밀면 전달 — 줄은 제자리로 돌아온다. 길게 누르면 별표·폰에서 지우기 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageRowItem(row: MessageRow, today: LocalDate, onReply: () -> Unit, onForward: () -> Unit, onStar: () -> Unit, onDelete: () -> Unit, onClick: () -> Unit) {
+private fun MessageRowItem(row: MessageRow, today: LocalDate, q: InboxQuery, body: suspend () -> String, onReply: () -> Unit, onForward: () -> Unit, onStar: () -> Unit, onDelete: () -> Unit, onClick: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     SwipeRow(
         start = R.drawable.ic_forward to "전달", end = if (row.box == MessageSync.RECV) R.drawable.ic_reply to "회신" else null,
         onSwipe = { toLeft -> if (toLeft) onReply() else onForward() },
     ) {
         Box(Modifier.background(MaterialTheme.colorScheme.background)) {
-            MessageRowCard(row, today, Modifier.combinedClickable(onClick = onClick, onLongClick = { menu = true }))
+            MessageRowCard(row, today, q, body, Modifier.combinedClickable(onClick = onClick, onLongClick = { menu = true }))
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text(if (row.starred) "별표 풀기" else "별표") }, onClick = { menu = false; onStar() })
                 DropdownMenuItem(text = { Text("폰에서 지우기") }, onClick = { menu = false; onDelete() })
@@ -207,7 +217,10 @@ private fun MessageRowItem(row: MessageRow, today: LocalDate, onReply: () -> Uni
 
 /** 두 줄 카드: 이름(+받는 사람 요약)·날짜 / 제목·첨부 수. 안 읽은 것은 굵게 */
 @Composable
-private fun MessageRowCard(row: MessageRow, today: LocalDate, modifier: Modifier) {
+private fun MessageRowCard(row: MessageRow, today: LocalDate, q: InboxQuery, body: suspend () -> String, modifier: Modifier) {
+    // 찾는 중이면 맞은 글자를 칠한다: 내용 → 본문 조각, 제목 → 제목, 보낸사람 → 이름
+    val hit = if (q.scope == MEANING) "" else q.text.trim()
+    var open by remember(row.box, row.key) { mutableStateOf(false) }
     val sent = row.box == MessageSync.SENT
     val name = remember(row.sender, sent) { if (sent) namesLine(row.sender) else nameOf(row.sender) }
     val summary = remember(row.toLine, sent) { if (sent) "" else toSummary(row.toLine) }
@@ -220,7 +233,7 @@ private fun MessageRowCard(row: MessageRow, today: LocalDate, modifier: Modifier
                 if (row.starred) Ic(R.drawable.ic_star, StarYellow, Modifier.padding(end = 4.dp), size = 16.dp, desc = "별표")
                 Text(
                     buildAnnotatedString {
-                        append(name.ifEmpty { "(이름 없음)" })
+                        append(marked(name.ifEmpty { "(이름 없음)" }, if (q.scope == 2) hit else ""))
                         if (summary.isNotEmpty()) withStyle(SpanStyle(fontSize = 12.sp, fontWeight = FontWeight.Normal)) { append("  → $summary") }
                     },
                     color = ink, fontWeight = if (row.unread) FontWeight.Bold else FontWeight.Medium, fontSize = 15.sp,
@@ -231,13 +244,26 @@ private fun MessageRowCard(row: MessageRow, today: LocalDate, modifier: Modifier
             }
             Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    row.title.ifBlank { "(제목 없음)" }, color = ink, fontWeight = weight, fontSize = 14.sp,
+                    marked(row.title.ifBlank { "(제목 없음)" }, if (q.scope == 1) hit else ""), color = ink, fontWeight = weight, fontSize = 14.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
                 if (fileCount > 0) {
                     Ic(R.drawable.ic_attach, ink, Modifier.padding(start = 6.dp), size = 15.dp, desc = "첨부")
                     Text("$fileCount", color = ink, fontSize = 13.sp)
                 }
+                Text(
+                    if (open) "닫기" else "더 보기", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(4.dp))
+                        .clickable { open = !open }.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            val soft = MaterialTheme.colorScheme.onSurfaceVariant
+            if (open) {
+                val text by produceState("", row.box, row.key) { value = body() }
+                if (text.isNotEmpty()) Text(marked(text.trim(), if (q.scope == 0) hit else ""), color = soft, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 6.dp))
+            } else if (row.snippet.isNotEmpty()) {
+                val bit = remember(row.snippet) { row.snippet.replace(Regex("\\s+"), " ").trim() }
+                Text(marked("… $bit …", hit), color = soft, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)

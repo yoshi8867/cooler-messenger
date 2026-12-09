@@ -92,7 +92,7 @@ class AppViewModel @Inject constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     val rows: StateFlow<List<MessageRow>?> = query
         .flatMapLatest { q ->
-            if (q.scope != MEANING || q.text.isBlank()) dao.rows(q.box, q.filter, q.scope, likeEscape(q.text))
+            if (q.scope != MEANING || q.text.isBlank()) dao.rows(q.box, q.filter, q.scope, likeEscape(q.text), q.text.trim())
             else flow {
                 delay(500)                                      // 치는 동안은 기다린다
                 val keys = runCatching { rag.search(q.box, q.text) }.getOrDefault(emptyList())
@@ -101,6 +101,9 @@ class AppViewModel @Inject constructor(
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** 목록에서 「더 보기」로 펼칠 본문 */
+    suspend fun bodyOf(box: String, key: Long): String = dao.get(box, key)?.text.orEmpty()
 
     /** 뜻으로 찾기: 모델이 폰에 있는가, 아직 벡터로 못 바꾼 통 수 */
     val ragReady: Boolean get() = rag.ready
