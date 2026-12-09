@@ -82,19 +82,27 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceAround) {
-            // 회신·전달은 받은 쪽지에만 있다(PC 가 받은 쪽지 번호로 한다)
-            val cur = m?.takeIf { box == MessageSync.RECV }
-            val tint = if (cur != null) HeaderBlueDeep else MaterialTheme.colorScheme.outline
-            listOf(Triple(R.drawable.ic_reply, "메시지 회신", Draft.REPLY), Triple(R.drawable.ic_forward, "전달", Draft.FORWARD), Triple(R.drawable.ic_call, "전화", null)).forEach { (icon, label, mode) ->
+            // 회신은 받은 쪽지에만. 전달은 보낸 쪽지도 된다(원문을 붙인 새 글 — 첨부는 따라가지 않는다).
+            // 내선: 받은 쪽지는 보낸 사람, 보낸 쪽지는 받는 사람이 한 명일 때 그 사람
+            val cur = m
+            val sent = box == MessageSync.SENT
+            val other = cur?.let { c -> if (!sent) vm.personOf(c.sender) else c.sender.split(';').filter { it.isNotBlank() }.singleOrNull()?.let { vm.personOf(it) } }
+            listOf(
+                Triple(R.drawable.ic_reply, "회신", cur != null && !sent),
+                Triple(R.drawable.ic_forward, "전달", cur != null),
+                Triple(R.drawable.ic_call, "내선", other != null),
+            ).forEachIndexed { i, (icon, label, on) ->
+                val tint = if (on) HeaderBlueDeep else MaterialTheme.colorScheme.outline
                 Row(
-                    Modifier.clickable(enabled = cur != null) {
+                    Modifier.clickable(enabled = on) {
                         val c = cur ?: return@clickable
-                        if (mode != null) onCompose(mode, c)
-                        else {
-                            // 개인 번호가 있으면 그리로, 없으면 직통(내선 앞 번호 + 내선)
-                            val p = vm.personOf(c.sender)
-                            val number = vm.phoneOf(p).ifEmpty { vm.directOf(p) }
-                            if (number.isEmpty()) vm.notify("등록된 번호가 없습니다 (설정 → 교사 연락처)") else ctx.openUri("tel:$number")
+                        when (i) {
+                            0 -> onCompose(Draft.REPLY, c)
+                            1 -> onCompose(Draft.FORWARD, c)
+                            else -> {
+                                val number = other?.let { vm.directOf(it) }.orEmpty()
+                                if (number.isEmpty()) vm.notify("내선번호를 모릅니다 (설정 → 교사 연락처, 내선 앞 번호)") else ctx.openUri("tel:$number")
+                            }
                         }
                     }.padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,

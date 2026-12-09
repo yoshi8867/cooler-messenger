@@ -116,7 +116,7 @@ fun MainNavigation(vm: AppViewModel) {
                 entry<MessageView> { key ->
                     MessageScreen(
                         vm, key.box, key.key, onBack = { backStack.removeLastOrNull() },
-                        onCompose = { mode, m -> vm.startCompose(mode, orig = m); openCompose() },
+                        onCompose = { mode, m -> if (mode == Draft.FORWARD) vm.startForward(m.box, m.key) { openCompose() } else { vm.startCompose(mode, orig = m); openCompose() } },
                         onWrite = { p -> vm.startCompose(Draft.SEND, to = p); openCompose() },
                         onHistory = { p -> vm.query.value = InboxQuery(scope = 2, text = p.name); backStack.removeLastOrNull() },
                     )
