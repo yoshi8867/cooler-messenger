@@ -260,6 +260,7 @@ class Bridge:
                 raise ValueError(f"모르는 요청: {kind}")
             ans = await handler(req)
         except (compose.SendError, attach.AttachError, org.OrgError, ValueError) as e:
+            self.log(f"거절({kind}): {e}")               # 왜 안 됐는지 나중에 볼 수 있게
             ans = {"t": "err", "why": str(e)}
         except Exception as e:                          # 예상 못 한 것 — 폰에는 종류만, 자세한 것은 로그에
             self.log(f"요청 처리 중 오류({kind}): {e!r}")
@@ -361,7 +362,7 @@ class Bridge:
 
     async def _do_forward(self, req):
         """전달. 쿨메신저의 「전달」을 써서 원문·첨부가 그대로 따라간다.
-        같은 이름이 여럿이라 그 길이 막히면(이름으로만 넣을 수 있다), 첨부가 없는 쪽지에 한해
+        같은 이름이 여럿이거나 본인이라 그 길이 막히면(이름으로만 넣을 수 있다), 첨부가 없는 쪽지에 한해
         원문을 인용으로 붙인 새 쪽지로 보낸다(부서로 사람을 가릴 수 있다)."""
         m = await self._original(req)
         tos, ccs = self._targets(req)
@@ -371,7 +372,8 @@ class Bridge:
             try:
                 row = await asyncio.to_thread(compose.forward, m, name, body, self.db_path, title, 15, more, ccs)
             except compose.SendError as e:
-                if "명이라" not in str(e) or m.files or more or ccs:
+                # 본인 이름도 이름으로는 들어가지 않는다 → 같은 길로 돌린다
+                if ("명이라" not in str(e) and "들어가지 않았습니다" not in str(e)) or m.files or more or ccs:
                     raise
                 row = await asyncio.to_thread(compose.send, name, title or ("FW: " + (m.title or "").strip()),
                                               self._quoted(m, body), self.db_path, dept)

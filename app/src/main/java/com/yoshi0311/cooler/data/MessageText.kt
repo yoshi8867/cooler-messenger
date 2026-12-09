@@ -41,8 +41,8 @@ fun namesLine(from: String): String {
     }
 }
 
-/** 받는사람 글자(`나 외 3명 — 김○○, 이○○`)의 요약 부분(`나 외 3명`). 혼자 받았으면 빈 글자 */
-fun toSummary(to: String): String = to.substringBefore(" — ").trim()
+/** 받는사람 글자(`나 외 3명 — 김○○, 이○○`)의 요약 부분(`나 외 3명`). 혼자 받았으면 빈 글자, 전체 발송이면 머릿수 없이 `전체발송` */
+fun toSummary(to: String): String = if ("전체 발송" in to) "전체발송" else to.substringBefore(" — ").trim()
 
 /**
  * 목록의 날짜. at 은 `yyyy/MM/dd HH:mm:ss (요일)`.

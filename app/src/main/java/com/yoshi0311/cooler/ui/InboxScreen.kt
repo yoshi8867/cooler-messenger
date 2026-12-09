@@ -6,7 +6,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -81,7 +83,7 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
     val ended by vm.ended.collectAsStateWithLifecycle()
     val today = remember { LocalDate.now() }
     val listState = rememberLazyListState()
-    val plain = q.filter == 0 && q.text.isBlank()       // 거르지 않은 목록일 때만 옛 쪽지를 더 부른다
+    val plain = q.plain       // 거르지 않은 목록일 때만 옛 쪽지를 더 부른다
     val hasRows by rememberUpdatedState(!rows.isNullOrEmpty())
 
     // 보낸메시지 탭을 처음 열 때(또는 그 뒤 PC 가 붙었을 때) 최신 50통
@@ -98,7 +100,7 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
     }
 
     Column(Modifier.fillMaxSize().keyboardPadding()) {
-        InboxHeader(q, state, onBox = { vm.selectBox(it) }, onFilter = { vm.query.value = q.copy(filter = it) })
+        InboxHeader(q, state, onBox = { vm.selectBox(it) }, onFilter = { vm.query.value = q.copy(filter = it) }, onPeriod = { a, b -> vm.query.value = q.copy(from = a, to = b) })
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
             val list = rows
             LazyColumn(Modifier.fillMaxSize(), state = listState) {
@@ -150,7 +152,7 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
 
 /** 머리띠 한 줄: 흰 탭 「받은 메시지 | 보낸 메시지」 · 「전체 메시지 ▾」(받은 메시지에서만) · 연결 표시(오른쪽 끝) */
 @Composable
-private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit, onFilter: (Int) -> Unit) {
+private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit, onFilter: (Int) -> Unit, onPeriod: (String, String) -> Unit) {
     Row(Modifier.fillMaxWidth().background(HeaderBlue).statusBarsPadding().padding(start = 8.dp, end = 10.dp, top = 8.dp), verticalAlignment = Alignment.Bottom) {
         BoxTab("받은 메시지", q.box == MessageSync.RECV) { onBox(MessageSync.RECV) }
         Spacer(Modifier.width(4.dp))
@@ -168,6 +170,17 @@ private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit
                     DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onFilter(i) })
                 }
             }
+        }
+        // 기간: 달력 그림. 걸려 있으면 흰 바탕으로 눈에 띄게
+        var period by remember { mutableStateOf(false) }
+        val ranged = q.from.isNotEmpty() || q.to.isNotEmpty()
+        Box(
+            Modifier.padding(start = 6.dp, bottom = 6.dp).background(if (ranged) Color.White else Color.Transparent, RoundedCornerShape(4.dp))
+                .clickable { period = true }.padding(3.dp),
+        ) { Ic(R.drawable.ic_calendar_month, if (ranged) HeaderBlueDeep else Color.White, size = 20.dp, desc = "기간") }
+        if (period) PeriodDialog(dayOf(q.from), dayOf(q.to), onDismiss = { period = false }) { a, b ->
+            period = false
+            onPeriod(a?.dayText().orEmpty(), b?.dayText().orEmpty())
         }
         Spacer(Modifier.weight(1f))
         StatePill(state, Modifier.padding(bottom = 10.dp))
@@ -270,6 +283,9 @@ private fun MessageRowCard(row: MessageRow, today: LocalDate, q: InboxQuery, bod
     }
 }
 
+/** 아래 검색 줄의 세 칸(범위·입력칸·쓰기)이 함께 쓰는 높이 */
+private val BAR_H = 38.dp
+
 /** 아래 검색 줄: 범위 · 입력칸 · ✎. 폰에 저장된 것만 찾는다 */
 @Composable
 private fun SearchBar(q: InboxQuery, onScope: (Int) -> Unit, onText: (String) -> Unit, onWrite: () -> Unit) {
@@ -281,13 +297,13 @@ private fun SearchBar(q: InboxQuery, onScope: (Int) -> Unit, onText: (String) ->
             Box {
                 var open by remember { mutableStateOf(false) }
                 Text(
-                    SCOPES[q.scope] + " ▾", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
-                    modifier = Modifier.border(1.dp, line, RoundedCornerShape(6.dp)).clickable { open = true }
-                        .padding(horizontal = 8.dp, vertical = 9.dp),
+                    scopeLabel(q.scope, q.box) + " ▾", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
+                    modifier = Modifier.height(BAR_H).border(1.dp, line, RoundedCornerShape(6.dp)).clickable { open = true }
+                        .padding(horizontal = 8.dp).wrapContentHeight(),
                 )
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    SCOPES.forEachIndexed { i, label ->
-                        DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onScope(i) })
+                    SCOPES.indices.forEach { i ->
+                        DropdownMenuItem(text = { Text(scopeLabel(i, q.box)) }, onClick = { open = false; onScope(i) })
                     }
                 }
             }
@@ -301,7 +317,7 @@ private fun SearchBar(q: InboxQuery, onScope: (Int) -> Unit, onText: (String) ->
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
                     Row(
-                        Modifier.border(1.dp, line, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
+                        Modifier.height(BAR_H).border(1.dp, line, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
@@ -321,7 +337,7 @@ private fun SearchBar(q: InboxQuery, onScope: (Int) -> Unit, onText: (String) ->
             )
             Spacer(Modifier.width(6.dp))
             Box(
-                Modifier.background(HeaderBlue, RoundedCornerShape(8.dp)).clickable(onClick = onWrite).padding(8.dp),
+                Modifier.size(BAR_H).background(HeaderBlue, RoundedCornerShape(8.dp)).clickable(onClick = onWrite),
                 contentAlignment = Alignment.Center,
             ) { Icon(painterResource(R.drawable.ic_edit), contentDescription = "새 메시지 쓰기", tint = Color.White, modifier = Modifier.size(20.dp)) }
         }

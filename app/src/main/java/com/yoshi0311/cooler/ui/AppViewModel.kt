@@ -55,10 +55,15 @@ data class Draft(
 }
 
 /** 메시지함의 고른 것들 */
-data class InboxQuery(val box: String = MessageSync.RECV, val filter: Int = 0, val scope: Int = 0, val text: String = "")
+data class InboxQuery(val box: String = MessageSync.RECV, val filter: Int = 0, val scope: Int = 0, val text: String = "", val from: String = "", val to: String = "") {
+    /** 거르지도 찾지도 않는 그대로의 목록인가 */
+    val plain get() = filter == 0 && text.isBlank() && from.isEmpty() && to.isEmpty()
+}
 
-val FILTERS = listOf("전체 메시지", "안 읽음", "첨부 있음", "별표")
-val SCOPES = listOf("내용", "제목", "보낸사람", "뜻으로")
+val FILTERS = listOf("전체", "안 읽음", "첨부", "별표")
+val SCOPES = listOf("내용", "제목", "발신자", "뜻으로")
+/** 찾는 범위의 이름. 보낸 메시지함에서는 그 칸이 받는 사람이므로 「수신자」 */
+fun scopeLabel(i: Int, box: String) = if (i == 2 && box == MessageSync.SENT) "수신자" else SCOPES[i]
 /** SCOPES 의 「뜻으로」: 글자가 아니라 뜻이 가까운 메시지를 찾는다([Rag]) */
 const val MEANING = 3
 
@@ -92,7 +97,7 @@ class AppViewModel @Inject constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     val rows: StateFlow<List<MessageRow>?> = query
         .flatMapLatest { q ->
-            if (q.scope != MEANING || q.text.isBlank()) dao.rows(q.box, q.filter, q.scope, likeEscape(q.text), q.text.trim())
+            if (q.scope != MEANING || q.text.isBlank()) dao.rows(q.box, q.filter, q.scope, likeEscape(q.text), q.text.trim(), q.from, q.to)
             else flow {
                 delay(500)                                      // 치는 동안은 기다린다
                 val keys = runCatching { rag.search(q.box, q.text) }.getOrDefault(emptyList())

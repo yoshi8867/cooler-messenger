@@ -36,14 +36,14 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
     /** 알림에 제목을 보일까(끄면 보낸사람만) */
     val showTitle: StateFlow<Boolean> = _showTitle
 
-    /** 앱 화면이 떠 있다 — 이때는 알림을 띄우지 않는다(목록이 바로 바뀐다) */
+    /** 앱 화면이 떠 있다. 알림은 이때도 띄운다(보고 있어도 새 메시지가 온 줄 알게) */
     @Volatile var appVisible = false
 
     init {
         nm.createNotificationChannel(NotificationChannel(CH_MSG, "새 메시지", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_LINK, "연결 유지", NotificationManager.IMPORTANCE_MIN))
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
-            sync.arrived.collect { if (_keepAlive.value && !appVisible) post(it) }
+            sync.arrived.collect { if (_keepAlive.value) post(it) }
         }
     }
 

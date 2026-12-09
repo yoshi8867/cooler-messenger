@@ -37,7 +37,7 @@ abstract class MessageDao {
 
     /**
      * 한 함의 목록, 최신부터.
-     * filter 0 전체 · 1 안 읽음 · 2 첨부 있음 · 3 별표 / scope 0 내용 · 1 제목 · 2 보낸사람 / q 는 likeEscape 를 거친 글자(빈 글자면 전부), raw 는 거치지 않은 글자
+     * filter 0 전체 · 1 안 읽음 · 2 첨부 있음 · 3 별표 / scope 0 내용 · 1 제목 · 2 보낸사람 / q 는 likeEscape 를 거친 글자(빈 글자면 전부), raw 는 거치지 않은 글자, from·to 는 기간(`yyyy/MM/dd`, 빈 글자면 끝없음)
      * 내용에서 찾았으면 snippet 에 맞은 곳 둘레 글이 실린다
      */
     @Query(
@@ -46,12 +46,13 @@ abstract class MessageDao {
             "THEN substr(text, max(1, instr(lower(text), lower(:raw)) - 12), 100) ELSE '' END AS snippet " +
             "FROM messages WHERE box = :box AND deleted = 0 " +
             "AND (:filter = 0 OR (:filter = 1 AND unread = 1) OR (:filter = 2 AND filesJson != '') OR (:filter = 3 AND starred = 1)) " +
+            "AND (:from = '' OR substr(sortAt, 1, 10) >= :from) AND (:to = '' OR substr(sortAt, 1, 10) <= :to) " +
             "AND (:q = '' OR (:scope = 0 AND text LIKE '%' || :q || '%' ESCAPE '\\') " +
             "OR (:scope = 1 AND title LIKE '%' || :q || '%' ESCAPE '\\') " +
             "OR (:scope = 2 AND sender LIKE '%' || :q || '%' ESCAPE '\\')) " +
             "ORDER BY sortAt DESC, `key` DESC"
     )
-    abstract fun rows(box: String, filter: Int, scope: Int, q: String, raw: String): Flow<List<MessageRow>>
+    abstract fun rows(box: String, filter: Int, scope: Int, q: String, raw: String, from: String, to: String): Flow<List<MessageRow>>
 
     @Query("SELECT * FROM messages WHERE box = :box AND `key` = :key")
     abstract fun one(box: String, key: Long): Flow<MessageEntity?>
