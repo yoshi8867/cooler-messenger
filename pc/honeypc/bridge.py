@@ -309,8 +309,8 @@ class Bridge:
             msgs = await asyncio.to_thread(db.fetch_before, self.conn, before, n)
         return await self._batches(str(req["id"]), box, msgs)
 
-    async def _do_org(self, _req):
-        return {"t": "org", "groups": await asyncio.to_thread(org_groups)}
+    async def _do_org(self, req):
+        return wire.org_reply(await asyncio.to_thread(org_groups), req.get("ver"))
 
     def _check_allowed(self, name):
         if self.allow and name not in self.allow:

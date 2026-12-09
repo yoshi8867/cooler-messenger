@@ -1,6 +1,7 @@
 package com.yoshi0311.cooler.data
 
 import com.yoshi0311.cooler.data.net.OrgGroup
+import com.yoshi0311.cooler.data.net.OrgStore
 import com.yoshi0311.cooler.data.net.Person
 import com.yoshi0311.cooler.data.net.orgRows
 import org.junit.Assert.assertEquals
@@ -16,6 +17,11 @@ class OrgTreeTest {
     )
     private fun show(collapsed: Set<String>) =
         orgRows(groups, collapsed).map { "${it.depth}" + (it.person?.name ?: "${it.name}(${it.count})") }
+
+    @Test fun 상태_글자를_차례대로_입힌다() {
+        assertEquals(listOf("로그오프", "부재중", "?", "온라인", "온라인"), OrgStore.withStates(groups, "02?11")!!.flatMap { it.people }.map { it.st })
+        assertEquals(null, OrgStore.withStates(groups, "0211"))
+    }
 
     @Test fun 다_펴면_겹치는_윗폴더는_한_번만() = assertEquals(
         listOf("0교장실(1)", "1가", "0학년별(4)", "11학년부(4)", "2나", "2담임(3)", "3인문반(3)", "41반(1)", "5다", "42반(2)", "5라", "5마"),

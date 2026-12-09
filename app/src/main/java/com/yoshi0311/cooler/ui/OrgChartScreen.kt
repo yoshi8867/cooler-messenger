@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -126,7 +127,7 @@ fun OrgChartScreen(
 
     // 화면이 떠 있는 동안 1분마다 상태 갱신(처음 받기도 겸한다). 실패는 조용히 — 당겨서 새로고침만 말한다
     LaunchedEffect(state) {
-        while (state == ConnState.Ready) { vm.refreshOrg(quiet = true); delay(60_000) }
+        while (state == ConnState.Ready) { vm.refreshOrg(quiet = true); delay(600_000) }
     }
 
     val q = text.trim()
@@ -152,6 +153,10 @@ fun OrgChartScreen(
         }
     }
 
+    // 검색어를 지우면 맨 위로
+    var clears by remember { mutableIntStateOf(0) }
+    LaunchedEffect(clears) { if (clears > 0) { listState.scrollToItem(0); if (keep) vm.orgScroll = 0 to 0 } }
+
     Column(Modifier.fillMaxSize().keyboardPadding()) {
         HeaderBar {
             if (onPick != null) {
@@ -163,7 +168,7 @@ fun OrgChartScreen(
                 HeaderTitle("${chosen.size}명 선택", Modifier.weight(1f))
             } else {
                 HeaderTitle("조직도", Modifier.weight(1f))
-                StatePill(state)
+                StatePill(state, Modifier.clickable { vm.refreshOrg(quiet = false) })     // 눌러서 새로 받기
             }
         }
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refreshOrg(quiet = false) }, modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -219,7 +224,7 @@ fun OrgChartScreen(
                 Text("  메시지 쓰기", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
         }
-        OrgSearchBar(text, onText = { text = it })
+        OrgSearchBar(text, onText = { if (it.isEmpty() && text.isNotEmpty()) clears++; text = it })
     }
 
     sheet?.let { p ->

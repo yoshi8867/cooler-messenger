@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import javax.inject.Inject
@@ -24,7 +25,9 @@ class OrgStore @Inject constructor(@ApplicationContext ctx: Context, private val
     private val file = File(ctx.filesDir, "org.json")
     private val p = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-    private val _groups = MutableStateFlow(runCatching { parse(JSONObject(file.readText())) }.getOrDefault(emptyList()))
+    private val saved = runCatching { JSONObject(file.readText()) }.getOrNull()
+    private var ver = saved?.optString("ver").orEmpty()      // 가진 뼈대의 표 — PC 가 준 것을 그대로 돌려준다
+    private val _groups = MutableStateFlow(saved?.let { parse(it) } ?: emptyList())
     val groups: StateFlow<List<OrgGroup>> = _groups
 
     private val _collapsed = MutableStateFlow(p.getStringSet(COLLAPSED, emptySet())!!.toSet())
@@ -35,12 +38,25 @@ class OrgStore @Inject constructor(@ApplicationContext ctx: Context, private val
     /** 즐겨찾는 사람의 [Person.id] */
     val favorites: StateFlow<Set<String>> = _favorites
 
-    /** PC 에서 새로 받는다. 실패는 [RequestError] */
+    /** PC 에서 새로 받는다. 실패는 [RequestError].
+     * 가진 뼈대의 표(ver)를 함께 보내면 PC 는 뼈대가 그대로일 때 상태 글자(st)만 준다. 옛 PC 는 ver 를 모르고 늘 전부 준다 */
     suspend fun refresh() {
-        val frame = conn.request("org").first()
-        _groups.value = parse(frame)
-        withContext(Dispatchers.IO) { runCatching { file.writeText(frame.toString()) } }
+        var frame = conn.request("org", if (ver.isEmpty() || _groups.value.isEmpty()) emptyMap() else mapOf("ver" to ver)).first()
+        var next = if (frame.has("st")) withStates(_groups.value, frame.optString("st")) else parse(frame)
+        if (next == null) {                 // 사람 수가 안 맞는다(있을 수 없는 일) → 전부 다시
+            frame = conn.request("org").first()
+            next = parse(frame)
+        }
+        ver = frame.optString("ver")
+        _groups.value = next
+        withContext(Dispatchers.IO) { runCatching { file.writeText(dump(ver, next).toString()) } }
     }
+
+    private fun dump(ver: String, groups: List<OrgGroup>) = JSONObject().put("ver", ver).put("groups", JSONArray(groups.map { g ->
+        JSONObject().put("dept", g.dept).put("path", g.path).put("people", JSONArray(g.people.map {
+            JSONObject().put("name", it.name).put("role", it.role).put("tail", it.tail).put("ext", it.ext).put("st", it.st)
+        }))
+    }))
 
     /** 조직도 화면을 마지막으로 보던 자리(첫 줄 번호, 그 줄이 밀린 만큼). 앱을 닫았다 열어도 남는다 */
     var scroll: Pair<Int, Int>
@@ -69,10 +85,18 @@ class OrgStore @Inject constructor(@ApplicationContext ctx: Context, private val
         }
     }
 
-    private companion object {
-        const val COLLAPSED = "org_collapsed"
-        const val FAVORITES = "org_favorites"
-        const val SCROLL_INDEX = "org_scroll_index"
-        const val SCROLL_OFFSET = "org_scroll_offset"
+    companion object {
+        /** 상태 글자(사람마다 하나, 묶음을 앞에서부터 훑은 차례)를 입힌다. 사람 수와 안 맞으면 null */
+        fun withStates(groups: List<OrgGroup>, st: String): List<OrgGroup>? {
+            if (st.length != groups.sumOf { it.people.size }) return null
+            var i = 0
+            return groups.map { g -> g.copy(people = g.people.map { it.copy(st = when (st[i++]) { '0' -> "로그오프"; '1' -> "온라인"; '2' -> "부재중"; else -> "?" }) }) }
+        }
+
+
+        private const val COLLAPSED = "org_collapsed"
+        private const val FAVORITES = "org_favorites"
+        private const val SCROLL_INDEX = "org_scroll_index"
+        private const val SCROLL_OFFSET = "org_scroll_offset"
     }
 }

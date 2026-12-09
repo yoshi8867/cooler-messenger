@@ -250,7 +250,7 @@ class AppViewModel @Inject constructor(
         return false
     }
 
-    /** 조직도 새로 받기. quiet 는 화면이 알아서 부르는 것(1분마다) — 돌림 표시도 실패 안내도 없다 */
+    /** 조직도 새로 받기. quiet 는 화면이 알아서 부르는 것(10분마다) — 돌림 표시도 실패 안내도 없다 */
     fun refreshOrg(quiet: Boolean) {
         if (orgRefreshing.value) return
         if (!quiet) orgRefreshing.value = true

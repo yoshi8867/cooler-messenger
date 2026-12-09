@@ -35,3 +35,15 @@ assert bridge.parse_person("(홍길동:부장(겸))내선 711") == ("홍길동",
 assert bridge.parse_person("(홍길동:기획2(홍보, 행사))_720") == ("홍길동", "기획2(홍보, 행사)", "720", "720")
 assert bridge.parse_person("(테스트)") == ("테스트", "", "", "")
 print("모두 통과")
+
+# 조직도: 뼈대가 같으면 상태만, 사람이 바뀌면 전부
+G = [{"dept": "정보", "path": "학교 › 정보", "people": [{"name": "가", "role": "r", "tail": "", "ext": "1", "st": "온라인"},
+                                                      {"name": "나", "role": "r", "tail": "", "ext": "2", "st": "?"}]},
+     {"dept": "교무", "path": "학교 › 교무", "people": [{"name": "다", "role": "r", "tail": "", "ext": "3", "st": "부재중"}]}]
+a = wire.org_reply(G, None)
+assert a["groups"] == G and len(a["ver"]) == 16
+G[0]["people"][0]["st"] = "로그오프"                       # 상태만 바뀜 → 표는 그대로
+assert wire.org_reply(G, a["ver"]) == {"t": "org", "ver": a["ver"], "st": "0?2"}
+G[1]["people"][0]["ext"] = "9"                             # 내선이 바뀜 → 전부
+assert "groups" in wire.org_reply(G, a["ver"]) and wire.org_reply(G, a["ver"])["ver"] != a["ver"]
+

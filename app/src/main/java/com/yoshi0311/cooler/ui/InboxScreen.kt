@@ -35,6 +35,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -99,6 +109,15 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
         }.distinctUntilChanged().collect { (atEnd, _) -> if (atEnd && hasRows) vm.loadOlder() }
     }
 
+    // 검색어를 지우면 맨 위로. 목록은 조금 뒤에 바뀌므로 바뀐 뒤에 한 번 더 올린다
+    var clears by remember { mutableIntStateOf(0) }
+    LaunchedEffect(clears) {
+        if (clears == 0) return@LaunchedEffect
+        listState.scrollToItem(0)
+        withTimeoutOrNull(1000) { snapshotFlow { rows }.drop(1).first() }
+        listState.scrollToItem(0)
+    }
+
     Column(Modifier.fillMaxSize().keyboardPadding()) {
         InboxHeader(q, state, onBox = { vm.selectBox(it) }, onFilter = { vm.query.value = q.copy(filter = it) }, onPeriod = { a, b -> vm.query.value = q.copy(from = a, to = b) })
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -139,6 +158,14 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
                     }
                 }
             }
+            // 내려가 있으면 「맨 위로」
+            val down by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
+            val scope = rememberCoroutineScope()
+            if (down) Box(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).size(40.dp).clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.4f)).clickable { scope.launch { listState.animateScrollToItem(0) } },
+                contentAlignment = Alignment.Center,
+            ) { Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "맨 위로", tint = Color.White, modifier = Modifier.size(22.dp).rotate(90f)) }
         }
         if (q.scope == MEANING) {
             val left by vm.ragLeft.collectAsStateWithLifecycle()
@@ -146,7 +173,7 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
             val note = if (!vm.ragReady) "뜻으로 찾기 모델이 폰에 없습니다. 앱을 새로 깔면 PC에서 다시 넣어야 합니다 (tools/rag_model.py push)" else if (left > 0) "메시지를 읽어 두는 중 — ${left}통 남음 (그동안은 일부만 찾습니다)" else ""
             if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp))
         }
-        SearchBar(q, onScope = { vm.query.value = q.copy(scope = it) }, onText = { vm.query.value = q.copy(text = it) }, onWrite = onWrite)
+        SearchBar(q, onScope = { vm.query.value = q.copy(scope = it) }, onText = { if (it.isEmpty() && q.text.isNotEmpty()) clears++; vm.query.value = q.copy(text = it) }, onWrite = onWrite)
     }
 }
 
@@ -158,12 +185,12 @@ private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit
         Spacer(Modifier.width(4.dp))
         BoxTab("보낸 메시지", q.box == MessageSync.SENT) { onBox(MessageSync.SENT) }
         Spacer(Modifier.width(8.dp))
-        if (q.box == MessageSync.RECV) Box(Modifier.padding(bottom = 7.dp)) {
+        if (q.box == MessageSync.RECV) Box(Modifier.align(Alignment.Top)) {
             var open by remember { mutableStateOf(false) }
             Text(
                 FILTERS[q.filter] + " ▾", color = Color.White, fontSize = 12.sp, maxLines = 1,
-                modifier = Modifier.background(HeaderBlueDeep, RoundedCornerShape(4.dp)).clickable { open = true }
-                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                modifier = Modifier.height(HEAD_H).background(HeaderBlueDeep, RoundedCornerShape(4.dp)).clickable { open = true }
+                    .padding(horizontal = 7.dp).wrapContentHeight(),
             )
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 FILTERS.forEachIndexed { i, label ->
@@ -175,8 +202,9 @@ private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit
         var period by remember { mutableStateOf(false) }
         val ranged = q.from.isNotEmpty() || q.to.isNotEmpty()
         Box(
-            Modifier.padding(start = 6.dp, bottom = 6.dp).background(if (ranged) Color.White else Color.Transparent, RoundedCornerShape(4.dp))
-                .clickable { period = true }.padding(3.dp),
+            Modifier.align(Alignment.Top).padding(start = 6.dp).size(HEAD_H).background(if (ranged) Color.White else HeaderBlueDeep, RoundedCornerShape(4.dp))
+                .clickable { period = true },
+            contentAlignment = Alignment.Center,
         ) { Ic(R.drawable.ic_calendar_month, if (ranged) HeaderBlueDeep else Color.White, size = 20.dp, desc = "기간") }
         if (period) PeriodDialog(dayOf(q.from), dayOf(q.to), onDismiss = { period = false }) { a, b ->
             period = false
@@ -186,6 +214,9 @@ private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit
         StatePill(state, Modifier.padding(bottom = 10.dp))
     }
 }
+
+/** 머리띠의 「전체 ▾」와 달력 버튼이 함께 쓰는 높이. 탭의 위 끝에 맞춰 놓는다 */
+private val HEAD_H = 28.dp
 
 @Composable
 private fun BoxTab(label: String, selected: Boolean, onClick: () -> Unit) {

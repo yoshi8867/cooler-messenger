@@ -58,3 +58,16 @@ def open_(key, sender, frame):
         return json.loads(plain.decode("utf-8"))
     except Exception as e:
         raise ValueError("봉투를 풀지 못했습니다.") from e
+
+
+ORG_ST = {"로그오프": "0", "온라인": "1", "부재중": "2"}      # 그 밖(모름)은 "?"
+
+
+def org_reply(groups, ver):
+    """조직도 답. 폰이 가진 뼈대(이름·직책·내선·묶음)의 표 `ver` 가 지금 것과 같으면 상태만 보낸다:
+    "st" = 사람마다 한 글자(ORG_ST), groups 를 앞에서부터 훑은 차례. 다르거나 `ver` 가 없으면 전부."""
+    bare = [[g["dept"], g["path"], [[p[k] for k in ("name", "role", "tail", "ext")] for p in g["people"]]] for g in groups]
+    now = hashlib.sha256(json.dumps(bare, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+    if ver == now:
+        return {"t": "org", "ver": now, "st": "".join(ORG_ST.get(p["st"], "?") for g in groups for p in g["people"])}
+    return {"t": "org", "ver": now, "groups": groups}

@@ -257,8 +257,8 @@ class FakePc:
         src = self.sent if box == "sent" else self.recv
         return await self._batches(str(req["id"]), box, [m for m in src if before <= 0 or m["key"] < before][-n:])
 
-    async def _do_org(self, _req):
-        return {"t": "org", "groups": org_groups()}
+    async def _do_org(self, req):
+        return wire.org_reply(org_groups(), req.get("ver"))
 
     def _pick(self, name, dept, by_name_only=False):
         """받는 사람 가리기 — 진짜 PC 가 내는 실패(잠금·없는 사람·동명이인)를 흉내 낸다."""
@@ -378,7 +378,12 @@ async def selftest():
         assert old and old[-1]["key"] == keys[0] - 1, "history recv"
         assert len([m for a in await ask("history", box="sent", before=0, n=100) for m in a["msgs"]]) == 40
         assert (await ask("history", box="recv"))[0]["t"] == "err", "before 없음"
-        assert len((await ask("org"))[0]["groups"]) == len(ORG)
+        full = (await ask("org"))[0]
+        assert len(full["groups"]) == len(ORG)
+        st = (await ask("org", ver=full["ver"]))[0]
+        assert "groups" not in st and st["ver"] == full["ver"], "뼈대가 같으면 상태만"
+        assert len(st["st"]) == sum(len(g["people"]) for g in full["groups"]) and set(st["st"]) <= set("012?")
+        assert "groups" in (await ask("org", ver="옛것"))[0], "표가 다르면 전부"
         ok = (await ask("send", to="테스트장기호", dept="정보", title="가" * 40, body="본문"))[0]
         assert ok["t"] == "sent" and len(ok["title"]) == 30, ok
         assert "발송 잠금" in (await ask("send", to="박서연", title="t", body="b"))[0]["why"]
