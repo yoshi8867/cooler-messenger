@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 상태 표시줄 아이콘: 로고 캐릭터 실루엣. 머리 원에서 눈과 부리를 뚫는다(evenOdd) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M2.5,13a9.5,9.5 0 1,0 19,0a9.5,9.5 0 1,0 -19,0ZM5,10.2L10.9,12.3C10.9,14 9.7,14.7 8.2,14.7C6.2,14.7 4.8,12.9 5,10.2ZM19,10.2L13.1,12.3C13.1,14 14.3,14.7 15.8,14.7C17.8,14.7 19.2,12.9 19,10.2ZM7.6,17.7a4.4,2.3 0 1,0 8.8,0a4.4,2.3 0 1,0 -8.8,0Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M9.4,4.2C9.1,2.6 10.5,1.9 10.2,0.9C12.3,1.1 13.9,2.3 14.8,4.3Z" />
+</vector>

@@ -33,7 +33,7 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
     val keepAlive: StateFlow<Boolean> = _keepAlive
 
     private val _showTitle = MutableStateFlow(p.getBoolean(SHOW, true))
-    /** 알림에 제목을 보일까(끄면 보낸사람만) */
+    /** 알림에 제목·본문을 보일까(끄면 보낸사람만) */
     val showTitle: StateFlow<Boolean> = _showTitle
 
     /** 앱 화면이 떠 있다. 알림은 이때도 띄운다(보고 있어도 새 메시지가 온 줄 알게) */
@@ -66,7 +66,7 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
     /** 연결 유지 서비스가 늘 달고 있는 조용한 알림 */
     fun linkNotification(state: ConnState): Notification =
         NotificationCompat.Builder(ctx, CH_LINK)
-            .setSmallIcon(R.drawable.ic_mail)
+            .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle("꿀메신저 — " + when (state) {
                 ConnState.Ready -> "PC 연결됨"
                 ConnState.NoPc -> "PC 꺼짐"
@@ -85,17 +85,24 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
     /** 알림 권한이 없으면 조용히 아무 일도 없다 */
     private fun post(list: List<MessageEntity>) {
         if (list.size > MANY) {      // 오래 끊겼다 붙으면 한꺼번에 온다 — 하나로 묶는다
-            notify(SUMMARY_ID, "새 메시지 ${list.size}통", list.takeLast(3).reversed().joinToString(", ") { nameOf(it.sender) } + " 외", null)
+            notify(SUMMARY_ID, "새 메시지 ${list.size}통", list.takeLast(3).reversed().joinToString(", ") { nameOf(it.sender) } + " 외", null, null)
         } else list.forEach { m ->
-            notify(m.key.toInt(), nameOf(m.sender).ifEmpty { "새 메시지" }, if (_showTitle.value) m.title.ifBlank { "(제목 없음)" } else "새 메시지가 왔습니다", m.key)
+            // 굵은 줄은 「보낸사람 · 제목」, 그 아래는 본문 — 접히면 첫 줄만, 펼치면 여러 줄
+            val who = nameOf(m.sender).ifEmpty { "새 메시지" }
+            if (!_showTitle.value) notify(m.key.toInt(), who, "새 메시지가 왔습니다", null, m.key)
+            else {
+                val body = m.text.trim().take(BODY_MAX)
+                notify(m.key.toInt(), listOf(who, m.title.trim()).filter { it.isNotEmpty() }.joinToString(" · "), body.replace(Regex("\\s+"), " "), body, m.key)
+            }
         }
     }
 
-    private fun notify(id: Int, title: String, text: String, key: Long?) {
+    private fun notify(id: Int, title: String, text: String, big: String?, key: Long?) {
         val n = NotificationCompat.Builder(ctx, CH_MSG)
-            .setSmallIcon(R.drawable.ic_mail).setContentTitle(title).setContentText(text)
+            .setSmallIcon(R.drawable.ic_notify).setContentTitle(title).setContentText(text)
             .setContentIntent(open(key)).setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .apply { if (!big.isNullOrEmpty()) setStyle(NotificationCompat.BigTextStyle().bigText(big)) }
             .build()
         runCatching { nm.notify(id, n) }
     }
@@ -105,6 +112,7 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
         const val LINK_ID = -1
         private const val SUMMARY_ID = -2
         private const val MANY = 3
+        private const val BODY_MAX = 1500      // 펼친 알림에 다 나오지도 않는다 — 넉넉히 자른다
         private const val CH_MSG = "msg"
         const val CH_LINK = "link"
         private const val KEEP = "keep_alive"
