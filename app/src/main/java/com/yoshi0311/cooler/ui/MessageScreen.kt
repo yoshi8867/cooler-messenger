@@ -90,6 +90,7 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
             listOf(
                 Triple(R.drawable.ic_reply, "회신", cur != null && !sent),
                 Triple(R.drawable.ic_forward, "전달", cur != null),
+                Triple(R.drawable.ic_copy, "복사", cur != null),
                 Triple(R.drawable.ic_call, "내선", other != null),
             ).forEachIndexed { i, (icon, label, on) ->
                 val tint = if (on) HeaderBlueDeep else MaterialTheme.colorScheme.outline
@@ -99,12 +100,16 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
                         when (i) {
                             0 -> onCompose(Draft.REPLY, c)
                             1 -> onCompose(Draft.FORWARD, c)
+                            2 -> {
+                                ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("메시지", c.text))
+                                if (android.os.Build.VERSION.SDK_INT < 33) vm.notify("본문을 복사했습니다")   // 13부터는 안드로이드가 알아서 알려 준다
+                            }
                             else -> {
                                 val number = other?.let { vm.directOf(it) }.orEmpty()
                                 if (number.isEmpty()) vm.notify("내선번호를 모릅니다 (설정 → 교사 연락처, 내선 앞 번호)") else ctx.openUri("tel:$number")
                             }
                         }
-                    }.padding(horizontal = 12.dp, vertical = 12.dp),
+                    }.padding(horizontal = 8.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Ic(icon, tint, size = 19.dp)
