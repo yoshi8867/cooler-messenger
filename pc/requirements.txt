@@ -4,3 +4,4 @@ pystray
 pillow
 qrcode
 pyinstaller
+claude-agent-sdk

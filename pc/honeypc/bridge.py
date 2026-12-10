@@ -26,7 +26,7 @@ import urllib.parse
 
 import aiohttp
 
-from . import attach, compose, config, db, org, timetable, wire
+from . import agent, attach, compose, config, db, org, timetable, wire
 
 TS_WINDOW_MS = 120_000          # 이보다 오래된(또는 앞선) 명령은 버린다
 SEEN_MAX = 500                  # 기억해 둘 명령 id 수
@@ -182,6 +182,7 @@ class Bridge:
         self._send_lock = asyncio.Lock()       # 쿨메신저 창을 다루는 일은 한 번에 하나
         self.org_memo = {}                      # 조직도 뼈대의 표 → 뼈대(폰에 바뀐 데만 주려고 기억해 둔다)
         self.files = {}                         # (box, key, i) → (경로, 이름, 크기, sha256)
+        self.agent = None                       # agent.Agent — 설정에 에이전트 열쇠·작업 폴더가 있을 때만
 
     # ── 연결 ────────────────────────────────────────────────────────
     def _ws_url(self):
@@ -235,6 +236,8 @@ class Bridge:
 
     async def shutdown(self):
         self.stop.set()
+        if self.agent is not None:
+            await self.agent.close()
         ws = self.ws
         if ws is not None and not ws.closed:
             await ws.close()
@@ -301,6 +304,13 @@ class Bridge:
             if kind != "file_get":                    # 조각은 기억해 두지 않는다(메모리)
                 self.seen[rid] = ans
             await self._say(ans)
+
+    async def _do_ag(self, req):
+        """에이전트 명령. 속봉투는 agent 가 푼다 — 여기서는 받았다고만 답한다(일은 따로 태스크에서)."""
+        if self.agent is None:
+            raise ValueError("이 PC 에서는 에이전트가 꺼져 있습니다 (설정의 에이전트 연동·작업 폴더 확인).")
+        await self.agent.take(str(req.get("box") or ""))
+        return {"t": "ag"}
 
     async def _batches(self, rid, box, msgs):
         """쪽지 목록을 크기에 맞춰 여러 봉투로 나눠 보낸다. 마지막 것은 돌려준다(more=False)."""
@@ -524,6 +534,9 @@ class Runner:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             b = Bridge(url, key, db_path, allow=cfg.get("cooler_allow"), log=lambda s: self.log("[폰] " + s))
+            b.agent = agent.from_config(cfg, b._say, os.path.join(config.APP_DIR, "agent"),
+                                        log=lambda s: self.log("[에이전트] " + s),
+                                        blocked=[os.path.dirname(db_path)])     # 쪽지 DB 폴더도 막는다
             self.loop, self.bridge = loop, b
             ready.set()
             try:
@@ -573,8 +586,11 @@ def _main():
         raise SystemExit(2)
     if "--pair" in sys.argv:
         print("연동 링크·QR 은 꿀메신저PC 설정 창의 「폰과 연동」에서 봅니다.")
-    b = Bridge(url, wire.key_from_text(key_text), config.resolve_db_path(cfg),
-               allow=cfg.get("cooler_allow"), log=lambda s: print(time.strftime("%H:%M:%S"), s, flush=True))
+    db_path = config.resolve_db_path(cfg)
+    log = lambda s: print(time.strftime("%H:%M:%S"), s, flush=True)       # noqa: E731
+    b = Bridge(url, wire.key_from_text(key_text), db_path, allow=cfg.get("cooler_allow"), log=log)
+    b.agent = agent.from_config(cfg, b._say, os.path.join(config.APP_DIR, "agent"), log=log,
+                                blocked=[os.path.dirname(db_path)])
     try:
         asyncio.run(b.run())
     except KeyboardInterrupt:

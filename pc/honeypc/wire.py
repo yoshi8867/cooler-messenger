@@ -43,22 +43,48 @@ def _enc_key(key):
     return hashlib.sha256(b"cooler-enc-v1" + key).digest()
 
 
-def seal(key, sender, obj, nonce=None):
-    """obj(dict) → 봉투 글자. sender 는 PC 또는 PHONE. nonce 는 시험용으로만 준다."""
+def _seal(enc, sender, obj, nonce):
     nonce = nonce or os.urandom(12)
     plain = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    ct = AESGCM(_enc_key(key)).encrypt(nonce, plain, sender)
+    ct = AESGCM(enc).encrypt(nonce, plain, sender)
     return '{"n":"%s","c":"%s"}' % (base64.b64encode(nonce).decode(), base64.b64encode(ct).decode())
+
+
+def _open(enc, sender, frame):
+    try:
+        env = json.loads(frame)
+        plain = AESGCM(enc).decrypt(base64.b64decode(env["n"]), base64.b64decode(env["c"]), sender)
+        return json.loads(plain.decode("utf-8"))
+    except Exception as e:
+        raise ValueError("봉투를 풀지 못했습니다.") from e
+
+
+def seal(key, sender, obj, nonce=None):
+    """obj(dict) → 봉투 글자. sender 는 PC 또는 PHONE. nonce 는 시험용으로만 준다."""
+    return _seal(_enc_key(key), sender, obj, nonce)
 
 
 def open_(key, sender, frame):
     """봉투 글자 → dict. sender 는 보낸 쪽(기대하는 쪽). 못 풀면 ValueError."""
-    try:
-        env = json.loads(frame)
-        plain = AESGCM(_enc_key(key)).decrypt(base64.b64decode(env["n"]), base64.b64decode(env["c"]), sender)
-        return json.loads(plain.decode("utf-8"))
-    except Exception as e:
-        raise ValueError("봉투를 풀지 못했습니다.") from e
+    return _open(_enc_key(key), sender, frame)
+
+
+# ── 에이전트 속봉투 ─────────────────────────────────────────────────
+# 에이전트 열쇠 A(무작위 32바이트)로 한 번 더 싼다. 폰은 A 가 아니라 ag_key(A) 만 Keystore 에 넣어 둔다
+# (생체인증에 묶임) — 그래서 여기 함수들은 A 가 아니라 ag_key(A) 를 받는다.
+AG_PC, AG_PHONE = b"pc-ag", b"phone-ag"
+
+
+def ag_key(a):
+    return hashlib.sha256(b"cooler-agent-v1" + a).digest()
+
+
+def seal_ag(enc, sender, obj, nonce=None):
+    return _seal(enc, sender, obj, nonce)
+
+
+def open_ag(enc, sender, frame):
+    return _open(enc, sender, frame)
 
 
 ORG_ST = {"로그오프": "0", "온라인": "1", "부재중": "2"}      # 그 밖(모름)은 "?"

@@ -18,3 +18,5 @@ tools/.fake_pc_key
 __pycache__/
 tools/fake_files/
 tools/rag_model/
+tools/.fake_pc_agkey
+tools/.fake_agent/

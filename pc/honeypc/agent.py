@@ -1,0 +1,431 @@
+# -*- coding: utf-8 -*-
+"""꿀메신저 — 에이전트 연결부. 폰이 보낸 ag_* 명령으로 이 PC 의 Claude Code 를 부린다(docs/protocol.md 「에이전트」).
+
+  폰 ⇄ (K 봉투 안의 A 속봉투) ⇄ bridge._do_ag ⇄ 이 파일 ⇄ claude-agent-sdk ⇄ 이 PC 에 깔린 claude
+
+지키는 것
+  · 속봉투는 A 로만 푼다. 속의 id 는 디스크(seen.json)에 남겨, 다시 켠 직후에도 같은 명령이 두 번 돌지 않는다.
+  · 도구 판정은 PreToolUse 훅에서 한다(설정 파일의 allow 규칙보다 앞). 셸은 전부 폰에 묻고, 답이 없으면 거부.
+  · 쿨메신저 발송 길은 주지 않는다. 열쇠·쪽지 본문은 로그에 찍지 않는다.
+  · 인증은 이 PC 의 claude 로그인 그대로 — 여기서 토큰을 다루지 않는다.
+"""
+import asyncio
+import json
+import os
+import re
+import secrets
+import shutil
+import time
+import uuid
+
+from . import wire
+
+TS_WINDOW_MS = 120_000          # 이보다 오래된(또는 앞선) 명령은 버린다
+ASK_WAIT = 120                  # 폰 승인을 기다리는 한도(초). 넘으면 거부
+TEXT_PART = 60_000              # 글 한 조각(글자) — 두 겹 봉투에 싸도 프레임 한도 512KB 아래
+BRIEF, ASK_BRIEF = 200, 2000    # 도구 입력·결과 요약 길이, 승인 요청에 싣는 입력 길이
+KEEP_EV = 2000                  # ag_log 로 다시 주는 이벤트 수(세션마다)
+
+# 판정 세 등급 — 자동 허용 / 폰 승인 / 차단
+AUTO_TOOLS = {"Read", "Glob", "Grep", "LS", "NotebookRead", "TodoWrite", "ToolSearch",
+              "Task", "Agent", "Skill"}       # 읽기·계획뿐. 하위 에이전트가 쓰는 도구는 다시 이 훅을 지난다
+EDIT_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit"}     # 작업 폴더 안이면 자동, 밖이면 폰 승인
+PATH_KEYS = ("file_path", "notebook_path", "path")
+# 셸 글자에 이것이 들면 묻지도 않고 막는다. ponytail: 글자 어림 — 변수·인코딩으로 돌아갈 수 있다. 진짜로 막는 것은 「셸은 전부 폰 승인」
+BAD_WORDS = ("honeypc", "honeymessenger", "coolmessenger", "쿨메신저", "꿀메신저",
+             ".credentials", ".ssh", "cooler_key", "agent_key")
+ENV_FILE = re.compile(r"(^|[\\/\s\"'=])\.env(\.[\w.-]+)?($|[\s\"';|&)])", re.I)
+
+
+def default_blocked():
+    """읽기까지 막는 곳: 시스템 폴더, 꿀메신저PC 설정(열쇠), 자격증명."""
+    home = os.path.expanduser("~")
+    e = os.environ
+    return [e.get("SystemRoot", r"C:\Windows"), e.get("ProgramFiles", r"C:\Program Files"),
+            e.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+            os.path.join(e.get("APPDATA") or home, "HoneyMessengerPC"),
+            os.path.join(home, ".ssh"), os.path.join(home, ".claude", ".credentials.json")]
+
+
+def _norm(p, base):
+    m = re.match(r"^/([a-zA-Z])(/|$)", p)                # git bash 꼴 /c/Users → C:/Users
+    if m:
+        p = m.group(1) + ":/" + p[3:]
+    return os.path.normcase(os.path.realpath(os.path.join(base, os.path.expanduser(p))))
+
+
+def _inside(p, root):
+    try:
+        return os.path.commonpath([p, root]) == root
+    except ValueError:                                  # 드라이브가 다르다
+        return False
+
+
+def judge(tool, inp, folder, blocked):
+    """→ ("allow"|"ask"|"block", 까닭). folder·blocked 는 _norm 된 것."""
+    paths = [_norm(inp[k], folder) for k in PATH_KEYS if isinstance(inp.get(k), str) and inp[k]]
+    for p in paths:
+        hit = next((b for b in blocked if _inside(p, b)), None)
+        if hit or ENV_FILE.search(os.sep + os.path.basename(p)):
+            return "block", f"막아 둔 곳입니다: {hit or os.path.basename(p)}"
+    cmd = inp.get("command")
+    if isinstance(cmd, str):                            # Bash·PowerShell 따위
+        low = cmd.lower()
+        bad = next((w for w in BAD_WORDS if w in low), None) or next(
+            (b for b in blocked if b in low or b.replace("\\", "/") in low), None)
+        if bad or ENV_FILE.search(cmd):
+            return "block", f"막아 둔 낱말이 든 명령입니다: {bad or '.env'}"
+        return "ask", "셸 명령"
+    if tool in AUTO_TOOLS:
+        return "allow", ""
+    if tool in EDIT_TOOLS:
+        if paths and all(_inside(p, folder) for p in paths):
+            return "allow", ""
+        return "ask", "작업 폴더 밖에 씁니다"
+    return "ask", "그 밖의 도구"
+
+
+def brief(obj, n):
+    if isinstance(obj, dict) and isinstance(obj.get("command"), str):
+        s = obj["command"]
+    elif isinstance(obj, str):
+        s = obj
+    else:
+        s = json.dumps(obj, ensure_ascii=False)
+    return s if len(s) <= n else s[:n] + "…"
+
+
+def _result_text(content):
+    if isinstance(content, list):
+        return " ".join(c.get("text", "") for c in content if isinstance(c, dict))
+    return content or ""
+
+
+def pair_link(akey):
+    return f"cooler://agent?k={wire.key_to_text(akey)}"
+
+
+def ensure_key(cfg):
+    """에이전트 열쇠가 없으면 만들어 설정에 넣는다(저장은 부르는 쪽이)."""
+    if not cfg.get("agent_key"):
+        cfg["agent_key"] = wire.key_to_text(wire.new_key())
+    return wire.key_from_text(cfg["agent_key"])
+
+
+class AgentError(Exception):
+    pass
+
+
+class Session:
+    def __init__(self, ag, sid, dir_name, name, seq, resume):
+        self.ag, self.sid, self.dir, self.name, self.seq, self.resume = ag, sid, dir_name, name, seq, resume
+        self.path = ag.dirs[dir_name]
+        self.state = "run"
+        self.client = self.task = None
+        self.said = False                               # 이번 턴에 글을 보냈나(슬래시 명령의 답은 result 에만 온다)
+
+    # ── 이벤트 ──────────────────────────────────────────────────────
+    async def ev(self, kind, **kw):
+        self.seq += 1
+        e = {"t": "ag_ev", "sid": self.sid, "seq": self.seq, "kind": kind, **kw}
+        with open(self.ag.file(self.sid + ".jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(e, ensure_ascii=False) + "\n")
+        await self.ag.send(e, hint={"ask": "ask", "done": "done"}.get(kind, ""))
+
+    async def text(self, s):
+        self.said = True
+        parts = [s[i:i + TEXT_PART] for i in range(0, len(s), TEXT_PART)]
+        for i, p in enumerate(parts):
+            await self.ev("text", text=p, part=i, end=i == len(parts) - 1)
+
+    # ── 돌리기 ──────────────────────────────────────────────────────
+    def start(self, first):
+        self.task = asyncio.create_task(self._main(first))
+
+    async def _main(self, first):
+        from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, HookMatcher
+        opts = ClaudeAgentOptions(
+            cwd=self.path, cli_path=self.ag.cli, permission_mode="default",
+            resume=self.sid if self.resume else None, session_id=None if self.resume else self.sid,
+            can_use_tool=self._can_use,
+            hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[self._pre], timeout=self.ag.ask_wait + 30)]},
+            stderr=lambda s: None)
+        try:
+            async with ClaudeSDKClient(opts) as c:
+                self.client = c
+                if first:
+                    await c.query(first)
+                else:
+                    self.state = "idle"
+                async for m in c.receive_messages():
+                    await self._on_msg(m)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self.ag.log(f"에이전트 세션 오류({self.sid[:8]}): {e!r}")
+            await self.ev("err", why=f"에이전트가 멈췄습니다 ({type(e).__name__})")
+        finally:
+            self.client, self.state = None, "off"
+            self._deny_all("stop", "세션이 끝났습니다")
+            self.ag.save_book()
+
+    async def _on_msg(self, m):
+        k = type(m).__name__
+        if k == "SystemMessage" and m.subtype == "init":
+            await self.ev("init", cmds=m.data.get("slash_commands") or [], model=m.data.get("model") or "")
+        elif k == "AssistantMessage":
+            for b in m.content:
+                bk = type(b).__name__
+                if bk == "TextBlock" and b.text.strip():
+                    await self.text(b.text)
+                elif bk == "ToolUseBlock":
+                    await self.ev("tool", tool=b.name, brief=brief(b.input, BRIEF), tid=b.id)
+        elif k == "UserMessage" and isinstance(m.content, list):
+            for b in m.content:
+                if type(b).__name__ == "ToolResultBlock":
+                    await self.ev("tool_end", tid=b.tool_use_id, ok=not b.is_error,
+                                  brief=brief(_result_text(b.content), BRIEF))
+        elif k == "ResultMessage":
+            if not self.said and m.result:
+                await self.text(m.result)
+            self.said, self.state = False, "idle"
+            await self.ev("done", ok=not m.is_error, turns=m.num_turns, cost=m.total_cost_usd)
+            self.ag.audit(f"{self.sid[:8]} 턴 끝 ok={not m.is_error} turns={m.num_turns}")
+            self.ag.save_book()
+
+    async def say(self, text):
+        if self.client is None:
+            raise AgentError("끝난 세션입니다 — 목록에서 이어 가기로 다시 여세요.")
+        self.state = "run"
+        await self.client.query(text)
+
+    # ── 승인 ────────────────────────────────────────────────────────
+    async def _pre(self, inp, tool_use_id, ctx):
+        tool, args = inp.get("tool_name", ""), inp.get("tool_input") or {}
+        verdict, why = judge(tool, args, _norm(self.path, self.path), self.ag.blocked)
+        if verdict == "ask":
+            ok, note = await self.ask_phone(tool, args, why)
+            verdict, why = ("allow", "") if ok else ("deny", note)
+        elif verdict == "block":
+            verdict = "deny"
+            self.ag.audit(f"{self.sid[:8]} 차단 {tool}: {why}")
+        out = {"hookEventName": "PreToolUse", "permissionDecision": verdict}
+        if verdict == "deny":
+            out["permissionDecisionReason"] = why
+        return {"hookSpecificOutput": out}
+
+    async def _can_use(self, tool, args, ctx):
+        """훅이 판정하므로 여기까지 오는 것은 드물다 — 오면 폰에 묻는다."""
+        from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
+        ok, note = await self.ask_phone(tool, args, "확인 필요")
+        return PermissionResultAllow() if ok else PermissionResultDeny(message=note)
+
+    async def ask_phone(self, tool, args, why):
+        ask = secrets.token_hex(8)                      # (sid, ask) 로 묶어 한 번만 — 옛 ag_ok 는 통하지 않는다
+        fut = asyncio.get_running_loop().create_future()
+        self.ag.asks[(self.sid, ask)] = fut
+        self.state = "ask"
+        until = int(time.time() * 1000) + self.ag.ask_wait * 1000
+        await self.ev("ask", ask=ask, tool=tool, brief=brief(args, ASK_BRIEF), why=why, until=until)
+        try:
+            allow, by, note = await asyncio.wait_for(fut, self.ag.ask_wait)
+        except asyncio.TimeoutError:
+            allow, by, note = False, "timeout", "시간 안에 답이 없어 거부했습니다"
+        finally:
+            self.ag.asks.pop((self.sid, ask), None)
+        if self.state == "ask" and not any(s == self.sid for s, _ in self.ag.asks):
+            self.state = "run"
+        self.ag.audit(f"{self.sid[:8]} 승인 {tool} → {'허용' if allow else '거부'}({by}) {brief(args, 120)!r}")
+        await self.ev("asked", ask=ask, allow=allow, by=by)
+        return allow, ("사용자가 거부했습니다" + (f": {note}" if note else "")) if not allow else ""
+
+    def _deny_all(self, by, note):
+        for (sid, _), f in list(self.ag.asks.items()):
+            if sid == self.sid and not f.done():
+                f.set_result((False, by, note))
+
+    async def stop(self):
+        self._deny_all("stop", "사용자가 세션을 멈췄습니다")
+        c = self.client
+        if c is not None:
+            try:
+                await asyncio.wait_for(c.interrupt(), 5)
+            except Exception:
+                pass
+        if self.task is not None and not self.task.done():
+            self.task.cancel()
+            try:
+                await self.task
+            except BaseException:
+                pass
+        self.state = "off"
+
+
+class Agent:
+    """에이전트 세션들. say 는 바깥 봉투에 넣어 보낼 dict 를 받는 async 함수(bridge._say)."""
+
+    def __init__(self, akey, dirs, say, base, cli_path=None, blocked=(), log=print, ask_wait=ASK_WAIT):
+        self.enc = wire.ag_key(akey)
+        self.dirs = {str(k): os.path.realpath(v) for k, v in (dirs or {}).items()}
+        self._say, self.base, self.log, self.ask_wait = say, base, log, ask_wait
+        self.cli = cli_path or shutil.which("claude")
+        self.blocked = [_norm(b, "/") for b in list(default_blocked()) + list(blocked) if b]
+        os.makedirs(base, exist_ok=True)
+        self.live = {}                                  # sid → Session
+        self.asks = {}                                  # (sid, ask) → Future
+        self.book = self._load("sessions.json", {})     # sid → {"dir","name","seq","at"}
+        self.seen = self._load("seen.json", {})         # 속 id → ts
+
+    # ── 파일 ────────────────────────────────────────────────────────
+    def file(self, name):
+        return os.path.join(self.base, name)
+
+    def _load(self, name, fallback):
+        try:
+            with open(self.file(name), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return fallback
+
+    def _save(self, name, data):
+        tmp = self.file(name) + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, self.file(name))
+
+    def save_book(self):
+        for sid, s in self.live.items():
+            self.book[sid] = {"dir": s.dir, "name": s.name, "seq": s.seq, "at": int(time.time() * 1000)}
+        self._save("sessions.json", self.book)
+
+    def audit(self, line):
+        with open(self.file("audit.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
+
+    # ── 보내기 ──────────────────────────────────────────────────────
+    async def send(self, obj, hint=""):
+        await self._say({"t": "ag", "box": wire.seal_ag(self.enc, wire.AG_PC, obj), "hint": hint})
+
+    def sessions(self):
+        rows = []
+        for sid, b in self.book.items():
+            s = self.live.get(sid)
+            rows.append({"sid": sid, "dir": b["dir"], "name": b["name"], "state": s.state if s else "off",
+                         "seq": s.seq if s else b["seq"], "at": b["at"]})
+        rows.sort(key=lambda r: -r["at"])
+        return {"t": "ag_sessions", "dirs": list(self.dirs), "list": rows[:50]}
+
+    # ── 받기 ────────────────────────────────────────────────────────
+    async def take(self, box):
+        """바깥 봉투의 box(속봉투)를 받는다. 곧바로 돌아간다 — 일은 따로 태스크에서."""
+        try:
+            req = wire.open_ag(self.enc, wire.AG_PHONE, box)
+            rid, kind, ts = str(req["id"]), str(req["t"]), int(req["ts"])
+        except (ValueError, KeyError, TypeError):
+            raise ValueError("에이전트 열쇠가 맞지 않습니다 — 에이전트 연동을 다시 해 주세요.")
+        now = time.time() * 1000
+        if rid in self.seen:
+            return                                      # 이미 한 명령 — 다시 하지 않는다(답도 없다)
+        if abs(now - ts) > TS_WINDOW_MS:
+            await self.send({"t": "err", "re": rid, "why": "시각이 맞지 않습니다 (폰과 PC의 시계 확인)."})
+            return
+        self.seen = {k: v for k, v in self.seen.items() if now - v < 2 * TS_WINDOW_MS}
+        self.seen[rid] = ts
+        self._save("seen.json", self.seen)              # 디스크 먼저 — 다시 켠 직후에도 막힌다
+        asyncio.create_task(self._run(rid, kind, req))
+
+    async def _run(self, rid, kind, req):
+        self.audit(f"요청 {kind} sid={str(req.get('sid', ''))[:8]} {brief(str(req.get('text', '')), 200)!r}"
+                   if kind in ("ag_new", "ag_say") else f"요청 {kind} sid={str(req.get('sid', ''))[:8]}")
+        try:
+            handler = getattr(self, "_do_" + kind, None)
+            if handler is None:
+                raise AgentError(f"모르는 요청: {kind}")
+            ans = await handler(req)
+        except AgentError as e:
+            ans = {"t": "err", "why": str(e)}
+        except Exception as e:
+            self.log(f"에이전트 요청 처리 중 오류({kind}): {e!r}")
+            ans = {"t": "err", "why": f"PC 쪽 오류 ({type(e).__name__})"}
+        if ans is not None:
+            ans["re"] = rid
+            await self.send(ans)
+
+    async def _do_ag_list(self, req):
+        return self.sessions()
+
+    async def _do_ag_new(self, req):
+        d, text, old = str(req.get("dir", "")), str(req.get("text") or ""), req.get("resume")
+        if d not in self.dirs:
+            raise AgentError("PC 에 없는 작업 폴더입니다.")
+        if not self.cli:
+            raise AgentError("이 PC 에서 claude 를 찾지 못했습니다(Claude Code 설치 확인).")
+        if any(s.dir == d and s.state != "off" for s in self.live.values()):
+            raise AgentError("그 폴더에는 이미 돌고 있는 세션이 있습니다.")
+        if old:
+            b = self.book.get(old)
+            if b is None or b["dir"] != d:
+                raise AgentError("이어 갈 세션을 찾지 못했습니다.")
+            s = Session(self, old, d, b["name"], b["seq"], resume=True)
+        else:
+            if not text.strip():
+                raise AgentError("첫 말을 적어 주세요.")
+            s = Session(self, str(uuid.uuid4()), d, text.strip().splitlines()[0][:30], 0, resume=False)
+        self.live[s.sid] = s
+        self.save_book()
+        s.start(text)
+        return self.sessions()
+
+    async def _do_ag_say(self, req):
+        s = self.live.get(str(req.get("sid", "")))
+        if s is None:
+            raise AgentError("끝난 세션입니다 — 목록에서 이어 가기로 다시 여세요.")
+        await s.say(str(req.get("text") or ""))
+        return None                                     # 답은 ag_ev 로
+
+    async def _do_ag_ok(self, req):
+        f = self.asks.get((str(req.get("sid", "")), str(req.get("ask", ""))))
+        if f is None or f.done():
+            raise AgentError("이미 끝난 승인 요청입니다.")
+        f.set_result((bool(req.get("allow")), "phone", str(req.get("why") or "")))
+        return None                                     # 답은 ag_ev(asked) 로
+
+    async def _do_ag_stop(self, req):
+        sid = str(req.get("sid", ""))
+        targets = list(self.live.values()) if sid == "*" else [s for s in [self.live.get(sid)] if s]
+        for s in targets:
+            await s.stop()
+        self.audit(f"정지 {'전부' if sid == '*' else sid[:8]} ({len(targets)}개)")
+        self.save_book()
+        return self.sessions()
+
+    async def _do_ag_log(self, req):
+        sid, since = str(req.get("sid", "")), int(req.get("since") or 0)
+        try:
+            with open(self.file(sid + ".jsonl"), encoding="utf-8") as f:
+                lines = f.readlines()[-KEEP_EV:]        # ponytail: 파일은 자르지 않고 끝만 읽는다. 커지면 돌려 쓰기
+        except (OSError, ValueError):
+            lines = []
+        last = since
+        for line in lines:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("seq", 0) > since:
+                await self.send(e)
+                last = e["seq"]
+        return {"t": "ag_log", "sid": sid, "seq": last}
+
+    async def close(self):
+        for s in list(self.live.values()):
+            await s.stop()
+        self.save_book()
+
+
+def from_config(cfg, say, base, log=print, blocked=()):
+    """설정에 에이전트 열쇠와 작업 폴더가 있으면 Agent, 없으면 None."""
+    if not cfg.get("agent_key") or not cfg.get("agent_dirs"):
+        return None
+    return Agent(wire.key_from_text(cfg["agent_key"]), cfg["agent_dirs"], say, base,
+                 cli_path=cfg.get("agent_cli") or None, blocked=blocked, log=log)

@@ -17,7 +17,7 @@ import pystray
 from PIL import Image, ImageDraw, ImageTk
 from pystray import Menu, MenuItem
 
-from . import autostart, bridge, config
+from . import agent, autostart, bridge, config
 
 APP = config.APP_NAME
 SLOGAN = "쿨메신저를 폰 앱 「꿀메신저」와 잇습니다."
@@ -150,6 +150,7 @@ class App:
         relay_entry.pack(side="left", fill="x", expand=True)
         tk.Button(row, text="폰과 연동…",
                   command=lambda: self.show_pair(w, relay_var.get().strip())).pack(side="left", padx=(6, 0))
+        tk.Button(row, text="에이전트 연동…", command=lambda: self.show_agent_pair(w)).pack(side="left", padx=(6, 0))
         state = tk.Label(w, text="", fg="#555")
         state.pack(anchor="w", padx=14)
 
@@ -260,6 +261,52 @@ class App:
             self.show_pair(parent, relay)
 
         tk.Button(btns, text="링크 복사", width=10, command=copy).pack(side="left", padx=4)
+        tk.Button(btns, text="열쇠 새로 만들기", command=renew).pack(side="left", padx=4)
+        tk.Button(btns, text="닫기", width=10, command=top.destroy).pack(side="left", padx=4)
+        top.transient(parent)
+        top.lift()
+
+    # ── 에이전트 연동 ───────────────────────────────────────────────
+    def show_agent_pair(self, parent):
+        """에이전트 열쇠 QR. 폰은 이 열쇠를 생체인증에 묶어 둔다. 작업 폴더는 config.json 의 agent_dirs 에 적는다."""
+        if not self.cfg.get("cooler_key"):
+            messagebox.showerror(APP, "먼저 「폰과 연동」을 해 주세요.", parent=parent)
+            return
+        if not self.cfg.get("agent_dirs"):
+            messagebox.showinfo(APP, "에이전트가 일할 폴더를 먼저 적어 주세요:\n"
+                                     f"{config.CONFIG_FILE}\n의 agent_dirs 에 {{\"이름\": \"경로\"}}", parent=parent)
+            return
+        import qrcode
+        made = not self.cfg.get("agent_key")
+        link = agent.pair_link(agent.ensure_key(self.cfg))
+        if made:
+            config.save_config(self.cfg)
+            self.phone.start(self.cfg)
+        top = tk.Toplevel(parent)
+        top.title("에이전트 연동")
+        top.resizable(False, False)
+        qr = qrcode.QRCode(box_size=6, border=3)
+        qr.add_data(link)
+        qr.make(fit=True)
+        top._qr = ImageTk.PhotoImage(qr.make_image().convert("RGB"))
+        tk.Label(top, image=top._qr).pack(padx=16, pady=(14, 6))
+        tk.Label(top, justify="left", text="폰의 에이전트 탭에서 찍습니다. 이 열쇠가 있으면 이 PC 에서 명령을 돌릴 수 있습니다 —\n"
+                                           "사진으로 남기거나 남에게 보이지 마세요. 폰을 잃어버리면 「열쇠 새로 만들기」.").pack(padx=16)
+        btns = tk.Frame(top)
+        btns.pack(pady=(4, 12))
+
+        def renew():
+            if not messagebox.askyesno(APP, "에이전트 열쇠를 새로 만들면 지금 연동된 폰은 에이전트를 더 이상 쓰지 못합니다. 새로 만들까요?",
+                                       parent=top):
+                return
+            self.cfg["agent_key"] = ""
+            agent.ensure_key(self.cfg)
+            config.save_config(self.cfg)
+            self.phone.start(self.cfg)
+            self.log("[에이전트] 열쇠를 새로 만들었습니다")
+            top.destroy()
+            self.show_agent_pair(parent)
+
         tk.Button(btns, text="열쇠 새로 만들기", command=renew).pack(side="left", padx=4)
         tk.Button(btns, text="닫기", width=10, command=top.destroy).pack(side="left", padx=4)
         top.transient(parent)

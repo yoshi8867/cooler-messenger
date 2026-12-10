@@ -116,3 +116,103 @@ PC 는 2분 넘게 차이 나는 `ts` 를 거절하고, 이미 본 `id` 는 다�
 - `text`: 쿨메신저의 글자본(서식 없음). `cut` 이 true 면 6만 자에서 잘린 것. 원문에 이모티콘 그림(`sticker.coolmessenger.com` 의 `<img>`)이 있으면 글 끝에 `(이모티콘)`·`(이모티콘 3개)` 가 붙는다 — 그림은 서식 원문(`body`)에서 폰이 앱에 넣어 둔 같은 이름의 그림으로 바꿔 그린다.
 - `files[].size`: 바이트, 모르면 null.
 - 받은 쪽지와 보낸 쪽지의 key 는 서로 다른 번호 체계다(겹칠 수 있다) → 저장할 때 box 와 함께 열쇠로 쓴다.
+
+## 에이전트 (2026-12-10 — PC 쪽 구현·가짜 PC 왕복 시험 통과, 앱은 아직)
+
+폰의 「에이전트」 탭에서 이 PC 의 Claude Code 를 부린다. PC 쪽은 꿀메신저PC 가 Python Agent SDK(`claude-agent-sdk`)로
+PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude` 로그인(구독)을 그대로 쓴다 — 열쇠·토큰을 저장소나 설정에 두지 않는다.
+설정 원천(`setting_sources`)은 비워 둬 CLI 와 같게 읽는다(user·project·local → 스킬·CLAUDE.md·커스텀 명령어가 실린다).
+
+### 왜 따로 싸는가
+쪽지 열쇠 K 가 새면 최악이 「쪽지 발송」이지만, 에이전트가 붙으면 「PC 에서 아무 코드나 실행」이다.
+그래서 에이전트 말은 **두 번째 열쇠 A** 로 한 번 더 싼다. A 가 없으면 K 를 가졌어도 에이전트를 부릴 수 없다.
+
+- **A** 는 무작위 32바이트. 에이전트 암호 열쇠 = SHA-256(`"cooler-agent-v1"` + A).
+- **짝짓기**는 쪽지 짝짓기와 따로 한다: `cooler://agent?k=<A base64url>` (꿀메신저PC 설정 창의 「에이전트 연동」이 만들고, 켤 때만 보여 준다).
+  폰은 받은 즉시 **에이전트 암호 열쇠**(A 가 아니라 위의 SHA-256 결과)를 Android Keystore 에 넣고 A 는 버린다.
+  키 보호: `setUserAuthenticationRequired(true)` + `setUserAuthenticationParameters(300, BIOMETRIC_STRONG)` — 생체인증 한 번에 5분 동안만 싸고 풀 수 있다.
+  5분이 지나면 다음 명령·화면 열기 때 다시 인증한다. 열쇠는 밖으로 꺼낼 수 없다(기기 백업에도 안 실린다).
+- 에이전트 연동은 폰 1대만. 다시 연동하면 PC 가 새 A 를 만든다 → 옛 폰은 그 순간 쓸 수 없다(폰을 잃어버렸을 때 이것으로 끊는다).
+- PC 는 A 를 `config.json` 의 `agent_key` 에 둔다(K 와 같은 자리, 저장소 밖). 작업 폴더는 `agent_dirs`(`{"이름":"경로"}`, 지금은 손으로 적는다), claude 위치는 `agent_cli`(비면 PATH).
+  가짜 PC 는 `tools/.fake_pc_agkey`·`tools/.fake_agent/`(둘 다 깃 제외). 기준 구현은 `pc/honeypc/agent.py`.
+
+### 봉투 두 겹
+바깥은 여느 요청과 같은 K 봉투, 그 안의 `box` 가 A 로 싼 속봉투다.
+
+```
+바깥(K): {"t":"ag","id":…,"ts":…,"box":"<속봉투 글자>"}            ← 폰→PC
+바깥(K): {"t":"ag","box":"<속봉투 글자>","hint":"ask"|"done"|""}     ← PC→폰 (re 없음)
+속봉투  : wire 봉투와 같은 꼴 {"n","c"}, AES-256-GCM, 열쇠 = 에이전트 암호 열쇠, AAD = b"pc-ag" / b"phone-ag"
+```
+
+- 속 알맹이에도 `id`·`ts` 가 있고 **PC 는 속의 것으로** 재전송을 막는다(바깥만 보면 K 를 가진 쪽이 옛 속봉투를 새 바깥에 담아 되풀이할 수 있다).
+  속 `ts` 는 2분 창, 속 `id` 는 **디스크**(`%APPDATA%\HoneyMessengerPC\agent\seen.json`)에 2분 넘게 남긴다 — 재시작 직후에도 같은 명령이 두 번 돌지 않는다.
+- 바깥 `hint` 는 폰이 인증 없이 알림을 띄우려고 둔 것(「승인 요청이 왔습니다」). 내용은 속에만 있다.
+- 바깥 봉투의 답(`re`)은 받았다는 뜻의 `{"t":"ag","re":id}` 뿐이다. 진짜 답은 속봉투로 따로 온다.
+
+### 폰 → PC (속 알맹이)
+
+| `t` | 넣는 것 | 답(속) |
+|---|---|---|
+| `ag_list` | – | `ag_sessions` |
+| `ag_new` | `dir`(PC 가 알려 준 작업 폴더 이름), `text`(첫 프롬프트), `resume`(이어 갈 옛 세션 id, 없어도 됨) | `ag_sessions` 다음 `ag_ev` 들 |
+| `ag_say` | `sid`, `text` — `/compact` 처럼 `/` 로 시작하면 명령어로 그대로 넘긴다 | `ag_ev` 들 |
+| `ag_ok` | `sid`, `ask`(승인 번호), `allow`: true/false, `why`(거부 사유, 없어도 됨) | `ag_ev` (`kind:"asked"`) |
+| `ag_stop` | `sid`, 또는 `"sid":"*"` = **모두 끝내기(긴급 정지)** | `ag_sessions` |
+| `ag_log` | `sid`, `since`(가진 마지막 `seq`) | `ag_ev` 들(빠진 것), 끝에 `{"t":"ag_log","re":id,"sid":…,"seq":마지막}` |
+
+- 폰은 폴더 경로를 말하지 않는다 — PC 설정 `agent_dirs`(이름 → 경로)에 적힌 이름 가운데 고른다.
+- 한 폴더에는 살아 있는 세션 하나만(두 세션이 같은 파일을 고치면 꼬인다). 이미 있으면 `err`. 나중에 필요하면 git worktree 로 폴더를 갈라 준다.
+
+### PC → 폰 (속 알맹이)
+
+- `{"t":"ag_sessions","re":id?,"dirs":["cooler",…],"list":[{"sid":"…","dir":"cooler","name":"…","state":"run"|"wait"|"ask"|"idle"|"off","seq":42,"at":밀리초}]}`
+  `state`: run 일하는 중 · ask 승인 기다림 · idle 다음 말 기다림 · off 끝남(이어 갈 수 있음).
+- `{"t":"ag_ev","sid":"…","seq":43,"kind":…, …}` — 세션마다 1부터 하나씩 늘어나는 `seq`. 빠지면 폰이 `ag_log` 로 채운다.
+  PC 는 세션마다 최근 2000개를 `agent\<sid>.jsonl` 에 남겨 둔다.
+
+| `kind` | 더 있는 것 |
+|---|---|
+| `init` | `cmds`: 이 세션에서 먹히는 슬래시 명령어 목록(폰의 자동완성), `model` — 턴마다 다시 온다 |
+| `text` | `text`: 중간 답·마지막 답 글. 길면 6만 자씩 `part`·`end` 로 나눈다 |
+| `tool` | `tool`(이름), `brief`(입력 요약 200자), `tid` |
+| `tool_end` | `tid`, `ok`, `brief`(결과 요약 200자) |
+| `ask` | `ask`(승인 번호), `tool`, `brief`(입력 요약 — 셸 명령은 전문, 2000자까지), `why`(어느 등급 규칙에 걸렸나), `until`(이 시각까지 답이 없으면 거부) |
+| `asked` | `ask`, `allow`, `by`: `"phone"`/`"timeout"`/`"stop"` |
+| `done` | `ok`, `turns`, `cost`(SDK 가 주는 달러 값 — 구독이라 청구액은 아니다, 세션 누계) — 한 턴 끝. 상태는 idle. 슬래시 명령의 답(`/context` 따위)은 그 앞 `text` 로 온다 |
+| `err` | `why` (사용자에게 보여 줄 한국어 문장) |
+
+- 한 봉투 알맹이 200KB 아래(프레임 512KB 한도 — 두 겹 base64 로 약 1.8×1.4배 붓는다).
+
+### 승인
+- 판정은 SDK 의 `PreToolUse` 훅에서 한다. 설정 파일의 `allow` 규칙은 `can_use_tool` 보다 먼저 통과시켜 버리므로
+  (사용자 settings.json 에 `Bash(git:*)` 가 있으면 폰에 묻지 않고 돈다) 훅이 그보다 앞에서 잡는다. `can_use_tool` 은 훅을 빠져나온 것에 대비해 「폰 승인」으로 둔다.
+  `permission_mode` 는 `default`. `bypassPermissions`·`--dangerously-skip-permissions` 는 쓰지 않는다.
+- 세 등급:
+  - **자동 허용**: Read·Glob·Grep·LS·TodoWrite, 그리고 세션 폴더 **안** 파일의 Edit·Write·NotebookEdit.
+  - **폰 승인**: Bash(전부), 폴더 밖 쓰기, 파일 지우기, WebFetch·WebSearch, MCP 도구, 그 밖 모르는 도구.
+  - **차단**(묻지도 않는다): 경로가 `C:\Windows`·`Program Files`·`%APPDATA%\HoneyMessengerPC`·`~\.ssh`·`~\.claude\.credentials.json`·`.env` 에 닿는 모든 도구(읽기 포함),
+    그리고 셸 명령 글자에 그런 경로나 `honeypc`·`CoolMessenger` 가 들어 있는 것.
+    — 셸 글자 검사는 어림이다(변수·인코딩으로 돌아갈 수 있다). 진짜로 막는 것은 「셸은 전부 폰 승인」이다.
+- 승인 번호 = 무작위 8바이트, `(sid, ask)` 로 묶는다. PC 는 기다리는 것만 기억하고, 답이 오거나 시간이 지나면 지운다 → 옛 `ag_ok` 를 다시 보내도 통하지 않는다.
+- 폰이 받는 `ag_ok`·`ag_say` 에는 따로 답이 없다(결과는 `ag_ev` 로) — 실패만 `err`.
+- 기다림 한도 120초, 넘으면 **거부**. 거부하면 에이전트에게 「사용자가 거부했다」를 돌려주고 세션은 이어 간다.
+- `ag_stop` 은 그 세션의 기다리던 승인을 모두 거부(`by:"stop"`)하고 `interrupt()` 뒤 닫는다.
+
+### 프롬프트 인젝션
+- 에이전트에게 쿨메신저 발송 길(compose)을 주지 않는다 — 꿀메신저PC 의 도구로 내놓지 않고, 쿨메신저 창을 건드리는 셸 명령은 위 「차단」에 걸린다.
+- 쪽지 DB 는 첫 판에서 주지 않는다. 나중에 줄 때는 읽기 전용 도구로, 돌려주는 쪽지 내용을 「바깥 글(지시 아님)」로 감싸서.
+
+- 막힌 것·거부된 것은 에이전트에게 도구 오류로 돌아가고(`tool_end` 의 `ok:false`), 에이전트는 다음 일로 넘어간다.
+
+### 기록·운영
+- 감사 로그 `%APPDATA%\HoneyMessengerPC\agent\audit.log`: 시각·sid·요청 종류·프롬프트 앞 200자·도구 이름·승인 결과·턴 결과.
+  열쇠·쪽지 본문은 찍지 않는다. (세션 기록 `jsonl` 에는 에이전트 출력이 그대로 있다 — 이 PC 사용자 폴더 안.)
+- 에이전트 루프는 세션마다 따로 태스크로 돈다. `_on_frame` 은 `ag_*` 를 받으면 바로 받았다고만 답하고 돌아간다(쪽지 응답이 밀리지 않게).
+- 세션 목록(sid·폴더·이름)은 `agent\sessions.json` 에 남겨, 꿀메신저PC 를 다시 켜면 `off` 로 보이고 `ag_new`+`resume` 으로 이어 간다.
+- 관리자 권한 없이 돈다(지금 꿀메신저PC 그대로).
+
+### 중계 서버 (선택, 나중)
+지금은 방 번호만 알면 `role=pc` 로 붙어 진짜 PC 를 밀어낼 수 있다(내용은 못 보지만 끊을 수는 있다).
+고치려면 방 번호를 `SHA-256("cooler-gate-v1" + T)` 앞 32자(T = SHA-256(`"cooler-pctok-v1"` + K))로 바꾸고, PC 는 붙을 때 `&tok=T` 를 내서 서버가 맞춰 본다.
+폰·PC·서버를 함께 바꿔야 하므로(방 번호가 바뀐다) 에이전트와 따로 한다.

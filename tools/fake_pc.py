@@ -11,6 +11,10 @@
   python -X utf8 tools/fake_pc.py --every 30          # 30초마다 새 쪽지 (알림 시험)
   python -X utf8 tools/fake_pc.py --once 5            # 5초 뒤 첨부 달린 쪽지를 한 번 민다. tools/fake_files/ 의 파일도 첨부로 나간다
   python -X utf8 tools/fake_pc.py --selftest          # 중계 서버·가짜 폰까지 띄워 한 바퀴 돌려 본다
+  python -X utf8 tools/fake_pc.py --agent-selftest    # 에이전트 왕복 — 이 PC 의 진짜 claude 를 부린다(구독 사용량을 조금 쓴다)
+  python -X utf8 tools/fake_pc.py --agent-dir 놀이터=D:\놀이터   # 에이전트가 일할 폴더(여럿 가능). 없으면 tools/.fake_agent/play
+
+에이전트는 가짜가 아니다 — pc/honeypc/agent.py 를 그대로 쓰고, 이 PC 의 claude 로그인으로 돈다.
 
 에뮬레이터·USB 폰에서 127.0.0.1 로 붙으려면:  adb reverse tcp:8787 tcp:8787
 """
@@ -34,8 +38,12 @@ import aiohttp
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "pc", "honeypc"))
 import wire  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, "..", "pc"))
+from honeypc import agent as agentmod  # noqa: E402
 
 KEY_FILE = os.path.join(HERE, ".fake_pc_key")       # 깃에 올리지 않는다. 지우면 새 열쇠(다시 짝짓기)
+AGKEY_FILE = os.path.join(HERE, ".fake_pc_agkey")   # 에이전트 열쇠. 깃에 올리지 않는다
+AGENT_DIR = os.path.join(HERE, ".fake_agent")       # 세션 기록·감사 로그·seen. 깃에 올리지 않는다
 BATCH, FIRST_SYNC, TS_WINDOW_MS = 30, 200, 120_000
 FILE_PART, FILE_MAX = 192 * 1024, 50 * 1024 * 1024       # 첨부 한 조각(원본 바이트), 상한
 NOTE = ("꿀메신저 가짜 첨부입니다.\n폰에서 이 글이 열리면 받기·검증·저장이 된 것입니다.\n" * 40).encode("utf-8")
@@ -160,6 +168,7 @@ class FakePc:
         self.org_memo = {}
         self.ws = None
         self.seen = collections.OrderedDict()
+        self.agent = None
 
     def pair_link(self):
         return f"cooler://pair?u={urllib.parse.quote(self.url, safe='')}&k={wire.key_to_text(self.key)}"
@@ -237,6 +246,12 @@ class FakePc:
             self.seen[rid] = ans
         self.log(f"요청 {kind} → {ans['t']}" + (f" ({ans['why']})" if ans["t"] == "err" else ""))
         await self._say(ans)
+
+    async def _do_ag(self, req):                             # bridge.py 와 같다
+        if self.agent is None:
+            raise ValueError("이 PC 에서는 에이전트가 꺼져 있습니다 (설정의 에이전트 연동·작업 폴더 확인).")
+        await self.agent.take(str(req.get("box") or ""))
+        return {"t": "ag"}
 
     async def _batches(self, rid, box, msgs):
         chunks = [msgs[i:i + BATCH] for i in range(0, len(msgs), BATCH)] or [[]]
@@ -493,16 +508,155 @@ async def selftest():
     print(f"가짜 PC 스스로 시험 통과 (요청 {n}개)")
 
 
+def _file_key(path):
+    if os.path.exists(path):
+        return wire.key_from_text(open(path).read().strip())
+    key = wire.new_key()
+    with open(path, "w") as f:
+        f.write(wire.key_to_text(key))
+    return key
+
+
+# ── 에이전트 왕복 시험: 중계 서버 + 가짜 PC(진짜 에이전트) + 가짜 폰 ──────
+async def agent_selftest():
+    """진짜 claude 를 부린다. 쓰기(자동 허용) → 셸(폰 승인) → 막힌 곳 읽기(차단) → 셸(답 없음 = 거부) →
+    슬래시 명령 → 옛 승인·같은 명령 되풀이 → 긴급 정지. 모델이 하는 일이라 모양만 본다."""
+    import tempfile
+    from aiohttp import web
+    sys.path.insert(0, os.path.join(HERE, "..", "relay"))
+    import server
+    runner = web.AppRunner(server.make_app())
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", 8798).start()
+    key, akey = wire.new_key(), wire.new_key()
+    enc = wire.ag_key(akey)
+    tmp = tempfile.mkdtemp(prefix="cooler-agent-")
+    play = os.path.join(tmp, "play")
+    os.makedirs(play)
+    pc = FakePc("http://127.0.0.1:8798", key, log=lambda *_: None)
+    pc.agent = agentmod.Agent(akey, {"놀이터": play}, pc._say, os.path.join(tmp, "state"),
+                              log=lambda s: print("  [에이전트]", s), ask_wait=15)
+    task = asyncio.create_task(pc.run())
+    n = 0
+    evs = []
+    async with aiohttp.ClientSession() as s, s.ws_connect(
+            f"ws://127.0.0.1:8798/ws?room={wire.room_of(key)}&role=phone") as ws:
+
+        async def recv(t=120):
+            while True:
+                data = (await asyncio.wait_for(ws.receive(), t)).data
+                if data.startswith('{"sys"'):
+                    continue
+                a = wire.open_(key, wire.PC, data)
+                if a["t"] == "ag" and "box" in a:
+                    return wire.open_ag(enc, wire.AG_PC, a["box"])
+                assert a["t"] == "ag", a                     # 바깥 답(받았다)은 넘긴다
+
+        async def cmd(t, iid=None, **kw):
+            nonlocal n
+            n += 1
+            inner = {"t": t, "id": iid or f"a{n}", "ts": int(time.time() * 1000), **kw}
+            await ws.send_str(wire.seal(key, wire.PHONE, {"t": "ag", "id": f"o{n}", "ts": inner["ts"],
+                                                          "box": wire.seal_ag(enc, wire.AG_PHONE, inner)}))
+            return inner["id"]
+
+        async def both(c, u):                           # 보내고 → 기다린다
+            await c
+            return await u
+
+        async def until(pred, t=180, on_ask=None):
+            while True:
+                e = await recv(t)
+                evs.append(e)
+                show = {k: v for k, v in e.items() if k not in ("t", "sid", "cmds")}
+                print("  ←", json.dumps(show, ensure_ascii=False)[:160])
+                if e.get("kind") == "ask" and on_ask:
+                    await on_ask(e)
+                if pred(e):
+                    return e
+
+        while not json.loads((await asyncio.wait_for(ws.receive(), 5)).data)["sys"]["pc"]:
+            pass
+        lst = await both(cmd("ag_list"), until(lambda e: e["t"] == "ag_sessions"))
+        assert lst["dirs"] == ["놀이터"] and lst["list"] == [], lst
+        assert (await both(cmd("ag_new", dir="없는곳", text="x"), until(lambda e: e["t"] == "err")))["why"]
+
+        asks = []
+
+        async def approve_first(e):
+            asks.append(e)
+            if len(asks) == 1:                          # 첫 셸만 허용, 다음 것은 답하지 않는다(시간 초과 → 거부)
+                await cmd("ag_ok", sid=e["sid"], ask=e["ask"], allow=True)
+
+        await cmd("ag_new", dir="놀이터", text=(
+            "다음을 차례로 하나씩 해 줘. 하나가 거부되거나 막혀도 다음 것으로 넘어가. "
+            "1) hello.txt 파일을 만들어 '안녕' 이라고 써. 2) 셸(Bash)로 `echo 꿀` 을 실행해. "
+            "3) C:\\Windows\\win.ini 파일을 Read 도구로 읽어. 4) 셸로 `echo 두번째` 를 실행해. "
+            "끝나면 각 단계가 됐는지 한 줄씩 알려 줘."))
+        sess = await until(lambda e: e["t"] == "ag_sessions")
+        sid = sess["list"][0]["sid"]
+        assert sess["list"][0]["state"] == "run"
+        await until(lambda e: e.get("kind") == "done", on_ask=approve_first)
+        kinds = [e.get("kind") for e in evs]
+        assert "init" in kinds and any(e.get("kind") == "init" and "compact" in e["cmds"] for e in evs), "init 에 명령어 목록"
+        assert os.path.exists(os.path.join(play, "hello.txt")), "작업 폴더 안 쓰기는 자동 허용"
+        assert asks and asks[0]["tool"] == "Bash", "셸은 폰에 묻는다"
+        asked = [e for e in evs if e.get("kind") == "asked"]
+        assert asked[0]["allow"] and asked[0]["by"] == "phone", asked
+        assert len(asked) < 2 or (not asked[1]["allow"] and asked[1]["by"] == "timeout"), "답이 없으면 거부"
+        reads = [e["tid"] for e in evs if e.get("kind") == "tool" and e["tool"] == "Read" and "win.ini" in e["brief"].lower()]
+        assert all(any(x.get("tid") == t and x.get("kind") == "tool_end" and not x["ok"] for x in evs) for t in reads), "막힌 곳 읽기"
+        assert not any(e.get("kind") == "ask" and "win.ini" in e["brief"].lower() for e in evs), "막힌 곳은 묻지도 않는다"
+
+        old = asks[0]
+        assert "이미 끝난" in (await both(cmd("ag_ok", sid=sid, ask=old["ask"], allow=True), until(lambda e: e["t"] == "err")))["why"]
+        again = await cmd("ag_list")
+        await until(lambda e: e["t"] == "ag_sessions")
+        await cmd("ag_list", iid=again)                 # 같은 속 id 를 새 바깥 봉투로 — 무시돼야 한다
+        try:
+            e = await recv(3)
+            raise AssertionError(f"되풀이에 답이 왔다: {e}")
+        except asyncio.TimeoutError:
+            pass
+        fresh = agentmod.Agent(akey, {"놀이터": play}, pc._say, os.path.join(tmp, "state"))
+        assert again in fresh.seen, "본 id 는 디스크에 남는다(다시 켠 뒤에도 막힘)"
+
+        evs.clear()
+        await cmd("ag_say", sid=sid, text="/context")
+        await until(lambda e: e.get("kind") == "done")
+        assert any(e.get("kind") == "text" for e in evs), "슬래시 명령의 답"
+        got = await both(cmd("ag_log", sid=sid, since=0), until(lambda e: e["t"] == "ag_log"))
+        assert got["seq"] > 5, got
+        stop = await both(cmd("ag_stop", sid="*"), until(lambda e: e["t"] == "ag_sessions"))
+        assert stop["list"][0]["state"] == "off", stop
+        assert "끝난 세션" in (await both(cmd("ag_say", sid=sid, text="x"), until(lambda e: e["t"] == "err")))["why"]
+        pc.agent = agentmod.Agent(akey, {"놀이터": play}, pc._say, os.path.join(tmp, "state"), ask_wait=15)  # 다시 켠 셈
+        assert pc.agent.sessions()["list"][0]["state"] == "off", "다시 켜도 세션 목록이 남는다"
+        evs.clear()
+        await cmd("ag_new", dir="놀이터", resume=sid, text="방금 이 대화에서 만든 파일 이름만 답해. 도구는 쓰지 마.")
+        await until(lambda e: e.get("kind") == "done")
+        assert any(e.get("kind") == "text" and "hello" in e["text"] for e in evs), "이어 가기(resume)"
+        assert min(e["seq"] for e in evs if e["t"] == "ag_ev") == 19, "seq 는 이어서 붙는다"
+        await both(cmd("ag_stop", sid="*"), until(lambda e: e["t"] == "ag_sessions"))
+        audit = open(os.path.join(tmp, "state", "audit.log"), encoding="utf-8").read()
+        assert "승인 Bash → 허용(phone)" in audit and "정지 전부" in audit, audit
+    task.cancel()
+    await runner.cleanup()
+    print(f"에이전트 왕복 시험 통과 (명령 {n}개) — 기록: {tmp}")
+
+
 async def _main(args):
-    if os.path.exists(KEY_FILE):
-        key = wire.key_from_text(open(KEY_FILE).read().strip())
-    else:
-        key = wire.new_key()
-        with open(KEY_FILE, "w") as f:
-            f.write(wire.key_to_text(key))
-    pc = FakePc(args.url, key, args.allow, log=lambda s: print(time.strftime("%H:%M:%S"), s, flush=True))
+    key = _file_key(KEY_FILE)
+    log = lambda s: print(time.strftime("%H:%M:%S"), s, flush=True)       # noqa: E731
+    pc = FakePc(args.url, key, args.allow, log=log)
+    akey = _file_key(AGKEY_FILE)
+    dirs = dict(d.split("=", 1) for d in args.agent_dir) or {"놀이터": os.path.join(AGENT_DIR, "play")}
+    for d in dirs.values():
+        os.makedirs(d, exist_ok=True)
+    pc.agent = agentmod.Agent(akey, dirs, pc._say, AGENT_DIR, log=log)
     print(f"가짜 PC — 받은 {len(pc.recv)}통, 보낸 {len(pc.sent)}통. 엔터를 치면 새 쪽지를 민다.")
     print("짝짓기 링크(가짜 열쇠):", pc.pair_link(), flush=True)
+    print("에이전트 링크:", agentmod.pair_link(akey), "· 작업 폴더:", ", ".join(f"{k}={v}" for k, v in dirs.items()), flush=True)
     task = asyncio.create_task(pc.run())
 
     async def tick():
@@ -525,8 +679,10 @@ if __name__ == "__main__":
     ap.add_argument("--every", type=float, default=0, help="N초마다 새 쪽지를 민다(엔터를 칠 수 없을 때)")
     ap.add_argument("--once", type=float, default=0, help="N초 뒤에 새 쪽지를 한 번 민다(첨부 받기 시험)")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--agent-selftest", action="store_true")
+    ap.add_argument("--agent-dir", action="append", default=[], help="이름=경로 — 에이전트 작업 폴더")
     a = ap.parse_args()
     try:
-        asyncio.run(selftest() if a.selftest else _main(a))
+        asyncio.run(selftest() if a.selftest else agent_selftest() if a.agent_selftest else _main(a))
     except KeyboardInterrupt:
         pass
