@@ -160,8 +160,8 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
 @Composable
 private fun BodyButton(label: String, onClick: () -> Unit) {
     Text(
-        label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-        modifier = Modifier.background(Color(0x99000000), RoundedCornerShape(6.dp)).clickable(onClick = onClick).padding(horizontal = 9.dp, vertical = 6.dp).widthIn(min = 18.dp),      // −, + 한 글자도 누를 만한 너비로
+        label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+        modifier = Modifier.background(Color(0x99000000), RoundedCornerShape(6.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 2.dp).widthIn(min = 14.dp),      // −, + 한 글자도 누를 만한 너비로
     )
 }
 
@@ -178,7 +178,7 @@ internal fun localStickers(html: String): String = STICKER.replace(html) { "stic
 private fun HtmlBody(html: String, scale: Float) {
     val page = remember(html) {
         "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
-            "<style>html,body{margin:0!important;padding:0!important}#cool{padding:48px 14px 14px;word-break:break-word;font-size:15px}table{border-collapse:collapse}td,th{padding:2px 4px}img{max-width:100%;height:auto}</style></head><body><div id=\"cool\">" + localStickers(html) + "</div></body></html>"
+            "<style>html,body{margin:0!important;padding:0!important}#cool{padding:14px;word-break:break-word;font-size:15px}table{border-collapse:collapse}td,th{padding:2px 4px}img{max-width:100%;height:auto}</style></head><body><div id=\"cool\">" + localStickers(html) + "</div></body></html>"
     }
     androidx.compose.ui.viewinterop.AndroidView(
         modifier = Modifier.fillMaxWidth().clipToBounds(),      // 안 자르면 웹뷰가 제 자리 밖(제목 줄)까지 흰 바탕을 칠한다
@@ -245,11 +245,11 @@ private fun MessageBody(
         }
     }
     HorizontalDivider(color = line)
-    // 본문: 일반 글 또는 서식(HTML) 보기. 오른쪽 위에 반투명 버튼 셋 — 보기 바꾸기 · 글씨 작게 · 크게(마지막 상태가 남는다)
+    // 본문: 일반 글 또는 서식(HTML) 보기. 오른쪽 위에 본문 위로 떠 있는 반투명 버튼 셋(자리를 따로 비우지 않는다) — 보기 바꾸기 · 글씨 작게 · 크게(마지막 상태가 남는다)
     Box(Modifier.fillMaxWidth()) {
         if (html && page != null && page.isNotBlank()) HtmlBody(page, scale)
         else SelectionContainer {
-            Text(m.text, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp * scale, lineHeight = 23.sp * scale, modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 40.dp, bottom = 14.dp))
+            Text(m.text, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp * scale, lineHeight = 23.sp * scale, modifier = Modifier.fillMaxWidth().padding(14.dp))
         }
         Row(Modifier.align(Alignment.TopEnd).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             BodyButton(if (html) "HTML" else "PLAIN") { onHtml(!html) }      // 지금 보기 방식을 적는다 — 누르면 다른 쪽으로
