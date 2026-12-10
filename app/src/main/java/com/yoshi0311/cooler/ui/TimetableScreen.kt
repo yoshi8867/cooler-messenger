@@ -211,6 +211,9 @@ private fun WeekPicker(d: Timetable, onDismiss: () -> Unit, onPick: (Int) -> Uni
     }
 }
 
+private val NOW_CLASS = Color(0xFFFFE680)   // 지금 수업 중인 칸
+private val NOW_NEXT = Color(0xFFFFF4C2)    // 쉬는 시간·점심에 다음 수업 칸
+
 /**
  * 맨 윗줄은 「교시 · 월12/7 …」(날짜는 작게), 첫 칸은 1~7(8교시 수업이 있으면 8까지). 빈 시간은 바탕 그대로, 수업은 흰 칸.
  * 4교시와 5교시 사이에는 선 없는 얇은 빈 줄(점심), 오늘의 열에는 굵은 테두리
@@ -222,9 +225,17 @@ private fun TtGrid(monday: LocalDate?, at: Map<Pair<Int, Int>, List<Pair<Int, Tt
     val ink = MaterialTheme.colorScheme.onSurface
     val soft = MaterialTheme.colorScheme.onSurfaceVariant
     val strong = HeaderBlueDeep
-    val today = LocalDate.now()
+    // 30초마다 지금 시각을 다시 본다(날이 바뀌면 오늘 열도 따라 옮겨 간다)
+    val clock by androidx.compose.runtime.produceState(java.time.LocalDateTime.now()) {
+        while (true) { kotlinx.coroutines.delay(30_000); value = java.time.LocalDateTime.now() }
+    }
+    val today = clock.toLocalDate()
     val todayCol = (1..5).firstOrNull { monday?.plusDays(it - 1L) == today } ?: 0
     val last = maxOf(7, at.keys.maxOfOrNull { it.second } ?: 0)
+    // 지금 교시(수업 중) 또는 쉬는 시간·점심·조회 전이면 다가올 교시. 오늘 열이 없거나 마지막 교시가 끝났으면 0
+    val m = clock.hour * 60 + clock.minute
+    val nowP = if (todayCol == 0) 0 else times.take(last).indexOfFirst { m < it.second } + 1
+    val inClass = nowP > 0 && m >= times[nowP - 1].first
     val side = 30.dp
     val blank = MaterialTheme.colorScheme.surfaceVariant            // 빈 시간의 바탕(앱 바탕이 흰색이라 수업 칸과 가려 보이게)
     Column(
@@ -257,17 +268,21 @@ private fun TtGrid(monday: LocalDate?, at: Map<Pair<Int, Int>, List<Pair<Int, Tt
         for (p in 1..last) {
             if (p == bell.after + 1) Box(Modifier.fillMaxWidth().height(8.dp))          // 점심 — 열 사이 선이 없다(고른 교시 시각의 점심 자리)
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 46.dp)) {
-                Box(Modifier.width(side).fillMaxHeight().border(0.5.dp, line), contentAlignment = Alignment.Center) {
+                // 지금(또는 다음) 교시는 번호 칸을 파란 바탕 흰 글자로
+                val hot = p == nowP
+                Box(Modifier.width(side).fillMaxHeight().border(0.5.dp, line).background(if (hot) strong else Color.Transparent), contentAlignment = Alignment.Center) {
                     // 교시 번호 아래에 시작 시각(고른 교시 시각 묶음에서)
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("$p", fontSize = 13.sp, color = soft)
-                        times.getOrNull(p - 1)?.let { Text(hm(it.first), fontSize = 9.sp, lineHeight = 10.sp, color = soft) }
+                        Text("$p", fontSize = 13.sp, color = if (hot) Color.White else soft, fontWeight = if (hot) FontWeight.Bold else null)
+                        times.getOrNull(p - 1)?.let { Text(hm(it.first), fontSize = 9.sp, lineHeight = 10.sp, color = if (hot) Color.White else soft) }
                     }
                 }
                 for (day in 1..5) {
                     val here = at[day to p].orEmpty()
                     // 수업이 하나라도 있으면 흰 칸. 사라진 수업만 있는 칸은 빈 시간 바탕 그대로
-                    Box(Modifier.weight(1f).fillMaxHeight().border(0.5.dp, line).background(if (here.any { !it.second.gone }) Color.White else blank)) {
+                    // 오늘 열의 지금 교시 칸은 노랑 — 수업 중이면 진하게, 쉬는 시간·점심에 다음 교시면 옅게
+                    val fill = if (hot && day == todayCol) (if (inClass) NOW_CLASS else NOW_NEXT) else if (here.any { !it.second.gone }) Color.White else blank
+                    Box(Modifier.weight(1f).fillMaxHeight().border(0.5.dp, line).background(fill)) {
                         // 여럿 보기의 카드는 칸 위쪽부터 쌓는다(한 명 보기의 글자는 가운데)
                         Column(Modifier.align(if (many) Alignment.TopCenter else Alignment.Center).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             here.forEach { (i, c) ->
