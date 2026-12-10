@@ -3,6 +3,8 @@ package com.yoshi0311.cooler.ui
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +29,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
@@ -58,7 +63,7 @@ import com.yoshi0311.cooler.data.sizeLabel
 
 /** 메시지 읽기. 열면 읽음으로 바꾼다(폰 안에서만 — 쿨메신저에서는 그대로 안 읽음) */
 @Composable
-fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, onCompose: (mode: String, m: MessageEntity) -> Unit, onWrite: (Person) -> Unit, onHistory: (Person) -> Unit) {
+fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, onCompose: (mode: String, m: MessageEntity) -> Unit, onWrite: (Person) -> Unit, onHistory: (Person) -> Unit, onTimetable: (Person) -> Unit = {}) {
     var who by remember { mutableStateOf<Person?>(null) }
     val favorites by vm.orgFavorites.collectAsStateWithLifecycle()
     val flow = remember(box, key) { vm.message(box, key) }
@@ -67,6 +72,21 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
     val ctx = LocalContext.current
     val fetches by vm.fetches.collectAsStateWithLifecycle()
     var askFile by remember { mutableStateOf<Pair<Int, FileInfo>?>(null) }   // 이동통신망에서 받을지 묻는 중
+    // 서식(HTML) 보기를 켜 두었으면 원문을 받아 온다. 못 받으면 일반 글로 보이고 까닭을 적는다
+    val html by vm.bodyHtml.collectAsStateWithLifecycle()
+    val scale by vm.bodyScale.collectAsStateWithLifecycle()
+    var page by remember(box, key) { mutableStateOf<String?>(null) }
+    var note by remember(box, key) { mutableStateOf("") }
+    LaunchedEffect(box, key, html) {
+        if (!html || page != null) return@LaunchedEffect
+        note = "서식 원문을 받는 중…"
+        try {
+            page = vm.bodyHtmlOf(box, key)
+            note = if (page.isNullOrBlank()) "이 메시지에는 서식 원문이 없습니다." else ""
+        } catch (e: com.yoshi0311.cooler.data.net.RequestError) {
+            note = "서식 원문을 받지 못했습니다 — " + (e.message ?: "PC와 연결되어야 합니다")
+        }
+    }
 
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         HeaderBar {
@@ -78,7 +98,12 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
             )
         }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            m?.let { MessageBody(it, fetches, onFile = { i, f -> if (vm.tapFile(box, key, i, f.size)) askFile = i to f }) { who = vm.personOf(it.sender) } }
+            m?.let {
+                MessageBody(
+                    it, fetches, html, scale, page, note, onHtml = vm::setBodyHtml, onScale = vm::stepBodyScale,
+                    onFile = { i, f -> if (vm.tapFile(box, key, i, f.size)) askFile = i to f },
+                ) { who = vm.personOf(it.sender) }
+            }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceAround) {
@@ -128,12 +153,67 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
         )
     }
     who?.let { p ->
-        PersonSheet(p, p.id in favorites, vm.phoneOf(p), vm.directOf(p), vm.extOf(p), vm.dutyOf(p), onDismiss = { who = null }, onWrite = onWrite, onHistory = onHistory, onFavorite = { vm.toggleOrgFavorite(p.id) })
+        PersonSheet(p, p.id in favorites, vm.phoneOf(p), vm.directOf(p), vm.extOf(p), vm.dutyOf(p), onDismiss = { who = null }, onWrite = onWrite, onHistory = onHistory, onFavorite = { vm.toggleOrgFavorite(p.id) }, onTimetable = onTimetable)
     }
 }
 
 @Composable
-private fun MessageBody(m: MessageEntity, fetches: Map<String, Fetch>, onFile: (Int, FileInfo) -> Unit, onSender: () -> Unit) {
+private fun BodyButton(label: String, onClick: () -> Unit) {
+    Text(
+        label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+        modifier = Modifier.background(Color(0x99000000), RoundedCornerShape(6.dp)).clickable(onClick = onClick).padding(horizontal = 9.dp, vertical = 6.dp).widthIn(min = 18.dp),      // −, + 한 글자도 누를 만한 너비로
+    )
+}
+
+private val STICKER = Regex("""https?://sticker\.coolmessenger\.com/[^"'\s>]*?/([A-Za-z]+_\d+\.png)""")
+
+/**
+ * 쿨메신저 이모티콘·스티커는 원문에 `<img src="https://sticker.coolmessenger.com/<묶음>/image_pack/<묶음>_001.png">` 로 들어 있다.
+ * 바깥 그림은 불러오지 않으므로, 그 주소를 앱에 넣어 둔 같은 이름의 그림(assets/stickers/, tools/stickers.sh 로 받는다)으로 바꾼다
+ */
+internal fun localStickers(html: String): String = STICKER.replace(html) { "stickers/" + it.groupValues[1] }
+
+/** 서식 원문을 그대로 보여 준다. 스크립트·바깥 자원·파일 접근은 막고, 링크는 바깥 앱으로 연다. 넓은 표는 두 손가락으로 줄인다 */
+@Composable
+private fun HtmlBody(html: String, scale: Float) {
+    val page = remember(html) {
+        "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+            "<style>html,body{margin:0!important;padding:0!important}#cool{padding:48px 14px 14px;word-break:break-word;font-size:15px}table{border-collapse:collapse}td,th{padding:2px 4px}img{max-width:100%;height:auto}</style></head><body><div id=\"cool\">" + localStickers(html) + "</div></body></html>"
+    }
+    androidx.compose.ui.viewinterop.AndroidView(
+        modifier = Modifier.fillMaxWidth().clipToBounds(),      // 안 자르면 웹뷰가 제 자리 밖(제목 줄)까지 흰 바탕을 칠한다
+        factory = { ctx ->
+            android.webkit.WebView(ctx).apply {
+                setBackgroundColor(0)
+                settings.javaScriptEnabled = false
+                settings.blockNetworkLoads = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.setSupportZoom(true)
+                settings.builtInZoomControls = true
+                settings.displayZoomControls = false
+                webViewClient = object : android.webkit.WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean {
+                        val u = request.url
+                        if (u.scheme == "http" || u.scheme == "https") runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, u).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        return true
+                    }
+                }
+            }
+        },
+        update = { w ->
+            w.settings.textZoom = (scale * 100).toInt()
+            // 바탕 주소는 앱 자산 — 이모티콘 그림(stickers/…)만 여기서 읽힌다
+            if (w.tag != page) { w.tag = page; w.loadDataWithBaseURL("file:///android_asset/", page, "text/html", "utf-8", null) }
+        },
+    )
+}
+
+@Composable
+private fun MessageBody(
+    m: MessageEntity, fetches: Map<String, Fetch>, html: Boolean, scale: Float, page: String?, note: String,
+    onHtml: (Boolean) -> Unit, onScale: (Boolean) -> Unit, onFile: (Int, FileInfo) -> Unit, onSender: () -> Unit,
+) {
     val sent = m.box == MessageSync.SENT
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     val line = MaterialTheme.colorScheme.outline
@@ -164,9 +244,19 @@ private fun MessageBody(m: MessageEntity, fetches: Map<String, Fetch>, onFile: (
         }
     }
     HorizontalDivider(color = line)
-    SelectionContainer {
-        Text(m.text, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, lineHeight = 23.sp, modifier = Modifier.fillMaxWidth().padding(14.dp))
+    // 본문: 일반 글 또는 서식(HTML) 보기. 오른쪽 위에 반투명 버튼 셋 — 보기 바꾸기 · 글씨 작게 · 크게(마지막 상태가 남는다)
+    Box(Modifier.fillMaxWidth()) {
+        if (html && page != null && page.isNotBlank()) HtmlBody(page, scale)
+        else SelectionContainer {
+            Text(m.text, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp * scale, lineHeight = 23.sp * scale, modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 40.dp, bottom = 14.dp))
+        }
+        Row(Modifier.align(Alignment.TopEnd).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            BodyButton(if (html) "HTML" else "PLAIN") { onHtml(!html) }      // 지금 보기 방식을 적는다 — 누르면 다른 쪽으로
+            BodyButton("−") { onScale(false) }
+            BodyButton("+") { onScale(true) }
+        }
     }
+    if (html && note.isNotEmpty()) Text(note, color = sub, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
     if (m.cut) {
         Text("(너무 길어 잘렸습니다 — PC에서 확인)", color = sub, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
     }

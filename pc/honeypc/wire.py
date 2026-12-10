@@ -10,6 +10,7 @@
   알맹이      : UTF-8 JSON. 폰→PC 명령에는 "id"(한 번만 쓰는 번호)와 "ts"(밀리초 시각)가 든다.
 """
 import base64
+import difflib
 import hashlib
 import json
 import os
@@ -63,11 +64,43 @@ def open_(key, sender, frame):
 ORG_ST = {"로그오프": "0", "온라인": "1", "부재중": "2"}      # 그 밖(모름)은 "?"
 
 
-def org_reply(groups, ver):
+def _org_patch(old, bare, groups):
+    """옛 뼈대 → 새 뼈대로 가는 고침. 묶음마다 하나: 옛 번호(그대로) · {"i":옛 번호,"ops":[[자리,지울 수,[넣을 사람…]]…]}
+    (ops 는 뒤에서부터 — 적힌 차례대로 하면 된다) · 새 묶음 통째. 길이 겹쳐 묶음을 못 가리면 None."""
+    where = {g[1]: i for i, g in enumerate(old)}
+    if len(where) != len(old) or len({g[1] for g in bare}) != len(bare):
+        return None
+    out = []
+    for g, b in zip(groups, bare):
+        i = where.get(b[1])
+        if i is None or old[i][0] != b[0]:
+            out.append(g)
+        elif old[i][2] == b[2]:
+            out.append(i)
+        else:
+            was, now = [tuple(p) for p in old[i][2]], [tuple(p) for p in b[2]]
+            ops = [[a1, a2 - a1, g["people"][b1:b2]]
+                   for tag, a1, a2, b1, b2 in reversed(difflib.SequenceMatcher(None, was, now, autojunk=False).get_opcodes()) if tag != "equal"]
+            out.append({"i": i, "ops": ops})
+    return out
+
+
+def org_reply(groups, ver, memo=None, patch=False):
     """조직도 답. 폰이 가진 뼈대(이름·직책·내선·묶음)의 표 `ver` 가 지금 것과 같으면 상태만 보낸다:
-    "st" = 사람마다 한 글자(ORG_ST), groups 를 앞에서부터 훑은 차례. 다르거나 `ver` 가 없으면 전부."""
+    "st" = 사람마다 한 글자(ORG_ST), groups 를 앞에서부터 훑은 차례.
+    다르면, 폰이 고침을 안다고 했고(`patch`) 그 `ver` 의 뼈대를 `memo` 에 갖고 있을 때 바뀐 데만("patch" + "st"). 그 밖에는 전부."""
     bare = [[g["dept"], g["path"], [[p[k] for k in ("name", "role", "tail", "ext")] for p in g["people"]]] for g in groups]
     now = hashlib.sha256(json.dumps(bare, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+    old = None
+    if memo is not None:
+        old = memo.get(ver)
+        memo[now] = bare
+        while len(memo) > 8:                    # 폰은 많아야 넷 — 저마다 다른 옛것을 갖고 있어도 넉넉하다
+            del memo[next(k for k in memo if k != now)]
+    st = "".join(ORG_ST.get(p["st"], "?") for g in groups for p in g["people"])
     if ver == now:
-        return {"t": "org", "ver": now, "st": "".join(ORG_ST.get(p["st"], "?") for g in groups for p in g["people"])}
+        return {"t": "org", "ver": now, "st": st}
+    fix = _org_patch(old, bare, groups) if patch and old else None
+    if fix is not None and len(json.dumps(fix, ensure_ascii=False)) < len(json.dumps(groups, ensure_ascii=False)):
+        return {"t": "org", "ver": now, "patch": fix, "st": st}
     return {"t": "org", "ver": now, "groups": groups}

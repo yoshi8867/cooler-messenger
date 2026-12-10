@@ -109,7 +109,9 @@ def _shown(hwnd):
 
 
 def _org_tree_hwnd(main_hwnd):
-    """조직도 트리(SysTreeView32) hwnd. 보이는 것 중 뿌리가 학교명이고 항목이 가장 많은 것."""
+    """조직도 트리(SysTreeView32) hwnd. '보임'인 것 중 항목이 가장 많은 것.
+    쿨메신저는 같은 자리에 트리 셋을 겹쳐 둔다 — 부서별(이것만 '보임') · 온라인/오프라인으로만 나눈 것 · 빈 것.
+    항목 수만 보고 고르면 안 된다: 부서별 트리가 검색으로 걸러져 있으면 온라인/오프라인 트리가 더 커서 그쪽을 집는다(2026-12-10에 겪음)."""
     best = [0, 0]   # [hwnd, count]
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -193,6 +195,36 @@ def is_online(img):
 def is_present(img):
     """자리에 있음(온라인). 부재중·로그오프는 제외."""
     return img in ONLINE_ICONS
+
+
+def _search_edit():
+    """조직도 위 검색 칸(Edit) hwnd 들 — 트리와 같은 부모 아래의 '보임'인 Edit."""
+    main_hwnd, _ = _find_coolmessenger()
+    parent = user32.GetParent(_org_tree_hwnd(main_hwnd))
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def on_child(hwnd, _):
+        buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, buf, 64)
+        if buf.value == "Edit" and _shown(hwnd) and user32.GetParent(hwnd) == parent:
+            found.append(hwnd)
+        return True
+
+    user32.EnumChildWindows(main_hwnd, on_child, 0)
+    return found
+
+
+def search_text():
+    """조직도 위 검색 칸에 적혀 있는 글자(없으면 ''). 검색 중이면 트리에는 걸러진 사람만 남는다.
+    쿨메신저 창이 트레이에 숨어 있어도 마지막 검색어는 남아 있다."""
+    for hwnd in _search_edit():
+        n = user32.SendMessageW(hwnd, 0x000E, 0, 0)                 # WM_GETTEXTLENGTH
+        text = ctypes.create_unicode_buffer(n + 2)
+        user32.SendMessageW(hwnd, 0x000D, n + 1, ctypes.addressof(text))              # WM_GETTEXT
+        if text.value.strip():
+            return text.value.strip()
+    return ""
 
 
 def read_org():

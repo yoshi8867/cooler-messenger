@@ -147,6 +147,16 @@ class ContactStore @Inject constructor(@ApplicationContext private val ctx: Cont
     /** 내선 앞에 붙여 직통번호를 만드는 번호(학교 공통). 예: 02-799- */
     val prefix: StateFlow<String> = _prefix
 
+    private val _ttNames = MutableStateFlow(runCatching { JSONObject(p.getString(TT_NAMES, "{}")!!) }.getOrDefault(JSONObject()).let { o -> o.keys().asSequence().associateWith { o.optString(it) } })
+    /** 시간표의 동명이인 고르기: [Person.id] → 컴시간에 적힌 이름(「홍길동(수학)」). 한 번 고르면 여기 남는다 */
+    val ttNames: StateFlow<Map<String, String>> = _ttNames
+
+    /** name 이 null 이면 고른 것을 지운다(다음에 다시 묻는다) */
+    fun setTtName(id: String, name: String?) {
+        _ttNames.value = if (name == null) _ttNames.value - id else _ttNames.value + (id to name)
+        p.edit().putString(TT_NAMES, JSONObject(_ttNames.value).toString()).apply()
+    }
+
     fun setPrefix(text: String) {
         _prefix.value = text
         p.edit().putString(PREFIX, text).apply()
@@ -189,5 +199,5 @@ class ContactStore @Inject constructor(@ApplicationContext private val ctx: Cont
         runCatching { file.writeText(o.toString()) }
     }
 
-    private companion object { const val PREFIX = "ext_prefix" }
+    private companion object { const val PREFIX = "ext_prefix"; const val TT_NAMES = "tt_names" }
 }

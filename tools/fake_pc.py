@@ -73,6 +73,7 @@ ORG = [  # (dept, 윗폴더들, [(이름, 담당, 내선, 상태)])
                   ("남기범", "주무관(시설)", "", "로그오프")]),
 ]
 PEOPLE = [(n, r, d) for d, _, ps in ORG for n, r, _, _ in ps]
+TT_WEEKS = ["2026-11-30", "2026-12-07", "2026-12-14"]
 TITLES = ["2학기 2차 지필평가 감독표 안내", "교직원 회의 자료", "생활기록부 점검 일정", "방과후 수강 신청 결과",
           "정보 교과 협의회", "급식 수요 조사", "연수 이수 현황 제출 요청", "시간표 변경 알림", "학부모 상담 주간 운영",
           "교실 난방 점검", "수행평가 계획서 제출", "동아리 발표회 리허설", "PC실 사용 예약", "출장 복명서 양식"]
@@ -156,6 +157,7 @@ class FakePc:
     def __init__(self, url, key, allow=(), log=print):
         self.url, self.key, self.allow, self.log = url.rstrip("/"), key, set(allow), log
         self.recv, self.sent = make_boxes()
+        self.org_memo = {}
         self.ws = None
         self.seen = collections.OrderedDict()
 
@@ -258,7 +260,7 @@ class FakePc:
         return await self._batches(str(req["id"]), box, [m for m in src if before <= 0 or m["key"] < before][-n:])
 
     async def _do_org(self, req):
-        return wire.org_reply(org_groups(), req.get("ver"))
+        return wire.org_reply(org_groups(), req.get("ver"), self.org_memo, bool(req.get("patch")))
 
     def _pick(self, name, dept, by_name_only=False):
         """받는 사람 가리기 — 진짜 PC 가 내는 실패(잠금·없는 사람·동명이인)를 흉내 낸다."""
@@ -305,6 +307,65 @@ class FakePc:
         if len(data) > FILE_MAX:
             raise ValueError("50MB가 넘는 파일은 보낼 수 없습니다.")
         return f["name"], data
+
+    async def _do_tt(self, req):
+        """지어낸 시간표: 이름마다 늘 같은 표, 주마다 한두 칸이 바뀐다"""
+        names = req.get("names") or [req.get("name") or ""]
+        w = 1 if req.get("week") is None else max(0, min(int(req["week"]), len(TT_WEEKS) - 1))
+        who = []
+        for ask in names:
+            # 「김민수」는 조직도에 둘 → 컴시간에는 「김민수(학적)」「김민수(생활)」로 적혀 있는 셈 친다. 교장·교감은 시간표가 없다
+            for name in ([ask + "(학적)", ask + "(생활)"] if ask == "김민수" else [ask]):
+                if name.split("(")[0] not in {n for n, r, _ in PEOPLE if r not in ("교장", "교감")}:
+                    continue
+                rnd = random.Random(name)
+                base = [[d, p, rnd.randint(1, 3), rnd.randint(1, 10), rnd.choice(["정보", "국어A", "수학2", "통사C"])] for d in range(1, 6) for p in range(1, 8) if rnd.random() < 0.45]
+                rnd = random.Random(f"{name}{w}")
+                gone = rnd.sample(base, min(2, len(base))) if w else []
+                cells = [c + [0] for c in base if c not in gone] + [[g[0] % 5 + 1, 7, g[2], g[3], g[4], 1] for g in gone[:1]]
+                who.append({"ask": ask, "name": name, "cells": cells, "gone": gone})
+        return {"t": "tt", "week": w, "now": 1, "weeks": TT_WEEKS, "saved": "2026/12/10 07:38", "who": who}
+
+    async def _do_tt_all(self, req):
+        """`tt` 와 같은 지어낸 시간표를 통째로(기본 + 주마다 다른 칸). 폰이 가진 지문과 같은 조각은 빼고 준다"""
+        import hashlib
+        subjects = ["", "정보", "국어A", "수학2", "통사C"]
+        names = [""]
+        for n, r, _ in PEOPLE:
+            if r not in ("교장", "교감"):
+                names += [n + "(학적)", n + "(생활)"] if n == "김민수" else [n]
+        names = list(dict.fromkeys(names))
+        val = lambda c: subjects.index(c[4]) * 1000 + c[2] * 100 + c[3]
+        cells, weeks = [[]], [{"full": 0, "c": []} for _ in TT_WEEKS]
+        for t, name in enumerate(names[1:], 1):
+            rnd = random.Random(name)
+            base = [[d, p, rnd.randint(1, 3), rnd.randint(1, 10), rnd.choice(subjects[1:])] for d in range(1, 6) for p in range(1, 8) if rnd.random() < 0.45]
+            cells.append([y for c in base for y in (c[0] + 7 * c[1], val(c))])
+            for w in range(1, len(TT_WEEKS)):
+                gone = random.Random(f"{name}{w}").sample(base, min(2, len(base)))
+                for g in gone:
+                    weeks[w]["c"] += [t, g[0] + 7 * g[1], 0]
+                for g in gone[:1]:
+                    weeks[w]["c"] += [t, g[0] % 5 + 1 + 7 * 7, val(g)]
+        base = {"names": names, "subjects": subjects, "cells": cells}
+        h = lambda x: hashlib.sha256(json.dumps(x, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
+        hb, hw, have = h(base), [h(w) for w in weeks], req.get("hw") if isinstance(req.get("hw"), list) else []
+        out = {"t": "tt_all", "mondays": TT_WEEKS, "hb": hb, "hw": hw, "saved": "2026/12/10 07:38",
+               "weeks": {str(i): w for i, w in enumerate(weeks) if i >= len(have) or have[i] != hw[i]}}
+        if req.get("hb") != hb:
+            out["base"] = base
+        return out
+
+    async def _do_body(self, req):
+        """지어낸 서식 원문: 본문에 색·굵기를 입히고 표 하나를 붙인다"""
+        src = self.sent if req.get("box") == "sent" else self.recv
+        m = next((x for x in src if x["key"] == int(req["key"])), None)
+        if m is None:
+            raise ValueError("없는 쪽지입니다.")
+        html = "".join(f'<div style="line-height:1.35">{l or "<br>"}</div>' for l in m["text"].split("\n")) + \
+            '<div><b><font color="#c00000">표 시험</font></b></div><table border="1"><tr><th>교시</th><th>월</th><th>화</th></tr><tr><td>1</td><td>정보</td><td>수학</td></tr></table>'
+        off = int(req.get("off") or 0)
+        return {"t": "body", "off": off, "html": html[off:off + 300], "end": off + 300 >= len(html)}
 
     async def _do_file_info(self, req):
         name, data = self._file(req)
@@ -384,6 +445,15 @@ async def selftest():
         assert "groups" not in st and st["ver"] == full["ver"], "뼈대가 같으면 상태만"
         assert len(st["st"]) == sum(len(g["people"]) for g in full["groups"]) and set(st["st"]) <= set("012?")
         assert "groups" in (await ask("org", ver="옛것"))[0], "표가 다르면 전부"
+        body = "".join([(await ask("body", box="recv", key=keys[-1], off=o))[0]["html"] for o in (0, 300)])
+        assert "<table" in body and (await ask("body", box="recv", key=keys[-1], off=600))[0]["end"], "서식 원문은 나눠 온다"
+        tt = (await ask("tt", names=["박서연", "김민수", "없는사람"]))[0]
+        assert tt["t"] == "tt" and tt["week"] == tt["now"] == 1 and len(tt["who"][0]["cells"][0]) == 6, tt
+        book = (await ask("tt_all"))[0]
+        assert "base" in book and len(book["weeks"]) == len(book["hw"]) == len(book["mondays"]), "처음에는 전부 온다"
+        again = (await ask("tt_all", hb=book["hb"], hw=book["hw"][:-1] + ["x"]))[0]
+        assert "base" not in again and list(again["weeks"]) == [str(len(book["hw"]) - 1)], "가진 것은 빼고 다른 주만 온다"
+        assert [g["ask"] for g in tt["who"]] == ["박서연", "김민수", "김민수"], "동명이인은 둘 다, 없는 이름은 빠진다"
         ok = (await ask("send", to="테스트장기호", dept="정보", title="가" * 40, body="본문"))[0]
         assert ok["t"] == "sent" and len(ok["title"]) == 30, ok
         assert "발송 잠금" in (await ask("send", to="박서연", title="t", body="b"))[0]["why"]

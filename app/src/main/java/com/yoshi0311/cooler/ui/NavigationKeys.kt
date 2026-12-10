@@ -12,3 +12,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object Compose : NavKey
 /** 쓰기 화면에서 받는 사람 고르기 */
 @Serializable data object PickPerson : NavKey
+/** 주간 시간표(사람들은 AppViewModel.ttPeople) */
+@Serializable data object TimetableView : NavKey
+/** 시간표 화면에서 사람 고르기 */
+@Serializable data object PickTimetable : NavKey

@@ -82,6 +82,16 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
         return PendingIntent.getActivity(ctx, (key ?: 0L).toInt(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
+    /** 그 메시지를 앱에서 읽었다 → 알림 서랍에 남은 그 알림을 치운다 */
+    fun dismiss(key: Long) { runCatching { nm.cancel(key.toInt()) } }
+
+    /** PC 가 받은 때(`2026/12/10 08:22:29 …`)보다 한참 뒤에 폰에 왔으면 「N분 늦게 받음」 — 늦는 까닭이 전달인지 알림인지 가리려고 */
+    private fun late(at: String): String? {
+        val t = runCatching { java.time.LocalDateTime.parse(at.take(19), java.time.format.DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss")) }.getOrNull() ?: return null
+        val sec = java.time.Duration.between(t, java.time.LocalDateTime.now()).seconds
+        return if (sec in 90..86_400) (if (sec < 3600) "${sec / 60}분" else "${sec / 3600}시간") + " 늦게 받음" else null
+    }
+
     /** 알림 권한이 없으면 조용히 아무 일도 없다 */
     private fun post(list: List<MessageEntity>) {
         if (list.size > MANY) {      // 오래 끊겼다 붙으면 한꺼번에 온다 — 하나로 묶는다
@@ -89,18 +99,18 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
         } else list.forEach { m ->
             // 굵은 줄은 「보낸사람 · 제목」, 그 아래는 본문 — 접히면 첫 줄만, 펼치면 여러 줄
             val who = nameOf(m.sender).ifEmpty { "새 메시지" }
-            if (!_showTitle.value) notify(m.key.toInt(), who, "새 메시지가 왔습니다", null, m.key)
+            if (!_showTitle.value) notify(m.key.toInt(), who, "새 메시지가 왔습니다", null, m.key, late(m.at))
             else {
                 val body = m.text.trim().take(BODY_MAX)
-                notify(m.key.toInt(), listOf(who, m.title.trim()).filter { it.isNotEmpty() }.joinToString(" · "), body.replace(Regex("\\s+"), " "), body, m.key)
+                notify(m.key.toInt(), listOf(who, m.title.trim()).filter { it.isNotEmpty() }.joinToString(" · "), body.replace(Regex("\\s+"), " "), body, m.key, late(m.at))
             }
         }
     }
 
-    private fun notify(id: Int, title: String, text: String, big: String?, key: Long?) {
+    private fun notify(id: Int, title: String, text: String, big: String?, key: Long?, sub: String? = null) {
         val n = NotificationCompat.Builder(ctx, CH_MSG)
             .setSmallIcon(R.drawable.ic_notify).setContentTitle(title).setContentText(text)
-            .setContentIntent(open(key)).setAutoCancel(true)
+            .setContentIntent(open(key)).setAutoCancel(true).setSubText(sub)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .apply { if (!big.isNullOrEmpty()) setStyle(NotificationCompat.BigTextStyle().bigText(big)) }
             .build()

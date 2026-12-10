@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """봉투 규약 기준값. 폰 앱(코틀린 WireTest)과 같은 값을 쓴다 — 한쪽만 바꾸면 서로 못 읽는다."""
+import json
 import os
 import sys
 
@@ -47,3 +48,60 @@ assert wire.org_reply(G, a["ver"]) == {"t": "org", "ver": a["ver"], "st": "0?2"}
 G[1]["people"][0]["ext"] = "9"                             # 내선이 바뀜 → 전부
 assert "groups" in wire.org_reply(G, a["ver"]) and wire.org_reply(G, a["ver"])["ver"] != a["ver"]
 
+
+# 조직도: 폰이 고침을 안다고 하면(patch) 바뀐 데만 — 사람 하나 추가·삭제·글자 바뀜, 묶음 추가·삭제·자리 바뀜
+import copy
+
+
+def applied(old, fix):                                  # 폰이 하는 일 그대로
+    out = []
+    for f in fix:
+        if isinstance(f, int):
+            out.append(copy.deepcopy(old[f]))
+        elif "ops" in f:
+            g = copy.deepcopy(old[f["i"]])
+            for at, n, people in f["ops"]:
+                g["people"][at:at + n] = people
+            out.append(g)
+        else:
+            out.append(f)
+    return out
+
+
+def P(n, st="온라인"):
+    return {"name": n, "role": "r", "tail": "", "ext": "", "st": st}
+
+
+memo = {}
+A = [{"dept": d, "path": "학교 › " + d, "people": [P(d + str(i)) for i in range(12)]} for d in "가나다라"]
+va = wire.org_reply(A, None, memo, True)
+assert "groups" in va
+B = copy.deepcopy(A)
+B[1]["people"].insert(3, P("새사람", "부재중"))           # 한 명 추가
+B[2]["people"][5]["tail"] = "출장"                       # 상태 글 바뀜
+del B[3]["people"][0], B[3]["people"][-1]               # 두 명 빠짐
+B.insert(1, {"dept": "마", "path": "학교 › 마", "people": [P("마0")]})     # 새 묶음
+vb = wire.org_reply(B, va["ver"], memo, True)
+assert "groups" not in vb and vb["patch"][0] == 0 and len(vb["st"]) == sum(len(g["people"]) for g in B)
+got = applied(A, vb["patch"])
+strip = lambda gs: [[g["dept"], g["path"], [[p[k] for k in ("name", "role", "tail", "ext")] for p in g["people"]]] for g in gs]
+assert strip(got) == strip(B), "고친 것이 새 뼈대와 같다"
+assert len(json.dumps(vb["patch"], ensure_ascii=False)) < len(json.dumps(B, ensure_ascii=False)) // 4
+assert "groups" in wire.org_reply(B, va["ver"], memo, False), "고침을 모르는 옛 폰에는 전부"
+assert "groups" in wire.org_reply(B, "모르는표", memo, True), "기억에 없는 표면 전부"
+assert "groups" in wire.org_reply(B, va["ver"], None, True)
+C = [B[4], B[0]]                                        # 묶음이 빠지고 자리가 바뀜
+vc = wire.org_reply(C, vb["ver"], memo, True)
+assert vc["patch"] == [4, 0]
+print("조직도 고침 통과")
+
+# 이모티콘: 일반 글에는 없고 서식 원문에만 있는 그림을 글에 표시로 적는다
+import base64, zlib
+from honeypc import db
+IMG = '<img src="https://sticker.coolmessenger.com/stickerQ/image_pack/stickerQ_001.png">'
+comp = lambda h: "{COMP}" + base64.b64encode(zlib.compress(h.encode("utf-16-le"))).decode()
+assert db.with_stickers("", comp("<div>" + IMG + IMG.replace("stickerQ", "emoticonA") + "</div>")) == "(이모티콘 2개)"
+assert db.with_stickers("안녕하세요 " + chr(13) + chr(10), comp("<div>안녕하세요" + IMG + "</div>")) == "안녕하세요" + chr(10) * 2 + "(이모티콘)"
+assert db.with_stickers("글만", comp("<b>글만</b>")) == "글만" and db.with_stickers("글만", None) == "글만" and db.with_stickers(None, "") == ""
+assert db.with_stickers("x", "{COMP}깨진것") == "x"
+print("이모티콘 표시 통과")

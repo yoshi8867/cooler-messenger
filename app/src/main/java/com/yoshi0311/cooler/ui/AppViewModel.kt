@@ -31,6 +31,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -79,6 +80,8 @@ class AppViewModel @Inject constructor(
     private val contacts: ContactStore,
     private val fetcher: FileFetcher,
     private val rag: Rag,
+    private val body: com.yoshi0311.cooler.data.net.BodyStore,
+    private val tt: com.yoshi0311.cooler.data.net.TimetableStore,
 ) : ViewModel() {
     val state: StateFlow<ConnState> = conn.state
     val serverUrl: StateFlow<String?> = pair.url
@@ -125,6 +128,19 @@ class AppViewModel @Inject constructor(
         notifier.appVisible = true
         conn.connect()
         notifier.startIfWanted()
+        // 화면을 꺼 둔 사이 연결이 소리 없이 죽어 있을 수 있다(핑으로 알아채려면 1분쯤 걸린다) → 열자마자 물어보고, 답이 없으면 바로 다시 붙는다
+        viewModelScope.launch {
+            when (conn.state.value) {
+                ConnState.Retrying -> conn.reconnect()
+                ConnState.Ready -> if (runCatching { kotlinx.coroutines.withTimeout(5_000) { sync.hello() } }.exceptionOrNull() is kotlinx.coroutines.TimeoutCancellationException) conn.reconnect()
+                else -> {}
+            }
+        }
+        // 시간표: 넣어 둔 것을 미리 열어 두고, 붙으면 조용히 달라진 것만 받는다 — 시간표 화면이 열리자마자 차 있게
+        viewModelScope.launch {
+            tt.open()
+            runCatching { kotlinx.coroutines.withTimeout(20_000) { conn.state.first { it == ConnState.Ready } }; tt.refresh() }
+        }
     }
 
     /** 알림(연결 유지)을 켰으면 화면을 떠나도 끊지 않는다 */
@@ -249,6 +265,23 @@ class AppViewModel @Inject constructor(
         }
         return false
     }
+
+    /** 읽기 화면: 서식(HTML) 보기를 켰는가, 글씨 배율 */
+    val bodyHtml = body.html
+    val bodyScale = body.scale
+    fun setBodyHtml(on: Boolean) = body.setHtml(on)
+    fun stepBodyScale(up: Boolean) = body.step(up)
+    suspend fun bodyHtmlOf(box: String, key: Long): String = body.load(box, key)
+
+    /** 폰에 넣어 둔 시간표(전원 · 전 주). 화면은 이것으로 바로 그린다 */
+    val ttBook = tt.book
+    /** 시간표를 PC 에 물어 달라진 것만 받는다. 실패는 [RequestError] — 넣어 둔 것은 남는다 */
+    suspend fun refreshTimetable() = tt.refresh()
+
+    /** 시간표 화면에 올린 사람들 */
+    val ttPeople = MutableStateFlow<List<Person>>(emptyList())
+    val ttNames = contacts.ttNames
+    fun setTtName(id: String, name: String?) = contacts.setTtName(id, name)
 
     /** 조직도 새로 받기. quiet 는 화면이 알아서 부르는 것(10분마다) — 돌림 표시도 실패 안내도 없다 */
     fun refreshOrg(quiet: Boolean) {
@@ -382,6 +415,9 @@ class AppViewModel @Inject constructor(
     }
 
     fun message(box: String, key: Long): Flow<MessageEntity?> = dao.one(box, key)
-    fun markRead(box: String, key: Long) { viewModelScope.launch { dao.markRead(box, key) } }
+    fun markRead(box: String, key: Long) {
+        if (box == MessageSync.RECV) notifier.dismiss(key)
+        viewModelScope.launch { dao.markRead(box, key) }
+    }
     fun toggleStar(box: String, key: Long) { viewModelScope.launch { dao.toggleStar(box, key) } }
 }

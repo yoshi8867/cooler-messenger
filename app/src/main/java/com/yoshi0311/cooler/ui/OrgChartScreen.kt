@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -102,6 +103,7 @@ fun OrgChartScreen(
     onWrite: (Person) -> Unit, onHistory: (Person) -> Unit,
     onPick: ((List<Person>) -> Unit)? = null, picked: List<Person> = emptyList(), onClose: () -> Unit = {},
     onWriteMany: (List<Person>) -> Unit = {},
+    onTimetable: (List<Person>) -> Unit = {}, pickTitle: String = "받는사람 고르기",
 ) {
     val groups by vm.orgGroups.collectAsStateWithLifecycle()
     val collapsed by vm.orgCollapsed.collectAsStateWithLifecycle()
@@ -157,12 +159,12 @@ fun OrgChartScreen(
     var clears by remember { mutableIntStateOf(0) }
     LaunchedEffect(clears) { if (clears > 0) { listState.scrollToItem(0); if (keep) vm.orgScroll = 0 to 0 } }
 
-    Column(Modifier.fillMaxSize().keyboardPadding()) {
+    // 고르기 화면에는 아래 메뉴 띠가 없다 — 시스템 내비게이션 바만큼 올리지 않으면 검색 줄이 그 밑에 깔린다
+    Column(Modifier.fillMaxSize().navigationBarsPadding().keyboardPadding()) {
         HeaderBar {
             if (onPick != null) {
                 Ic(R.drawable.ic_close, Color.White, Modifier.clickable(onClick = onClose).padding(10.dp), desc = "닫기")
-                HeaderTitle("받는사람 고르기", Modifier.weight(1f))
-                HeaderButton("완료 (${chosen.size})") { onPick(chosen) }
+                HeaderTitle(pickTitle, Modifier.weight(1f))      // 「완료」는 아래 검색 줄 오른쪽에 — 한 손 엄지가 닿는 곳
             } else if (selecting) {
                 Ic(R.drawable.ic_close, Color.White, Modifier.clickable(onClick = stopSelecting).padding(10.dp), desc = "고르기 끝내기")
                 HeaderTitle("${chosen.size}명 선택", Modifier.weight(1f))
@@ -172,7 +174,7 @@ fun OrgChartScreen(
             }
         }
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refreshOrg(quiet = false) }, modifier = Modifier.weight(1f).fillMaxWidth()) {
-            // 고르는 중에는 떠 있는 「메시지 쓰기」가 마지막 줄을 가리지 않게 아래를 비운다
+            // 고르는 중에는 떠 있는 버튼이 마지막 줄을 가리지 않게 아래를 비운다
             LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = if (selecting) 72.dp else 0.dp)) {
                 if (shown.isEmpty()) {
                     item(key = "empty") {
@@ -215,29 +217,29 @@ fun OrgChartScreen(
                 }
             }
             // 여러 명 고르는 중: 검색 줄 바로 위 오른쪽에 떠 있는 버튼
-            if (selecting) Row(
-                Modifier.align(Alignment.BottomEnd).padding(14.dp).shadow(6.dp, RoundedCornerShape(50)).background(HeaderBlueDeep, RoundedCornerShape(50))
-                    .clickable { val list = chosen; stopSelecting(); onWriteMany(list) }.padding(horizontal = 18.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Ic(R.drawable.ic_edit, Color.White, size = 20.dp)
-                Text("  메시지 쓰기", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            if (selecting) Row(Modifier.align(Alignment.BottomEnd).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // 둘 이상 골랐으면 함께 보는 시간표(같이 빈 시간 찾기)
+                if (chosen.size >= 2) FloatButton(R.drawable.ic_timetable, "시간표") { val list = chosen; stopSelecting(); onTimetable(list) }
+                FloatButton(R.drawable.ic_mail, "메시지") { val list = chosen; stopSelecting(); onWriteMany(list) }
             }
         }
-        OrgSearchBar(text, onText = { if (it.isEmpty() && text.isNotEmpty()) clears++; text = it })
+        OrgSearchBar(text, onText = { if (it.isEmpty() && text.isNotEmpty()) clears++; text = it }, done = if (onPick == null) null else "완료 (${chosen.size})", onDone = { onPick?.invoke(chosen) })
     }
 
     sheet?.let { p ->
-        PersonSheet(p, p.id in favorites, vm.phoneOf(p), vm.directOf(p), vm.extOf(p), vm.dutyOf(p), onDismiss = { sheet = null }, onWrite = onWrite, onHistory = onHistory, onFavorite = { vm.toggleOrgFavorite(p.id) })
+        PersonSheet(p, p.id in favorites, vm.phoneOf(p), vm.directOf(p), vm.extOf(p), vm.dutyOf(p), onDismiss = { sheet = null }, onWrite = onWrite, onHistory = onHistory, onFavorite = { vm.toggleOrgFavorite(p.id) }, onTimetable = { onTimetable(listOf(it)) })
     }
 }
 
 @Composable
-private fun HeaderButton(label: String, onClick: () -> Unit) {
-    Text(
-        label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
-        modifier = Modifier.background(HeaderBlueDeep, RoundedCornerShape(6.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
-    )
+private fun FloatButton(icon: Int, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.shadow(6.dp, RoundedCornerShape(50)).background(HeaderBlueDeep, RoundedCornerShape(50)).clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Ic(icon, Color.White, size = 20.dp)
+        Text("  $label", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+    }
 }
 
 /**
@@ -246,7 +248,7 @@ private fun HeaderButton(label: String, onClick: () -> Unit) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PersonSheet(p: Person, favorite: Boolean, phone: String, direct: String, ext: String, duty: String, onDismiss: () -> Unit, onWrite: (Person) -> Unit, onHistory: (Person) -> Unit, onFavorite: () -> Unit) {
+fun PersonSheet(p: Person, favorite: Boolean, phone: String, direct: String, ext: String, duty: String, onDismiss: () -> Unit, onWrite: (Person) -> Unit, onHistory: (Person) -> Unit, onFavorite: () -> Unit, onTimetable: ((Person) -> Unit)? = null) {
     val ctx = LocalContext.current
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
@@ -259,6 +261,7 @@ fun PersonSheet(p: Person, favorite: Boolean, phone: String, direct: String, ext
             val card = MaterialTheme.colorScheme.surfaceContainerLow      // 밀리는 줄 뒤로 색 띠가 비치지 않게
             SheetItem(R.drawable.ic_edit, "메시지 보내기") { onDismiss(); onWrite(p) }
             SheetItem(R.drawable.ic_mail, "주고받은 메시지 보기") { onDismiss(); onHistory(p) }
+            if (onTimetable != null) SheetItem(R.drawable.ic_timetable, "시간표") { onDismiss(); onTimetable(p) }
             // 번호 줄은 메시지함·조직도와 같은 손짓: 왼쪽으로 밀면 전화, (휴대전화는) 오른쪽으로 밀면 문자. 눌러도 전화
             if (direct.isNotEmpty()) SwipeRow(start = null, end = R.drawable.ic_call to "전화 걸기", onSwipe = { onDismiss(); ctx.openUri("tel:$direct") }) {
                 Box(Modifier.background(card)) { SheetItem(R.drawable.ic_call, "내선번호  $direct", note = "← 전화", strong = ext.length.coerceAtMost(direct.length)) { onDismiss(); ctx.openUri("tel:$direct") } }
@@ -359,9 +362,9 @@ private fun PersonRowBody(p: Person, depth: Int, starred: Boolean, checked: Bool
     }
 }
 
-/** 아래 검색 줄 */
+/** 아래 검색 줄. [done] 이 있으면(고르기 화면) 오른쪽에 그 글자의 버튼을 둔다 */
 @Composable
-private fun OrgSearchBar(text: String, onText: (String) -> Unit) {
+private fun OrgSearchBar(text: String, onText: (String) -> Unit, done: String? = null, onDone: () -> Unit = {}) {
     val focus = LocalFocusManager.current
     val line = MaterialTheme.colorScheme.outline
     Column {
@@ -387,6 +390,10 @@ private fun OrgSearchBar(text: String, onText: (String) -> Unit) {
                         }
                     }
                 },
+            )
+            if (done != null) Text(
+                done, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                modifier = Modifier.padding(start = 8.dp).background(HeaderBlueDeep, RoundedCornerShape(8.dp)).clickable(onClick = onDone).padding(horizontal = 16.dp, vertical = 10.dp),
             )
         }
         Spacer(Modifier.height(0.dp))

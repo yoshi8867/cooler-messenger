@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
 """쿨메신저 받은쪽지 DB(*.udb, SQLite) 읽기. 언제나 읽기 전용으로만 연다."""
+import base64
+import re
+import zlib
 import os
 import sqlite3
 from dataclasses import dataclass, field
@@ -120,7 +123,7 @@ def max_key(conn):
 
 
 _COLS = ("SELECT MessageKey, Sender, Title, MessageText, ReceiveDate, FilePath, LinkURL, "
-         "ReferenceList, CCList FROM tbl_recv")
+         "ReferenceList, CCList, MessageBody FROM tbl_recv")
 
 
 def fetch_after(conn, since_key, limit=200):
@@ -144,15 +147,48 @@ def fetch_latest(conn, n):
     return [_to_message(conn, r) for r in reversed(rows)]
 
 
+def unpack_body(body):
+    """MessageBody 칸 → 서식 원문(HTML 조각). 쿨메신저는 "{COMP}" + base64(zlib(UTF-16LE)) 로 둔다. 못 풀면 ''."""
+    body = body or ""
+    if body.startswith("{COMP}"):
+        try:
+            return zlib.decompress(base64.b64decode(body[6:] + "===")).decode("utf-16-le", "replace")
+        except (ValueError, zlib.error):
+            return ""
+    return body
+
+
+# 쓰기 창의 「이모티콘」 그림: <img src="https://sticker.coolmessenger.com/<묶음>/image_pack/<묶음>_001.png">
+STICKER = re.compile(r"""https?://sticker\.coolmessenger\.com/[^"'\s>]*?/([A-Za-z]+_\d+)\.png""")
+
+
+def with_stickers(text, body):
+    """일반 글(MessageText)에는 이모티콘 그림이 흔적 없이 빠져 있다 → 원문에 있으면 글 끝에 `(이모티콘)`·`(이모티콘 3개)` 를 적어 준다.
+    그림은 폰의 서식 보기에서 보인다. 그림뿐인 쪽지가 '빈 쪽지'로 걸러지지 않게 하는 구실도 한다."""
+    text = text or ""
+    n = len(STICKER.findall(unpack_body(body))) if (body or "").startswith("{COMP}") or "sticker.coolmessenger.com" in (body or "") else 0
+    if not n:
+        return text
+    mark = "(이모티콘)" if n == 1 else f"(이모티콘 {n}개)"
+    return text.rstrip() + chr(10) * 2 + mark if text.strip() else mark
+
+
 def _to_message(conn, r):
-    key, sender, title, text, received, file_path, link, ref, cc = r
+    key, sender, title, text, received, file_path, link, ref, cc, body = r
     names = getattr(conn, "cp_names", {})
     owner = getattr(conn, "cp_owner", None)
-    return Message(key=key, sender=sender or "", title=title or "", text=text or "",
+    return Message(key=key, sender=sender or "", title=title or "", text=with_stickers(text, body),
                    received=received or "", files=parse_files(file_path),
                    sizes=parse_sizes(file_path), link=link or "",
                    to_line=_people_line(parse_people(ref), names, owner),
                    cc_line=_people_line(parse_people(cc), names, owner))
+
+
+def fetch_html(conn, box, key):
+    """쪽지의 서식 원문(HTML 조각). 없으면 ''."""
+    table = "tbl_send" if box == "sent" else "tbl_recv"
+    row = conn.execute(f"SELECT MessageBody FROM {table} WHERE MessageKey = ?", (key,)).fetchone()
+    return unpack_body(row[0] if row else "")
 
 
 # ── 꿀메신저(폰 앱)용 조회 ─────────────────────────────────────────────────
@@ -176,7 +212,7 @@ def fetch_sent(conn, before, n):
     args = (before, n) if before else (n,)
     rows = conn.execute(
         "SELECT MessageKey, Receiver, Title, MessageText, SendDate, FilePath, LinkURL, "
-        "ReferenceList, CCList FROM tbl_send " + where + "ORDER BY MessageKey DESC LIMIT ?",
+        "ReferenceList, CCList, MessageBody FROM tbl_send " + where + "ORDER BY MessageKey DESC LIMIT ?",
         args).fetchall()
     out = []
     for r in reversed(rows):

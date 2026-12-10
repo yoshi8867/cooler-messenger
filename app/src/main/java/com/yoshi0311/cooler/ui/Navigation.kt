@@ -58,6 +58,7 @@ fun MainNavigation(vm: AppViewModel) {
     }
     // 쓰기 화면은 한 번만 쌓는다 — 목록에서 밀어 회신하면 밀기 한 번이 여러 번 불릴 수 있고, 같은 화면이 겹치면 보낸 뒤 빈 화면이 남는다
     fun openCompose() { if (backStack.lastOrNull() != Compose) backStack.add(Compose) }
+    fun openTimetable(list: List<com.yoshi0311.cooler.data.net.Person>) { vm.ttPeople.value = list; if (backStack.lastOrNull() != TimetableView) backStack.add(TimetableView) }
     // 알림을 눌러 들어오면 메시지함 위에 그 쪽지를 연다
     val open by vm.openRequest.collectAsStateWithLifecycle()
     LaunchedEffect(open) {
@@ -109,6 +110,7 @@ fun MainNavigation(vm: AppViewModel) {
                         // 받은·보낸 양쪽에서 이 사람 이름으로 거른 목록(보낸 쪽지의 from 칸은 받는 사람이다)
                         onHistory = { p -> vm.query.value = InboxQuery(scope = 2, text = p.name); goTab(Inbox) },
                         onWriteMany = { list -> vm.startComposeTo(list); openCompose() },
+                        onTimetable = { list -> openTimetable(list) },
                     )
                 }
                 entry<Inbox> { InboxScreen(vm, state, onOpen = { box, key -> backStack.add(MessageView(box, key)) }, onWrite = { vm.startCompose(Draft.SEND); openCompose() }, onCompose = { openCompose() }) }
@@ -119,9 +121,18 @@ fun MainNavigation(vm: AppViewModel) {
                         onCompose = { mode, m -> if (mode == Draft.FORWARD) vm.startForward(m.box, m.key) { openCompose() } else { vm.startCompose(mode, orig = m); openCompose() } },
                         onWrite = { p -> vm.startCompose(Draft.SEND, to = p); openCompose() },
                         onHistory = { p -> vm.query.value = InboxQuery(scope = 2, text = p.name); backStack.removeLastOrNull() },
+                        onTimetable = { p -> openTimetable(listOf(p)) },
                     )
                 }
                 entry<Compose> { ComposeScreen(vm, state, onPick = { cc -> vm.pickingCc = cc; backStack.add(PickPerson) }, onBack = { backStack.removeLastOrNull() }) }
+                entry<TimetableView> { TimetableScreen(vm, onBack = { backStack.removeLastOrNull() }, onPick = { backStack.add(PickTimetable) }) }
+                entry<PickTimetable> {
+                    OrgChartScreen(
+                        vm, state, onWrite = {}, onHistory = {},
+                        onPick = { list -> vm.ttPeople.value = list; backStack.removeLastOrNull() },
+                        picked = vm.ttPeople.value, onClose = { backStack.removeLastOrNull() }, pickTitle = "교사 고르기",
+                    )
+                }
                 entry<PickPerson> {
                     OrgChartScreen(
                         vm, state, onWrite = {}, onHistory = {},

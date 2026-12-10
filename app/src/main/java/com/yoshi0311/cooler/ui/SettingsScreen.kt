@@ -52,6 +52,7 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
     val pending by vm.contactPending.collectAsStateWithLifecycle()
     val prefix by vm.extPrefix.collectAsStateWithLifecycle()
     var asking by remember { mutableStateOf<PendingContact?>(null) }
+    val ttNames by vm.ttNames.collectAsStateWithLifecycle()
     var askClearContacts by remember { mutableStateOf(false) }
     val pickZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.importContacts(uri) }
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
@@ -141,6 +142,17 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
                 label = { Text("내선 앞 번호 (학교 공통)") }, placeholder = { Text("예: 02-000-0") },
                 supportingText = { Text("이 번호 뒤에 내선번호를 붙여 겁니다. zip에 prefix.txt가 있으면 저절로 채워집니다.") },
             )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Section("시간표 — 동명이인")
+            Text("컴시간에 같은 이름이 여럿인 사람(예: 정은숙(수학)·정은숙(지리))의 시간표를 열면 누구인지 묻는 창이 뜹니다. 거기서 고른 것이 여기에 적힙니다. 지우면 다음에 다시 묻습니다.", color = sub, fontSize = 13.sp)
+            if (ttNames.isEmpty()) Text("아직 고른 적이 없습니다. 여기서 따로 정할 것은 없습니다.", color = MaterialTheme.colorScheme.onSurface)
+            ttNames.forEach { (id, name) ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(id.replace("|", " · ") + "  →  " + name, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { vm.setTtName(id, null) }) { Text("지우기") }
+                }
+            }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Section("저장된 메시지")

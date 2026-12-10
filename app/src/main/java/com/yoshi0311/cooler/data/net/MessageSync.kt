@@ -74,6 +74,15 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
         val frames = conn.request("hello", mapOf("since" to since))
         val list = messagesOf(frames, RECV, unread = since > 0)
         if (dao.upsert(list) > 0 && since > 0) _arrived.tryEmit(list.filter { it.key > since })
+        // 한 번만: PC 가 글에 `(이모티콘)` 을 적어 주기 전에 받은 것들 — 최근 것을 다시 받아 내용만 고친다(읽음·별표는 그대로).
+        // 그림뿐이라 "빈 쪽지"로 건너뛰었던 것은 이때 안 읽은 것으로 들어온다(알림은 울리지 않는다)
+        if (pair.textVer < TEXT_VER) {
+            if (since > 0) {
+                dao.upsert(messagesOf(conn.request("hello", mapOf("since" to 0)), RECV, unread = true))
+                runCatching { dao.upsert(messagesOf(conn.request("history", mapOf("box" to SENT, "before" to 0, "n" to PAGE)), SENT, unread = false)) }
+            }
+            pair.textVer = TEXT_VER
+        }
         if (moved) runCatching {
             dao.upsert(messagesOf(conn.request("history", mapOf("box" to SENT, "before" to 0, "n" to PAGE)), SENT, unread = false))
         }
@@ -111,6 +120,8 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
         const val RECV = "recv"
         const val SENT = "sent"
         const val PAGE = 50
+        /** 메시지 글의 꼴 번호. 2 = 이모티콘이 든 쪽지는 글 끝에 `(이모티콘)` 이 붙는다(그림은 서식 보기에서) */
+        const val TEXT_VER = 2
         const val RECHECK_MS = 5 * 60_000L
     }
 }

@@ -26,7 +26,7 @@ import urllib.parse
 
 import aiohttp
 
-from . import attach, compose, config, db, org, wire
+from . import attach, compose, config, db, org, timetable, wire
 
 TS_WINDOW_MS = 120_000          # 이보다 오래된(또는 앞선) 명령은 버린다
 SEEN_MAX = 500                  # 기억해 둘 명령 id 수
@@ -37,6 +37,7 @@ FIRST_SYNC = 200                # 처음 연결한 폰에 주는 최근 쪽지 �
 POLL = 2.0                      # 새 쪽지 확인 간격(초)
 QUOTE_MAX = 3000                # 전달할 때 붙이는 원문 길이 한도
 AWAKE = 300                     # 중계 서버 /health 를 두드리는 간격(초). Render 무료는 15분 조용하면 잠든다
+HTML_PART = 60_000              # 서식 원문 한 조각(글자) — UTF-8 로 많아야 180KB
 FILE_PART = 192 * 1024          # 첨부 한 조각(원본 바이트) — 봉투에 싸면 약 1.8배, 프레임 한도 512KB 아래
 FILE_MAX = 50 * 1024 * 1024     # 폰으로 보내는 첨부 상한
 FILE_FETCH_WAIT = 300           # 쿨메신저가 첨부를 내려받기를 기다리는 한도(초)
@@ -136,6 +137,35 @@ def org_groups():
     return groups
 
 
+ORG_CACHE = os.path.join(config.APP_DIR, "org_cache.json")
+
+
+def org_groups_whole():
+    """조직도 전체. 쿨메신저에서 조직도를 검색하는 중이면 트리에 걸러진 사람만 남아 있다 —
+    그때는 읽은 것을 쓰지 않고, 마지막으로 온전히 읽어 둔 것(파일에도 적어 둔다)을 준다(상태는 그때 것)."""
+    groups = org_groups()
+    try:
+        with open(ORG_CACHE, encoding="utf-8") as f:
+            kept = json.load(f)
+    except (OSError, ValueError):
+        kept = None
+    count = lambda gs: sum(len(g["people"]) for g in gs)
+    searching = bool(org.search_text())
+    if searching and kept and count(groups) < count(kept):
+        return kept
+    if searching and not kept:
+        raise org.OrgError("PC 쿨메신저의 조직도가 검색 중이라 전체를 읽지 못했습니다. 쿨메신저 창을 열어 조직도 검색어를 지워 주세요.")
+    if groups != kept and not searching:        # 검색 중에 읽은 것은 적어 두지 않는다
+        try:
+            os.makedirs(config.APP_DIR, exist_ok=True)
+            with open(ORG_CACHE + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(groups, f, ensure_ascii=False)
+            os.replace(ORG_CACHE + ".tmp", ORG_CACHE)
+        except OSError:
+            pass
+    return groups
+
+
 class Bridge:
     def __init__(self, url, key, db_path, allow=None, log=print):
         self.url = url.rstrip("/")
@@ -150,6 +180,7 @@ class Bridge:
         self.last_key = self.last_real = 0
         self.stop = asyncio.Event()
         self._send_lock = asyncio.Lock()       # 쿨메신저 창을 다루는 일은 한 번에 하나
+        self.org_memo = {}                      # 조직도 뼈대의 표 → 뼈대(폰에 바뀐 데만 주려고 기억해 둔다)
         self.files = {}                         # (box, key, i) → (경로, 이름, 크기, sha256)
 
     # ── 연결 ────────────────────────────────────────────────────────
@@ -310,7 +341,13 @@ class Bridge:
         return await self._batches(str(req["id"]), box, msgs)
 
     async def _do_org(self, req):
-        return wire.org_reply(await asyncio.to_thread(org_groups), req.get("ver"))
+        return wire.org_reply(await asyncio.to_thread(org_groups_whole), req.get("ver"), self.org_memo, bool(req.get("patch")))
+
+    async def _do_tt(self, req):
+        return await asyncio.to_thread(timetable.reply, req.get("names") or req.get("name") or "", req.get("week"))
+
+    async def _do_tt_all(self, req):
+        return await asyncio.to_thread(timetable.all_reply, str(req.get("hb") or ""), req.get("hw"))
 
     def _check_allowed(self, name):
         if self.allow and name not in self.allow:
@@ -427,6 +464,12 @@ class Bridge:
         hit = (path, name, real, await asyncio.to_thread(_sha256, path))
         self.files[(box, key, i)] = hit
         return hit
+
+    async def _do_body(self, req):
+        """서식 원문(HTML). 길면 HTML_PART 글자씩 — 폰이 off 를 올려 가며 다시 청한다"""
+        html = await asyncio.to_thread(db.fetch_html, self.conn, req.get("box", "recv"), int(req["key"]))
+        off = max(0, int(req.get("off") or 0))
+        return {"t": "body", "off": off, "html": html[off:off + HTML_PART], "end": off + HTML_PART >= len(html)}
 
     async def _do_file_info(self, req):
         _path, name, size, sha = await self._file(req)
