@@ -130,8 +130,8 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
 - **A** 는 무작위 32바이트. 에이전트 암호 열쇠 = SHA-256(`"cooler-agent-v1"` + A).
 - **짝짓기**는 쪽지 짝짓기와 따로 한다: `cooler://agent?k=<A base64url>` (꿀메신저PC 설정 창의 「에이전트 연동」이 만들고, 켤 때만 보여 준다).
   폰은 받은 즉시 **에이전트 암호 열쇠**(A 가 아니라 위의 SHA-256 결과)를 Android Keystore 에 넣고 A 는 버린다.
-  키 보호: `setUserAuthenticationRequired(true)` + `setUserAuthenticationParameters(300, BIOMETRIC_STRONG)` — 생체인증 한 번에 5분 동안만 싸고 풀 수 있다.
-  5분이 지나면 다음 명령·화면 열기 때 다시 인증한다. 열쇠는 밖으로 꺼낼 수 없다(기기 백업에도 안 실린다).
+  키 보호: `setUserAuthenticationRequired(true)` + `setUserAuthenticationParameters(8시간, BIOMETRIC_STRONG)` — 생체인증 한 번에 길어야 8시간 동안만 싸고 풀 수 있다.
+  그 안에서도 폰에서 30분 동안 명령을 보내지 않으면 앱이 잠근다(PC 가 보내 오는 것은 치지 않는다). 잠기면 다음 명령·화면 열기 때 다시 인증한다. 열쇠는 밖으로 꺼낼 수 없다(기기 백업에도 안 실린다).
 - 에이전트 연동은 폰 1대만. 다시 연동하면 PC 가 새 A 를 만든다 → 옛 폰은 그 순간 쓸 수 없다(폰을 잃어버렸을 때 이것으로 끊는다).
 - PC 는 A 를 `config.json` 의 `agent_key` 에 둔다(K 와 같은 자리, 저장소 밖). 작업 폴더는 `agent_dirs`(`{"이름":"경로"}`, 지금은 손으로 적는다), claude 위치는 `agent_cli`(비면 PATH).
   가짜 PC 는 `tools/.fake_pc_agkey`·`tools/.fake_agent/`(둘 다 깃 제외). 기준 구현은 `pc/honeypc/agent.py`.

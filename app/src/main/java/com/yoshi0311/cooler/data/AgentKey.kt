@@ -19,7 +19,7 @@ class AgentKeyGone : Exception("에이전트 열쇠를 못 쓰게 됐습니다 �
 
 /**
  * 에이전트 열쇠. 연동 링크의 A 에서 뽑은 암호 열쇠(Wire.agKey)를 Android Keystore 에 넣고 A 는 버린다.
- * 열쇠는 생체인증에 묶인다: 인증 한 번에 [UNLOCK_SEC] 동안만 싸고 풀 수 있고, 밖으로 꺼낼 수 없다(백업에도 안 실린다).
+ * 열쇠는 생체인증에 묶인다: 인증 한 번에 길어야 [UNLOCK_SEC] 동안만 싸고 풀 수 있고(그 안에서 안 쓰면 잠그는 것은 AgentLink), 밖으로 꺼낼 수 없다(백업에도 안 실린다).
  * 지문을 새로 등록하면 열쇠가 사라진다(안드로이드 기본) → 다시 연동.
  */
 @Singleton
@@ -75,6 +75,7 @@ class AgentKey @Inject constructor() {
 
     companion object {
         private const val ALIAS = "cooler_agent"
-        const val UNLOCK_SEC = 300
+        /** 열쇠를 넣을 때 굳는다 — 바꾸면 다시 연동해야 새 값이 먹는다 */
+        const val UNLOCK_SEC = 8 * 3600
     }
 }

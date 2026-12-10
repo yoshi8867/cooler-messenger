@@ -52,6 +52,50 @@
 <p class="sub">2026-12-08 · 집 노트북 기준. 중계 서버는 Render에 있다(<code>https://cooler-relay.onrender.com</code>) — 폰은 USB 없이 붙는다. 끝난 단계는 이 목록에서 지우고 맨 아래 「끝난 것」으로 내린다.<br>
 기획안은 <a href="PLAN.html">PLAN.html</a>, 전체 상태는 <code>STATUS.md</code>.</p>
 
+<h2>내일 교무실에서 할 일 <span class="tag">2026-12-10 밤, 집 노트북에서 적음</span></h2>
+<p><b>집에서 바뀐 것</b>: 서명 열쇠를 비공개 열쇠 하나로 통일했고, <code>master</code>에 푸시하면 GitHub Actions가 빌드·서명해 Releases에 올린다(판 번호 = 커밋 수).
+폰은 새 열쇠로 넘어갔고 앱 안 「앱 업데이트」로 1.46을 받는 것까지 확인했다. 이유와 절차는 <a href="SIGNING.md">SIGNING.md</a>.
+<code>tools/release.py</code>(손으로 판 올리기)는 지웠다 — 이제 릴리스는 푸시가 한다. 릴리스 변종은 쓰지 않는다(디버그 변종 하나).</p>
+<ol class="steps">
+  <li><b class="t">먼저 저장소 맞추기</b>
+    <ul>
+      <li><code>git status</code> · <code>git pull</code>. 이 폴더는 OneDrive 안이라 집에서 한 커밋·고친 파일이 동기화로 이미 들어와 있을 수 있다 — 받기 전에 상태부터 본다.</li>
+      <li>권고: 저장소 폴더를 OneDrive 밖으로 옮긴다(두 PC의 작업이 깃이 아니라 동기화로 섞인다. 집에서 남의 미커밋 빌드 설정을 모르고 빌드해 폰에 <code>.debug</code> 빈 앱이 따로 깔린 일이 있었다).</li>
+    </ul>
+  </li>
+  <li><b class="t">서명 열쇠를 교무실 PC에 놓기</b> <span class="tag">USB로 — OneDrive·메일·채팅 금지</span>
+    <ul>
+      <li>열쇠 파일 → <code>%USERPROFILE%\.gradle\cooler\cooler-release.jks</code></li>
+      <li>비밀번호 줄(<code>coolerReleaseStorePassword=…</code>) → <code>%USERPROFILE%\.gradle\gradle.properties</code>에 한 줄 더하기. 값은 저장소·로그·화면에 적지 않는다.</li>
+      <li><b>놓기 전에는 교무실에서 빌드한 것을 폰에 깔지 않는다</b> — 열쇠가 없으면 패키지 이름에 <code>.debug</code>가 붙은 별개 앱이 된다. 깔기 전에 <code>aapt2 dump badging</code>으로 패키지 이름이 <code>com.yoshi0311.cooler</code>인지 본다.</li>
+    </ul>
+    <div class="check">교무실 PC에서 <code>assembleDebug</code> 한 APK가 폰의 꿀메신저 위에 덮어 깔리고 메시지·짝짓기가 그대로다.</div>
+  </li>
+  <li><b class="t">에이전트 다시 연동</b> <span class="tag">집에서 잠금 방식을 바꿨다 — 다시 연동해야 먹는다</span>
+    <ul>
+      <li>바뀐 것: 5분마다 재인증 → <b>폰에서 30분 동안 명령을 안 보내면 잠금</b>(명령·승인·정지를 누를 때마다 새로 30분, PC가 보내 오는 것·읽기만 하는 것은 치지 않는다). 계속 써도 인증 뒤 8시간이면 한 번 다시 인증. 안내 글의 「부린다」도 고쳤다.</li>
+      <li>열쇠의 시한(8시간)은 연동할 때 굳는다 → 꿀메신저PC 설정 → 「에이전트 연동…」 QR을 <b>다시</b> 찍는다. 그 전까지는 글만 30분이고 실제로는 5분에 잠긴다.</li>
+      <li>작업 폴더는 <code>config.json</code>의 <code>agent_dirs</code>에 있어야 한다. 왼쪽 서랍(세션 목록)은 연동하고 잠금을 푼 뒤에만 열린다.</li>
+      <li>이 잠금 동작은 빌드·단위 테스트만 통과했고 폰에서 시험하지 못했다(집에는 에이전트를 붙일 PC가 없다).</li>
+    </ul>
+    <div class="check">잠금을 풀고 6분 뒤 명령을 보내면 다시 묻지 않고 나간다. 30분 넘게 두었다가 에이전트 탭을 열면 「잠겨 있습니다」가 보인다.</div>
+  </li>
+  <li><b class="t">집에서 만들고 폰에서 못 본 것 확인</b>
+    <ul>
+      <li>읽기 화면의 「복사」 버튼 — 눌러서 본문이 클립보드에 들어가는지.</li>
+      <li>알림 — 상태 표시줄 아이콘(캐릭터 실루엣), 굵은 줄 「발송자 · 제목」, 아래 본문. 새 쪽지가 와야 보인다.</li>
+      <li>조직도 접힘 기억 — 검색 중 묶음을 눌러도 저장값이 뒤집히지 않게 고쳤다. 그래도 접힘이 풀리면: 「받는사람 고르기」 화면이 조직도와 같은 접힘 상태를 함께 쓰는 것이 남은 의심.</li>
+      <li>교무실에서 만든 것(에이전트·백업·시간표·HTML 보기)은 집에서 함께 커밋만 했고 동작은 보지 않았다.</li>
+    </ul>
+  </li>
+  <li><b class="t">미뤄 둔 생각 — 에이전트를 쪽지 PC가 아닌 다른 PC에 붙이기</b> <span class="tag">만들지 않았다</span>
+    <ul>
+      <li>지금 에이전트 말은 쪽지 연결(K) 안의 속봉투라 상대가 늘 쪽지를 짝지은 PC다. 중계 서버도 방마다 PC 하나(새로 붙은 쪽이 이긴다)라, 집 노트북이 같은 열쇠로 붙으면 교무실 PC와 서로 쫓아낸다.</li>
+      <li>하려면: 에이전트 연동 링크에 방(두 번째 K)을 담고 앱이 에이전트용 연결을 하나 더 갖는다. PC 쪽은 에이전트만 도는 작은 프로그램(<code>tools/fake_pc.py</code>가 이미 진짜 claude를 돌린다).</li>
+    </ul>
+  </li>
+</ol>
+
 <h2>집에서 어떻게 시험하나</h2>
 <p>쿨메신저는 교무실 PC에만 있다. 집에서는 PC 자리에 <b>가짜 PC</b>를 세운다 — 진짜와 같은 봉투·규약으로 말하되,
 쪽지·조직도는 지어낸 표본이고 「발송」은 보낸 척만 한다. 앱 입장에서는 진짜 PC와 구별되지 않으므로

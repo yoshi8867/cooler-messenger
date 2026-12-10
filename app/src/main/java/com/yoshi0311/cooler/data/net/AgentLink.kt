@@ -1,5 +1,6 @@
 package com.yoshi0311.cooler.data.net
 
+import android.os.SystemClock
 import com.yoshi0311.cooler.data.AgentKey
 import com.yoshi0311.cooler.data.AgentKeyGone
 import com.yoshi0311.cooler.data.AgentLocked
@@ -41,7 +42,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     private val _paired = MutableStateFlow(key.has())
     val paired: StateFlow<Boolean> = _paired
     private val _locked = MutableStateFlow(true)
-    /** 생체인증 전(또는 풀린 지 5분이 지나 열쇠가 다시 잠김) */
+    /** 생체인증 전(또는 [IDLE_MS] 동안 안 써서, 또는 열쇠의 시한이 지나 다시 잠김) */
     val locked: StateFlow<Boolean> = _locked
     private val _dirs = MutableStateFlow<List<String>>(emptyList())
     /** PC 가 허락한 작업 폴더 이름들 */
@@ -61,6 +62,16 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     private val waiting = ArrayDeque<String>()          // 잠긴 동안 온 속봉투
     private val logging = HashSet<String>()             // ag_log 를 기다리는 세션
     private val newReq = HashMap<String, String>()      // ag_new 요청 id → 폴더(답이 오면 그 세션으로 옮긴다)
+    private var usedAt = 0L                             // 마지막으로 사용자가 쓴 때(elapsedRealtime — 폰이 자는 동안도 간다)
+
+    /** 안 쓴 지 [IDLE_MS] 가 넘었으면 잠근다. PC 가 보내 오는 것은 쓴 것으로 치지 않는다(일하는 에이전트가 잠금을 미루지 못하게) */
+    private fun idleLock(): Boolean {
+        if (!_locked.value && SystemClock.elapsedRealtime() - usedAt > IDLE_MS) _locked.value = true
+        return _locked.value
+    }
+
+    /** 화면이 보일 때마다 부른다 */
+    fun checkIdle() { scope.launch { idleLock() } }
 
     init {
         scope.launch { conn.agPushes.collect { onOuter(it) } }
@@ -87,6 +98,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
 
     /** 생체인증이 됐다 → 쌓인 것을 열고, 목록과 보고 있던 세션을 새로 받는다 */
     fun unlocked() = scope.launch {
+        usedAt = SystemClock.elapsedRealtime()
         _locked.value = false
         drain()
         if (_locked.value) return@launch
@@ -103,7 +115,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
         val box = f.optString("box")
         if (box.isEmpty()) return
         waiting.addLast(box)
-        if (!_locked.value) drain()
+        if (!idleLock()) drain()
     }
 
     private fun drain() {
@@ -201,6 +213,8 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
         val inner = JSONObject().put("t", t).put("id", id).put("ts", System.currentTimeMillis())
         kv.forEach { (k, v) -> inner.put(k, v ?: JSONObject.NULL) }
         val box = try {
+            if (idleLock()) throw AgentLocked()
+            if (t in USER_ACTS) usedAt = SystemClock.elapsedRealtime()
             key.seal(inner.toString())
         } catch (e: AgentLocked) {
             _locked.value = true
@@ -217,5 +231,10 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
             if (t == "ag_log") kv.firstOrNull { it.first == "sid" }?.let { logging.remove(it.second as String) }
             _notices.tryEmit(e.message ?: "보내지 못했습니다")
         }
+    }
+
+    companion object {
+        const val IDLE_MS = 30 * 60_000L
+        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop")
     }
 }

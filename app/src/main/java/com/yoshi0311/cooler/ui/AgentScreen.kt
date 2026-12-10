@@ -54,6 +54,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yoshi0311.cooler.data.net.AgEv
 import com.yoshi0311.cooler.data.net.AgSession
@@ -65,7 +67,7 @@ import kotlinx.coroutines.launch
 fun unlockAgent(ctx: Context, onOk: () -> Unit, onFail: (String) -> Unit) {
     if (Build.VERSION.SDK_INT < 28) { onFail("안드로이드 9 이상에서만 됩니다"); return }
     val ex = ctx.mainExecutor
-    val b = BiometricPrompt.Builder(ctx).setTitle("에이전트 잠금 풀기").setSubtitle("5분 동안 PC의 에이전트를 부릴 수 있습니다")
+    val b = BiometricPrompt.Builder(ctx).setTitle("에이전트 잠금 풀기").setSubtitle("PC의 에이전트에 일을 시킬 수 있게 됩니다")
     if (Build.VERSION.SDK_INT >= 30) b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
     b.setNegativeButton("취소", ex) { _, _ -> }
     b.build().authenticate(CancellationSignal(), ex, object : BiometricPrompt.AuthenticationCallback() {
@@ -97,6 +99,7 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { ag.notices.collect { vm.notify(it) } }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { ag.checkIdle() }     // 탭을 열 때·앱으로 돌아올 때
 
     // 잠금이 걸린 채로 누른 것: 인증하고 나서 한다
     fun guarded(action: () -> Unit) {
@@ -152,13 +155,13 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
             }
             when {
                 !paired -> Notice(
-                    "PC의 Claude Code를 폰에서 부리는 곳입니다.\n\n" +
+                    "PC의 Claude Code에 폰에서 일을 시키는 곳입니다.\n\n" +
                         "교무실 PC 꿀메신저PC의 설정 → 「에이전트 연동…」 QR을 폰 카메라로 찍어 주세요. " +
-                        "열쇠는 이 폰의 지문(생체인증)에 묶여, 인증한 뒤 5분 동안만 쓸 수 있습니다.",
+                        "열쇠는 이 폰의 지문(생체인증)에 묶여, 30분 동안 쓰지 않으면 다시 잠깁니다.",
                 )
                 locked -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("잠겨 있습니다", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text("지문(생체인증)으로 풀면 5분 동안 쓸 수 있습니다.", color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 12.dp))
+                    Text("지문(생체인증)으로 풉니다. 30분 동안 쓰지 않으면 다시 잠깁니다.", color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 12.dp))
                     Button(onClick = { unlockAgent(ctx, { ag.unlocked() }, { vm.notify(it) }) }) { Text("잠금 풀기") }
                 }
                 else -> Body(vm, sess, events[current].orEmpty(), cmds[current].orEmpty(), dirs, term, ::guarded)
