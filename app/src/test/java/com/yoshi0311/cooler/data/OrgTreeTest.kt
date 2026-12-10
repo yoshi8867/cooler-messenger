@@ -44,5 +44,13 @@ class OrgTreeTest {
         show(setOf("학년별 › 1학년부 › 담임")),
     )
 
+    @Test fun 여러_묶음에_든_사람은_한_번만_센다() = assertEquals(
+        listOf("0교과(2)", "1국어(2)", "1담임(1)"),
+        orgRows(listOf(
+            OrgGroup("국어", "교과 › 국어", listOf(p("가"), p("나"))),
+            OrgGroup("담임", "교과 › 담임", listOf(p("가"))),
+        ), setOf("교과 › 국어", "교과 › 담임")).map { "${it.depth}" + (it.person?.name ?: "${it.name}(${it.count})") },
+    )
+
     @Test fun 맨_위를_접으면_그_줄만() = assertEquals(listOf("0교장실(1)", "0학년별(4)"), show(setOf("교장실", "학년별")))
 }
