@@ -154,6 +154,7 @@ class Session:
             async with ClaudeSDKClient(opts) as c:
                 self.client = c
                 if first:
+                    await self.ev("you", text=first)
                     await c.query(first)
                 else:
                     self.state = "idle"
@@ -197,6 +198,7 @@ class Session:
         if self.client is None:
             raise AgentError("끝난 세션입니다 — 목록에서 이어 가기로 다시 여세요.")
         self.state = "run"
+        await self.ev("you", text=text)
         await self.client.query(text)
 
     # ── 승인 ────────────────────────────────────────────────────────

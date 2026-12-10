@@ -6,6 +6,8 @@ import kotlinx.serialization.Serializable
 @Serializable data object OrgChart : NavKey
 @Serializable data object Inbox : NavKey
 @Serializable data object Settings : NavKey
+/** PC 의 Claude Code 를 부리는 탭 */
+@Serializable data object AgentTab : NavKey
 /** 메시지 한 통 읽기 */
 @Serializable data class MessageView(val box: String, val key: Long) : NavKey
 /** 메시지 쓰기·회신·전달(쓰는 글은 AppViewModel.draft) */

@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- 비밀 보관함(secrets.xml)은 백업하지 않는다: 암호화 키가 폰을 못 넘어가 다른 폰에서는 못 푼다 -->
-<full-backup-content>
-    <exclude domain="sharedpref" path="secrets.xml" />
-        <!-- 교사 개인 연락처는 폰 밖으로 내보내지 않는다 -->
-        <exclude domain="file" path="contacts.json" />
-</full-backup-content>

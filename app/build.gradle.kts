@@ -22,17 +22,27 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// 서명 열쇠: 저장소 밖 ~/.gradle/cooler/cooler-release.jks, 비밀번호는 ~/.gradle/gradle.properties (docs/SIGNING.md)
+val coolerStore = File(gradle.gradleUserHomeDir, "cooler/cooler-release.jks")
+val coolerStorePassword = providers.gradleProperty("coolerReleaseStorePassword").orNull
+val coolerSigned = coolerStore.isFile && !coolerStorePassword.isNullOrBlank()
+// 판 번호 = 커밋 수. 노트북 빌드든 GitHub 빌드든 나중 커밋이 더 크다(같은 커밋이면 같아서 서로 덮어 깔린다)
+val coolerCode = providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }.standardOutput.asText.get().trim().toInt()
+
 android {
     namespace = "com.yoshi0311.cooler"
     compileSdk = 36
     sourceSets["main"].assets.srcDir("../docs/prompts")   // 설정 화면의 「zip 구성 요령 복사」가 읽는다
+    sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")   // DB 이전 시험(MigrationTest)이 옛 판 모양을 읽는다
 
     defaultConfig {
         applicationId = "com.yoshi0311.cooler"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = coolerCode
+        versionName = "1.$coolerCode"
+        // 서명 인증서의 SHA-256 지문 — 앱 안 업데이트가 받은 APK 를 이것과 맞춰 본다(공개해도 되는 값)
+        buildConfigField("String", "RELEASE_CERT", "\"" + providers.gradleProperty("coolerReleaseCert").getOrElse("") + "\"")
         // ONNX Runtime 이 ABI 마다 20MB 남짓이라 폰(arm64)과 에뮬레이터(x86_64)만 넣는다
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
 
@@ -42,19 +52,24 @@ android {
         }
     }
 
-    // 디버그 서명 열쇠를 저장소에 둔다 — 교무실 PC 와 집 노트북에서 빌드한 것이 같은 서명이어야
-    // 폰의 앱을 지우지 않고 덮어 깔 수 있다(안드로이드 기본 디버그 열쇠, 비밀번호도 기본값)
+    // 열쇠가 있는 PC(집 노트북·교무실 PC·GitHub Actions)는 디버그 빌드를 그 열쇠로 서명한다 — 어디서 만들든 폰의 앱을 덮어 깐다.
+    // 열쇠가 없으면 저장소의 공개 debug.keystore 로 서명하고 이름에 .debug 를 붙여 따로 깔리게 한다(진짜 앱을 건드리지 못한다)
     signingConfigs {
         getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            storeFile = if (coolerSigned) coolerStore else file("debug.keystore")
+            storePassword = if (coolerSigned) coolerStorePassword else "android"
+            keyAlias = if (coolerSigned) "cooler" else "androiddebugkey"
+            keyPassword = if (coolerSigned) coolerStorePassword else "android"
         }
     }
 
     buildTypes {
+        getByName("debug") {
+            if (!coolerSigned) applicationIdSuffix = ".debug"
+        }
         getByName("release") {
+            // ponytail: 릴리스 변종은 쓰지 않는다 — 폰에 올리는 것은 늘 디버그 변종(run-as 로 들여다볼 수 있게). 서명 없는 APK 만 나온다
+            signingConfig = null
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -126,6 +141,7 @@ dependencies {
     androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.room.testing)
 
     // Network (아직 쓰는 코드 없음)
     implementation(libs.okhttp)

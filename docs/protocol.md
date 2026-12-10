@@ -173,6 +173,7 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
 
 | `kind` | 더 있는 것 |
 |---|---|
+| `you` | `text`: 폰이 보낸 말(`ag_new` 의 첫 말·`ag_say`) — 다시 받아도 대화가 이어 보이게 |
 | `init` | `cmds`: 이 세션에서 먹히는 슬래시 명령어 목록(폰의 자동완성), `model` — 턴마다 다시 온다 |
 | `text` | `text`: 중간 답·마지막 답 글. 길면 6만 자씩 `part`·`end` 로 나눈다 |
 | `tool` | `tool`(이름), `brief`(입력 요약 200자), `tid` |

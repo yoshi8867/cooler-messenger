@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 private val tabs: List<Triple<NavKey, String, Int>> = listOf(
     Triple(OrgChart, "조직도", R.drawable.ic_account_tree),
     Triple(Inbox, "메시지함", R.drawable.ic_mail),
+    Triple(AgentTab, "에이전트", R.drawable.ic_terminal),
     Triple(Settings, "설정", R.drawable.ic_settings),
 )
 
@@ -60,6 +61,8 @@ fun MainNavigation(vm: AppViewModel) {
     fun openCompose() { if (backStack.lastOrNull() != Compose) backStack.add(Compose) }
     fun openTimetable(list: List<com.yoshi0311.cooler.data.net.Person>) { vm.ttPeople.value = list; if (backStack.lastOrNull() != TimetableView) backStack.add(TimetableView) }
     // 알림을 눌러 들어오면 메시지함 위에 그 쪽지를 연다
+    val openAgent by vm.openAgent.collectAsStateWithLifecycle()
+    LaunchedEffect(openAgent) { if (openAgent) { vm.openAgent.value = false; goTab(AgentTab) } }
     val open by vm.openRequest.collectAsStateWithLifecycle()
     LaunchedEffect(open) {
         val key = open ?: return@LaunchedEffect
@@ -72,7 +75,7 @@ fun MainNavigation(vm: AppViewModel) {
         contentWindowInsets = WindowInsets(0, 0, 0, 0),   // 머리띠·아래 띠는 각 화면이 스스로 비킨다
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (current is OrgChart || current is Inbox || current is Settings) {
+            if (current is OrgChart || current is Inbox || current is AgentTab || current is Settings) {
                 // 아래 띠는 바탕색 그대로(안드로이드의 뒤로·홈 단추 자리와 이어 보이게), 위쪽에 경계선 하나
                 androidx.compose.foundation.layout.Column {
                 androidx.compose.material3.HorizontalDivider(color = androidx.compose.material3.MaterialTheme.colorScheme.outline)
@@ -115,6 +118,7 @@ fun MainNavigation(vm: AppViewModel) {
                 }
                 entry<Inbox> { InboxScreen(vm, state, onOpen = { box, key -> backStack.add(MessageView(box, key)) }, onWrite = { vm.startCompose(Draft.SEND); openCompose() }, onCompose = { openCompose() }) }
                 entry<Settings> { SettingsScreen(vm, state) }
+                entry<AgentTab> { AgentScreen(vm, state) }
                 entry<MessageView> { key ->
                     MessageScreen(
                         vm, key.box, key.key, onBack = { backStack.removeLastOrNull() },

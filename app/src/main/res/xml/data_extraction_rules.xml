@@ -1,14 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- backup_rules.xml 과 같은 규칙 (Android 12+) -->
+<!-- 아무것도 폰 밖으로 내보내지 않는다(쪽지·연락처·열쇠는 교사 자료). 새 폰으로 옮길 때는 설정의 「자료 내보내기」를 쓴다.
+     allowBackup="false" 는 클라우드 백업만 막으므로(Android 12+) 기기 간 옮기기도 여기서 막는다 -->
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="sharedpref" path="secrets.xml" />
-        <!-- 교사 개인 연락처는 폰 밖으로 내보내지 않는다 -->
-        <exclude domain="file" path="contacts.json" />
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
     </cloud-backup>
     <device-transfer>
-        <exclude domain="sharedpref" path="secrets.xml" />
-        <!-- 교사 개인 연락처는 폰 밖으로 내보내지 않는다 -->
-        <exclude domain="file" path="contacts.json" />
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
     </device-transfer>
 </data-extraction-rules>

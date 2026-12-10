@@ -52,6 +52,33 @@ object Wire {
         return String(cipher(Cipher.DECRYPT_MODE, key, sender, n).doFinal(dec.decode(cText)), Charsets.UTF_8)
     }
 
+    // ── 에이전트 속봉투 ──────────────────────────────────────────────
+    // 에이전트 열쇠 A 에서 뽑은 열쇠(agKey)로 한 번 더 싼다. AAD 는 "pc-ag"/"phone-ag".
+    // 폰에서는 agKey 를 Keystore 에 넣어 생체인증에 묶으므로 java.security.Key 를 받는다([AgentKey]).
+
+    /** 에이전트 암호 열쇠 = SHA-256("cooler-agent-v1" + A) */
+    fun agKey(a: ByteArray): ByteArray = derive("cooler-agent-v1", a)
+
+    /** Keystore 열쇠는 IV 를 스스로 뽑아야 하므로 nonce 는 시험(날 열쇠)에서만 준다 */
+    fun sealWith(k: java.security.Key, aad: String, plainJson: String, nonce: ByteArray? = null): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        if (nonce == null) c.init(Cipher.ENCRYPT_MODE, k) else c.init(Cipher.ENCRYPT_MODE, k, GCMParameterSpec(TAG_BITS, nonce))
+        c.updateAAD(aad.toByteArray(Charsets.US_ASCII))
+        val ct = c.doFinal(plainJson.toByteArray(Charsets.UTF_8))
+        val enc = Base64.getEncoder()
+        return "{\"n\":\"${enc.encodeToString(c.iv)}\",\"c\":\"${enc.encodeToString(ct)}\"}"
+    }
+
+    fun openWith(k: java.security.Key, aad: String, frame: String): String {
+        val nText = N_RE.find(frame)?.groupValues?.get(1) ?: throw IllegalArgumentException("봉투에 n 이 없음")
+        val cText = C_RE.find(frame)?.groupValues?.get(1) ?: throw IllegalArgumentException("봉투에 c 가 없음")
+        val dec = Base64.getDecoder()
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, k, GCMParameterSpec(TAG_BITS, dec.decode(nText)))
+        c.updateAAD(aad.toByteArray(Charsets.US_ASCII))
+        return String(c.doFinal(dec.decode(cText)), Charsets.UTF_8)
+    }
+
     private fun cipher(mode: Int, key: ByteArray, sender: String, nonce: ByteArray): Cipher {
         require(sender == "pc" || sender == "phone") { "보낸 쪽은 pc 또는 phone" }
         return Cipher.getInstance("AES/GCM/NoPadding").apply {

@@ -19,6 +19,10 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 에이전트 열쇠의 잠금을 생체인증으로 푼다 -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- 설정의 「앱 업데이트」: GitHub Releases 에서 받은 새 판을 덮어 깐다 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 첨부를 받기 전에 이동통신망인지 본다 -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -26,9 +30,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -54,9 +57,17 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="cooler" android:host="pair" />
             </intent-filter>
+            <!-- 에이전트 연동 링크 cooler://agent?k=… (꿀메신저PC 설정의 「에이전트 연동」 QR) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="cooler" android:host="agent" />
+            </intent-filter>
         </activity>
         <!-- 새 메시지 알림을 켰을 때 연결을 붙들고 있는다 (PC → 폰으로 쪽지를 건네받는 용도) -->
         <service android:name=".data.net.KeepAliveService" android:exported="false" android:foregroundServiceType="remoteMessaging" />
+        <receiver android:name=".data.Updater$InstallResult" android:exported="false" />
     </application>
 
 </manifest>

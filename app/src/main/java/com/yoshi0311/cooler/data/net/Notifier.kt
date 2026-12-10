@@ -42,6 +42,7 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
     init {
         nm.createNotificationChannel(NotificationChannel(CH_MSG, "새 메시지", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_LINK, "연결 유지", NotificationManager.IMPORTANCE_MIN))
+        nm.createNotificationChannel(NotificationChannel(CH_AGENT, "에이전트", NotificationManager.IMPORTANCE_HIGH))
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             sync.arrived.collect { if (_keepAlive.value) post(it) }
         }
@@ -82,6 +83,19 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
         return PendingIntent.getActivity(ctx, (key ?: 0L).toInt(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
+    /** 에이전트 알림(승인 요청·일 마침). 내용은 속봉투 안이라 잠금 전에는 모른다 — 늘 같은 자리 하나만 쓴다 */
+    fun agentNotice(title: String, text: String) {
+        val intent = Intent(ctx, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .setAction("open:agent").putExtra(EXTRA_AGENT, true)
+        val n = NotificationCompat.Builder(ctx, CH_AGENT)
+            .setSmallIcon(R.drawable.ic_notify).setContentTitle(title).setContentText(text)
+            .setContentIntent(PendingIntent.getActivity(ctx, AGENT_ID, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .setAutoCancel(true).setCategory(NotificationCompat.CATEGORY_REMINDER).build()
+        runCatching { nm.notify(AGENT_ID, n) }
+    }
+
+    fun dismissAgent() { runCatching { nm.cancel(AGENT_ID) } }
+
     /** 그 메시지를 앱에서 읽었다 → 알림 서랍에 남은 그 알림을 치운다 */
     fun dismiss(key: Long) { runCatching { nm.cancel(key.toInt()) } }
 
@@ -119,6 +133,9 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
 
     companion object {
         const val EXTRA_KEY = "open_key"
+        const val EXTRA_AGENT = "open_agent"
+        private const val AGENT_ID = -3
+        private const val CH_AGENT = "agent"
         const val LINK_ID = -1
         private const val SUMMARY_ID = -2
         private const val MANY = 3

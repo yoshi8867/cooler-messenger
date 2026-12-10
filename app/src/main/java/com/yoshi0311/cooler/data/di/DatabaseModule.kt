@@ -20,6 +20,6 @@ class DatabaseModule {
     @Singleton
     fun db(@ApplicationContext ctx: Context): AppDatabase =
         Room.databaseBuilder(ctx, AppDatabase::class.java, "cooler.db")
-            // ponytail: 판이 바뀌면 비우고 PC 에서 다시 받는다(읽음·별표는 사라진다). 배포 뒤에는 Migration 을 쓴다
-            .fallbackToDestructiveMigration(dropAllTables = true).build()
+            // 판이 바뀌어도 비우지 않는다 — 업데이트 뒤에도 읽음·별표·지움이 남아야 한다
+            .addMigrations(*AppDatabase.MIGRATIONS).build()
 }

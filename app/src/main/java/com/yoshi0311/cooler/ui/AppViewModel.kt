@@ -82,6 +82,11 @@ class AppViewModel @Inject constructor(
     private val rag: Rag,
     private val body: com.yoshi0311.cooler.data.net.BodyStore,
     private val tt: com.yoshi0311.cooler.data.net.TimetableStore,
+    /** 에이전트 탭(PC 의 Claude Code) */
+    val agent: com.yoshi0311.cooler.data.net.AgentLink,
+    private val backup: com.yoshi0311.cooler.data.Backup,
+    private val updater: com.yoshi0311.cooler.data.Updater,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val app: android.content.Context,
 ) : ViewModel() {
     val state: StateFlow<ConnState> = conn.state
     val serverUrl: StateFlow<String?> = pair.url
@@ -153,6 +158,12 @@ class AppViewModel @Inject constructor(
     val showTitle = notifier.showTitle
     fun setKeepAlive(on: Boolean) = notifier.setKeepAlive(on)
     fun setShowTitle(on: Boolean) = notifier.setShowTitle(on)
+
+    /** 에이전트 연동 링크(cooler://agent?k=…) */
+    fun agentPair(link: String) = notify(agent.pair(link))
+
+    /** 에이전트 알림을 눌러 들어왔다 → 에이전트 탭으로 */
+    val openAgent = MutableStateFlow(false)
 
     /** 알림을 눌러 들어왔을 때 열 받은 쪽지 번호 */
     val openRequest = MutableStateFlow<Long?>(null)
@@ -239,6 +250,39 @@ class AppViewModel @Inject constructor(
     fun resolveContact(c: PendingContact, who: Person?) = contacts.resolve(c, who)
     fun importContacts(uri: Uri) { viewModelScope.launch { notify(contacts.importFrom(uri)) } }
     fun clearContacts() { contacts.clear(); notify("연락처를 모두 지웠습니다") }
+
+    /** 앱 업데이트: 누를 때만 묻는다. 새 판이 있으면 newRelease 에 실어 확인 창을 띄운다 */
+    val newRelease = MutableStateFlow<com.yoshi0311.cooler.data.Release?>(null)
+    val updating = MutableStateFlow(false)
+    fun checkUpdate() = runUpdate { updater.check()?.also { newRelease.value = it } ?: notify("최신 판입니다 (${com.yoshi0311.cooler.BuildConfig.VERSION_NAME})") }
+    fun installUpdate(r: com.yoshi0311.cooler.data.Release) = runUpdate { newRelease.value = null; updater.install(r)?.let { notify(it) } }
+    private fun runUpdate(block: () -> Unit) {
+        if (updating.value) return
+        updating.value = true
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching(block).onFailure { notify("업데이트 확인 실패: ${it.message}") }
+            updating.value = false
+        }
+    }
+
+    /** 자료 내보내기(쪽지 DB·설정·연락처 — 열쇠는 빼고) */
+    fun exportData(uri: Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            notify(runCatching { app.contentResolver.openOutputStream(uri)!!.use { backup.export(it) } }
+                .fold({ "자료를 내보냈습니다. 쪽지 본문이 들어 있으니 둘 곳에 유의해 주세요" }, { "내보내지 못했습니다: ${it.message}" }))
+        }
+    }
+
+    /** 자료 들여오기. 갈아 끼운 뒤 앱을 다시 켠다(열려 있던 DB·설정을 버리려고) */
+    fun importData(uri: Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val err = runCatching { app.contentResolver.openInputStream(uri)!!.use { backup.import(it) } }.getOrElse { "들여오지 못했습니다: ${it.message}" }
+            if (err != null) { notify(err); return@launch }
+            app.startActivity(android.content.Intent(app, MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
+    }
 
     /** 그 사람에게 걸 수 있는 번호들: 개인 번호, 직통(내선 앞 번호 + 내선). 내선은 가져온 것이 조직도 것보다 먼저다 */
     fun phoneOf(p: Person): String = contactInfo.value[p.id]?.phone.orEmpty()

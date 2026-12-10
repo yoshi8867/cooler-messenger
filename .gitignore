@@ -20,3 +20,9 @@ tools/fake_files/
 tools/rag_model/
 tools/.fake_pc_agkey
 tools/.fake_agent/
+# 릴리스 서명 키·키 회전 계보는 저장소에 두지 않는다(~/.gradle/gradle.properties 가 가리키는 저장소 밖 경로)
+*.jks
+*.keystore
+!app/debug.keystore
+*lineage*
+/release/

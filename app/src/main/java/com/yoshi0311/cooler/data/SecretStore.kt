@@ -15,7 +15,7 @@ import javax.inject.Singleton
 
 /**
  * 비밀 문자열 보관함. 값은 Android Keystore 키(AES-GCM)로 암호화해 prefs("secrets")에 넣으므로 prefs 파일만 빼가도 못 읽는다.
- * 이 prefs는 백업에서 뺀다(backup_rules.xml): 다른 폰으로 복원되면 키가 없어 못 푼다.
+ * 백업은 통째로 꺼 두었다(data_extraction_rules.xml): 다른 폰으로 복원되어도 키가 없어 못 푼다.
  */
 @Singleton
 class SecretStore @Inject constructor(@ApplicationContext ctx: Context) {

@@ -61,6 +61,10 @@ class Connection @Inject constructor(private val pair: PairSettings) {
     /** PC 가 요청 없이 보낸 `msg` 프레임(새 쪽지) */
     val pushes: SharedFlow<JSONObject> = _pushes
 
+    private val _agPushes = MutableSharedFlow<JSONObject>(extraBufferCapacity = 512)
+    /** PC 가 요청 없이 보낸 `ag` 프레임(에이전트 속봉투 — [AgentLink] 가 푼다) */
+    val agPushes: SharedFlow<JSONObject> = _agPushes
+
     private val pending = ConcurrentHashMap<String, Channel<JSONObject>>()
     private val lock = Any()
     private var wanted = false
@@ -171,6 +175,8 @@ class Connection @Inject constructor(private val pair: PairSettings) {
             pending[obj.optString("re")]?.trySend(obj)
         } else if (obj.optString("t") == "msg") {
             _pushes.tryEmit(obj)
+        } else if (obj.optString("t") == "ag") {
+            _agPushes.tryEmit(obj)
         }
     }
 

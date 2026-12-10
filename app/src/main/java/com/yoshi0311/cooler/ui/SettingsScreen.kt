@@ -54,7 +54,12 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
     var asking by remember { mutableStateOf<PendingContact?>(null) }
     val ttNames by vm.ttNames.collectAsStateWithLifecycle()
     var askClearContacts by remember { mutableStateOf(false) }
+    val updating by vm.updating.collectAsStateWithLifecycle()
+    val newRelease by vm.newRelease.collectAsStateWithLifecycle()
     val pickZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.importContacts(uri) }
+    val saveData = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> if (uri != null) vm.exportData(uri) }
+    var importUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val openData = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> importUri = uri }
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     val keepAlive by vm.keepAlive.collectAsStateWithLifecycle()
     val showTitle by vm.showTitle.collectAsStateWithLifecycle()
@@ -158,6 +163,19 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
             Section("저장된 메시지")
             Text("폰에 받은·보낸 메시지 ${total}통이 저장되어 있습니다.", color = MaterialTheme.colorScheme.onSurface)
             OutlinedButton(onClick = { askClear = true }, enabled = total > 0) { Text("받은·보낸 메시지 모두 지우기") }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Section("앱 업데이트")
+            Text("지금 판 ${com.yoshi0311.cooler.BuildConfig.VERSION_NAME}. 누를 때만 GitHub에서 새 판을 찾습니다. 덮어 까므로 연동·메시지·설정은 그대로 남습니다.", color = sub, fontSize = 13.sp)
+            OutlinedButton(onClick = { vm.checkUpdate() }, enabled = !updating) { Text(if (updating) "확인하는 중…" else "앱 업데이트") }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Section("자료 옮기기")
+            Text("저장된 메시지·읽음·별표·설정·연락처·조직도·시간표를 zip 하나로 내보내고 들여옵니다. 열쇠는 담지 않으므로 새 폰에서는 PC와 다시 연동해야 합니다. zip은 암호화되지 않아 메시지 본문과 연락처가 그대로 들어 있습니다 — 클라우드나 메신저에 올리지 말고 직접 옮겨 주세요.", color = sub, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { saveData.launch("꿀메신저-자료.zip") }) { Text("내보내기") }
+                OutlinedButton(onClick = { openData.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) { Text("들여오기") }
+            }
         }
     }
 
@@ -196,6 +214,24 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
             text = { Text("등록한 연락처 ${phones.size}명과 확인 필요 ${pending.size}명을 이 폰에서 지웁니다. 내선 앞 번호는 남습니다.") },
             confirmButton = { TextButton(onClick = { askClearContacts = false; vm.clearContacts() }) { Text("지우기") } },
             dismissButton = { TextButton(onClick = { askClearContacts = false }) { Text("취소") } },
+        )
+    }
+    newRelease?.let { r ->
+        AlertDialog(
+            onDismissRequest = { vm.newRelease.value = null },
+            title = { Text("새 판 ${r.name}") },
+            text = { Text(r.notes.ifBlank { "고친 것 설명이 없습니다." } + "\n\n받아서 서명을 확인한 뒤 설치 화면을 띄웁니다.") },
+            confirmButton = { TextButton(onClick = { vm.installUpdate(r) }) { Text("받아서 설치") } },
+            dismissButton = { TextButton(onClick = { vm.newRelease.value = null }) { Text("나중에") } },
+        )
+    }
+    importUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { importUri = null },
+            title = { Text("자료를 들여올까요?") },
+            text = { Text("지금 폰에 있는 메시지·설정·연락처를 zip의 것으로 바꾸고 앱을 다시 켭니다. 연동(열쇠)은 그대로입니다.") },
+            confirmButton = { TextButton(onClick = { importUri = null; vm.importData(uri) }) { Text("들여오기") } },
+            dismissButton = { TextButton(onClick = { importUri = null }) { Text("취소") } },
         )
     }
     if (askUnpair) {

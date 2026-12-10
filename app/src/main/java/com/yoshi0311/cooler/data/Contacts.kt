@@ -122,7 +122,7 @@ fun matchContacts(rows: List<PendingContact>, people: List<Person>): ContactMatc
     return ContactMatch(attached, pending.distinct(), skipped)
 }
 
-/** 교사 연락처(개인 번호·내선·업무분장)와 내선 앞 번호. 폰 안 파일 하나에만 둔다(백업에서도 뺀다 — backup_rules.xml) */
+/** 교사 연락처(개인 번호·내선·업무분장)와 내선 앞 번호. 폰 안 파일 하나에만 둔다(백업은 통째로 꺼 두었다 — data_extraction_rules.xml) */
 @Singleton
 class ContactStore @Inject constructor(@ApplicationContext private val ctx: Context, private val org: OrgStore) {
     private val file = File(ctx.filesDir, "contacts.json")

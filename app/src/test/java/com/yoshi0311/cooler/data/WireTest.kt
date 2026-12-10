@@ -35,6 +35,24 @@ class WireTest {
         assertThrows(Exception::class.java) { Wire.open(key, "phone", bad) }
     }
 
+    // 에이전트 속봉투 — 기준값은 pc/tests/test_wire.py 와 같다
+    private val agPlain = """{"t":"ag_list","id":"g1","ts":1796700000000}"""
+    private val agFrame = """{"n":"ZGVmZ2hpamtsbW5v","c":"Vldu/31Muqxv9qdjF7ByiDrlceFsBwjEx/vxhtNiEgUKFG4GO/P4dnAfdMdgzkAeJOZfHz1YyAocZAvY"}"""
+    private val agKey get() = javax.crypto.spec.SecretKeySpec(Wire.agKey(key), "AES")
+
+    @Test fun agKeyMatchesReference() =
+        assertEquals("fda9151b8ce90279f9a7dcee0b877330cd501cf10d2fa7c7abe67e44184866cf", Wire.agKey(key).joinToString("") { "%02x".format(it) })
+
+    @Test fun agSealMatchesReference() = assertEquals(agFrame, Wire.sealWith(agKey, "phone-ag", agPlain, nonce))
+
+    @Test fun agOpen() {
+        assertEquals(agPlain, Wire.openWith(agKey, "phone-ag", agFrame))
+        assertThrows(Exception::class.java) { Wire.openWith(agKey, "pc-ag", agFrame) }        // 보낸 쪽이 다르면 안 풀린다
+        assertThrows(Exception::class.java) { Wire.open(key, "phone", agFrame) }               // 쪽지 열쇠로는 안 풀린다
+        val r = Wire.sealWith(agKey, "pc-ag", agPlain)                                         // IV 를 스스로 뽑는 길
+        assertEquals(agPlain, Wire.openWith(agKey, "pc-ag", r))
+    }
+
     @Test fun randomNonceRoundTrip() {
         val a = Wire.seal(key, "pc", plain)
         val b = Wire.seal(key, "pc", plain)
