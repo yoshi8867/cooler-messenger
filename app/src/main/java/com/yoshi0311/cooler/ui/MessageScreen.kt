@@ -237,7 +237,8 @@ private fun MessageBody(
                     },
                     color = sub, fontSize = 13.sp, modifier = Modifier.clickable(onClick = onSender),
                 )
-                if (m.toLine.isNotBlank()) Text("받는사람 " + m.toLine, color = sub, fontSize = 13.sp)
+                // 전체 발송이면 머릿수(「나 포함 N명」) 없이 「전체 발송」만
+                if (m.toLine.isNotBlank()) Text("받는사람 " + if ("전체 발송" in m.toLine) "전체 발송" else m.toLine, color = sub, fontSize = 13.sp)
             }
             if (m.ccLine.isNotBlank()) Text("참조 " + m.ccLine, color = sub, fontSize = 13.sp)
             Text(m.at, color = sub, fontSize = 13.sp)
