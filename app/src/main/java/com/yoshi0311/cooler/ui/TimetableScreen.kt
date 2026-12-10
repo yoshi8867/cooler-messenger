@@ -96,6 +96,9 @@ fun TimetableScreen(vm: AppViewModel, onBack: () -> Unit, onPick: () -> Unit) {
     var error by remember { mutableStateOf("") }
     var picking by remember { mutableStateOf(false) }                  // 주 고르는 창
     var off by remember { mutableStateOf(emptySet<String>()) }        // 범례에서 꺼 둔 사람
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var bells by remember { mutableStateOf(Bells.load(ctx)) }          // 교시 시각 묶음들과 고른 것
+    var bellOpen by remember { mutableStateOf(false) }
     val asks = people.map { chosen[it.id] ?: it.name }.distinct()
     // 넣어 둔 것으로 바로 그리고, 그 사이 PC 에 달라진 것만 묻는다(넣어 둔 것이 있으면 실패해도 조용히 둔다)
     LaunchedEffect(Unit) {
@@ -129,7 +132,7 @@ fun TimetableScreen(vm: AppViewModel, onBack: () -> Unit, onPick: () -> Unit) {
             val at = remember(tables, off, people) {
                 tables.flatMapIndexed { i, t -> if (t == null || people[i].id in off) emptyList() else t.cells.map { (it.day to it.period) to (i to it) } }.groupBy({ it.first }, { it.second })
             }
-            TtGrid(monday, at, many, people)
+            TtGrid(monday, at, many, people, bells.first[bells.second]) { bellOpen = true }
             // 범례: 색 × 이름(누르면 그 사람을 끄고 켠다)과 사람 더 고르기
             FlowRow(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (many) people.forEachIndexed { i, p ->
@@ -155,6 +158,7 @@ fun TimetableScreen(vm: AppViewModel, onBack: () -> Unit, onPick: () -> Unit) {
         }
     }
 
+    if (bellOpen) BellDialog(bells.first, bells.second, onDismiss = { bellOpen = false }) { list, pick -> bells = list to pick; Bells.save(ctx, list, pick) }
     if (picking && d != null) WeekPicker(d, onDismiss = { picking = false }) { week = it; picking = false }
 
     // 컴시간에 같은 이름이 여럿: 누구인지 한 번 고르면 기억한다(설정에서 지울 수 있다)
@@ -212,7 +216,8 @@ private fun WeekPicker(d: Timetable, onDismiss: () -> Unit, onPick: (Int) -> Uni
  * 4교시와 5교시 사이에는 선 없는 얇은 빈 줄(점심), 오늘의 열에는 굵은 테두리
  */
 @Composable
-private fun TtGrid(monday: LocalDate?, at: Map<Pair<Int, Int>, List<Pair<Int, TtCell>>>, many: Boolean, people: List<Person>) {
+private fun TtGrid(monday: LocalDate?, at: Map<Pair<Int, Int>, List<Pair<Int, TtCell>>>, many: Boolean, people: List<Person>, bell: Bell, onBell: () -> Unit) {
+    val times = bell.times()
     val line = MaterialTheme.colorScheme.outline
     val ink = MaterialTheme.colorScheme.onSurface
     val soft = MaterialTheme.colorScheme.onSurfaceVariant
@@ -233,7 +238,8 @@ private fun TtGrid(monday: LocalDate?, at: Map<Pair<Int, Int>, List<Pair<Int, Tt
         },
     ) {
         Row(Modifier.fillMaxWidth().height(34.dp)) {
-            Box(Modifier.width(side).fillMaxHeight().border(0.5.dp, line), contentAlignment = Alignment.Center) { Text("교시", fontSize = 11.sp, color = soft) }
+            // 「교시」를 누르면 교시 시각 창
+            Box(Modifier.width(side).fillMaxHeight().border(0.5.dp, line).clickable(onClick = onBell), contentAlignment = Alignment.Center) { Text("교시", fontSize = 11.sp, color = strong, textDecoration = TextDecoration.Underline) }
             WEEKDAYS.forEachIndexed { i, w ->
                 val day = monday?.plusDays(i.toLong())
                 val now = i + 1 == todayCol
@@ -249,9 +255,15 @@ private fun TtGrid(monday: LocalDate?, at: Map<Pair<Int, Int>, List<Pair<Int, Tt
             }
         }
         for (p in 1..last) {
-            if (p == 5) Box(Modifier.fillMaxWidth().height(8.dp))          // 점심 — 열 사이 선이 없다
+            if (p == bell.after + 1) Box(Modifier.fillMaxWidth().height(8.dp))          // 점심 — 열 사이 선이 없다(고른 교시 시각의 점심 자리)
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 46.dp)) {
-                Box(Modifier.width(side).fillMaxHeight().border(0.5.dp, line), contentAlignment = Alignment.Center) { Text("$p", fontSize = 13.sp, color = soft) }
+                Box(Modifier.width(side).fillMaxHeight().border(0.5.dp, line), contentAlignment = Alignment.Center) {
+                    // 교시 번호 아래에 시작 시각(고른 교시 시각 묶음에서)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("$p", fontSize = 13.sp, color = soft)
+                        times.getOrNull(p - 1)?.let { Text(hm(it.first), fontSize = 9.sp, lineHeight = 10.sp, color = soft) }
+                    }
+                }
                 for (day in 1..5) {
                     val here = at[day to p].orEmpty()
                     // 수업이 하나라도 있으면 흰 칸. 사라진 수업만 있는 칸은 빈 시간 바탕 그대로
