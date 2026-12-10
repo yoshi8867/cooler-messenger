@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
@@ -255,14 +256,17 @@ private fun TtGrid(monday: LocalDate?, at: Map<Pair<Int, Int>, List<Pair<Int, Tt
                     val here = at[day to p].orEmpty()
                     // 수업이 하나라도 있으면 흰 칸. 사라진 수업만 있는 칸은 빈 시간 바탕 그대로
                     Box(Modifier.weight(1f).fillMaxHeight().border(0.5.dp, line).background(if (here.any { !it.second.gone }) Color.White else blank)) {
-                        Column(Modifier.align(Alignment.Center).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        // 여럿 보기의 카드는 칸 위쪽부터 쌓는다(한 명 보기의 글자는 가운데)
+                        Column(Modifier.align(if (many) Alignment.TopCenter else Alignment.Center).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             here.forEach { (i, c) ->
                                 // 여럿 보기: 수업마다 카드. 통상과 달라진 것은 그 카드 오른쪽 위에 빨간 점 —
                                 // 생긴 수업은 그 사람 색 카드에, 사라진 수업은 흰 카드에 줄 그은 글씨로
                                 if (many) Box(Modifier.padding(horizontal = 2.dp).fillMaxWidth()) {
-                                    Text(
-                                        people[i].name + ".\n" + c.label, fontSize = 10.sp, lineHeight = 12.sp, textAlign = TextAlign.Center, maxLines = 2, softWrap = false,
-                                        color = if (c.gone) soft else Color(0xFF1B1B1B), textDecoration = if (c.gone) TextDecoration.LineThrough else TextDecoration.None,
+                                    // 이름과 수업을 한 줄에. 칸이 좁으면 넘치지 않게 글씨를 줄인다(10sp → 최소 5sp)
+                                    androidx.compose.foundation.text.BasicText(
+                                        people[i].name + " " + c.label, maxLines = 1, softWrap = false,
+                                        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 5.sp, maxFontSize = 10.sp, stepSize = 0.5.sp),
+                                        style = TextStyle(textAlign = TextAlign.Center, color = if (c.gone) soft else Color(0xFF1B1B1B), textDecoration = if (c.gone) TextDecoration.LineThrough else TextDecoration.None),
                                         modifier = Modifier.fillMaxWidth()
                                             .then(if (c.gone) Modifier.background(Color.White, RoundedCornerShape(3.dp)).border(0.5.dp, line, RoundedCornerShape(3.dp)) else Modifier.background(SHADES[i % SHADES.size], RoundedCornerShape(3.dp)))
                                             .padding(horizontal = 1.dp, vertical = 1.dp),
