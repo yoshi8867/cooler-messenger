@@ -64,9 +64,8 @@ import com.yoshi0311.cooler.data.sizeLabel
 
 /** 메시지 읽기. 열면 읽음으로 바꾼다(폰 안에서만 — 쿨메신저에서는 그대로 안 읽음) */
 @Composable
-fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, onCompose: (mode: String, m: MessageEntity) -> Unit, onWrite: (Person) -> Unit, onHistory: (Person) -> Unit, onTimetable: (Person) -> Unit = {}) {
+fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, onCompose: (mode: String, m: MessageEntity) -> Unit, onWrite: (Person) -> Unit, onHistory: (Person) -> Unit, onTimetable: (Person) -> Unit = {}, onTag: (String) -> Unit = {}) {
     var who by remember { mutableStateOf<Person?>(null) }
-    val favorites by vm.orgFavorites.collectAsStateWithLifecycle()
     val flow = remember(box, key) { vm.message(box, key) }
     val m by flow.collectAsStateWithLifecycle(initialValue = null)
     LaunchedEffect(box, key) { vm.markRead(box, key) }
@@ -127,16 +126,17 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
                         onFile = { i, f -> if (vm.tapFile(box, key, i, f.size)) askFile = i to f },
                     ) { who = vm.personOf(it.sender) }
                 }
-                if (box == MessageSync.SENT) Spacer(Modifier.height(64.dp))     // 떠 있는 버튼에 끝 글이 가리지 않게
+                if (box == MessageSync.SENT) Spacer(Modifier.height(32.dp))     // 떠 있는 버튼에 끝 글이 가리지 않게
             }
             // 보낸 쪽지: 오른쪽 아래에 「수신 확인」(모두 열었다) 또는 「미확인」, 미확인이면 그 왼쪽에 「발송 취소」
             val a = acks
             if (box == MessageSync.SENT && m != null && a != null) Row(
-                Modifier.align(Alignment.BottomEnd).padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+                Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (a.recall) FloatPill("발송 취소", MaterialTheme.colorScheme.error, enabled = !recalling) { askRecall = true }
-                FloatPill(if (a.recall) "미확인" else "수신 확인", if (a.recall) Color(0xFF8A6D00) else HeaderBlueDeep) { showAcks = true }
+                // HTML·−·+ 버튼과 같은 작은 회색 버튼
+                if (a.recall) BodyButton("발송 취소") { if (!recalling) askRecall = true }
+                BodyButton(if (a.recall) "미확인" else "수신 확인") { showAcks = true }
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -194,7 +194,7 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
         )
     }
     who?.let { p ->
-        PersonSheet(p, p.id in favorites, vm.phoneOf(p), vm.directOf(p), vm.extOf(p), vm.dutyOf(p), onDismiss = { who = null }, onWrite = onWrite, onHistory = onHistory, onFavorite = { vm.toggleOrgFavorite(p.id) }, onTimetable = onTimetable)
+        PersonSheet(vm, p, onDismiss = { who = null }, onWrite = onWrite, onHistory = onHistory, onTag = onTag, onTimetable = onTimetable)
     }
 }
 
@@ -247,17 +247,6 @@ internal fun RecallDialog(acks: Acks?, onDismiss: () -> Unit, onConfirm: () -> U
         confirmButton = { TextButton(onClick = onConfirm) { Text("발송 취소") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
     )
-}
-
-/** 본문 위에 떠 있는 둥근 글자 버튼 */
-@Composable
-private fun FloatPill(label: String, color: Color, enabled: Boolean = true, onClick: () -> Unit) {
-    androidx.compose.material3.Surface(
-        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(50), color = if (enabled) color else MaterialTheme.colorScheme.outline,
-        shadowElevation = 4.dp,
-    ) {
-        Text(label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp))
-    }
 }
 
 /** '2026/12/11 12:42:06' → '12/11 12:42' */

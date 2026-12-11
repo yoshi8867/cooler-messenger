@@ -143,6 +143,7 @@ fun MainNavigation(vm: AppViewModel) {
                         onWrite = { p -> vm.startCompose(Draft.SEND, to = p); openCompose() },
                         onHistory = { p -> vm.query.value = InboxQuery(scope = 2, text = p.name); backStack.removeLastOrNull() },
                         onTimetable = { p -> openTimetable(listOf(p)) },
+                        onTag = { name -> vm.orgTagSel.value = listOf(name); goTab(OrgChart) },
                     )
                 }
                 entry<Compose> { ComposeScreen(vm, state, onPick = { cc -> vm.pickingCc = cc; backStack.add(PickPerson) }, onBack = { backStack.removeLastOrNull() }) }

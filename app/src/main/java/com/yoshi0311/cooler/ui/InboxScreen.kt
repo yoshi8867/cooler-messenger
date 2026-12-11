@@ -305,14 +305,15 @@ private fun MessageRowCard(row: MessageRow, today: LocalDate, q: InboxQuery, bod
                 // 보낸 쪽지를 아직 안 연 사람이 있으면 「미확인」(모두 열었으면 아무것도 없다). 누르면 그 왼쪽에 「발송 취소」
                 if (unconfirmed) {
                     var armed by remember(row.key) { mutableStateOf(false) }
+                    val grey = MaterialTheme.colorScheme.onSurfaceVariant
                     if (armed) Text(
                         "발송 취소", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(end = 6.dp).background(MaterialTheme.colorScheme.error, RoundedCornerShape(4.dp))
+                        modifier = Modifier.padding(end = 6.dp).background(Color(0x99000000), RoundedCornerShape(4.dp))
                             .clickable { armed = false; onRecall() }.padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                     Text(
-                        "미확인", color = Color(0xFF8A6D00), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(end = 8.dp).border(1.dp, Color(0xFF8A6D00), RoundedCornerShape(4.dp))
+                        "미확인", color = grey, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(end = 8.dp).border(1.dp, grey, RoundedCornerShape(4.dp))
                             .clickable { armed = !armed }.padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }

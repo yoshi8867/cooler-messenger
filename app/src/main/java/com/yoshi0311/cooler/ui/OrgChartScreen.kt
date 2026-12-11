@@ -62,7 +62,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yoshi0311.cooler.R
 import com.yoshi0311.cooler.data.hangulMatch
 import com.yoshi0311.cooler.data.net.ConnState
-import com.yoshi0311.cooler.data.net.OrgGroup
 import com.yoshi0311.cooler.data.net.OrgRow
 import com.yoshi0311.cooler.data.net.PATH_SEP
 import com.yoshi0311.cooler.data.net.orgRows
@@ -84,7 +83,6 @@ import kotlin.math.roundToInt
 /** 이만큼 밀고 손을 떼야 넘어간다 */
 
 private const val ONLINE = "온라인"
-private const val FAV_PATH = "즐겨찾기"
 
 /** 이름·초성, 또는 부서·담당·내선의 일부 */
 private fun Person.matches(path: String, q: String) =
@@ -107,7 +105,6 @@ fun OrgChartScreen(
 ) {
     val groups by vm.orgGroups.collectAsStateWithLifecycle()
     val collapsed by vm.orgCollapsed.collectAsStateWithLifecycle()
-    val favorites by vm.orgFavorites.collectAsStateWithLifecycle()
     val refreshing by vm.orgRefreshing.collectAsStateWithLifecycle()
     var text by rememberSaveable { mutableStateOf("") }
     var sheet by remember { mutableStateOf<Person?>(null) }
@@ -132,23 +129,41 @@ fun OrgChartScreen(
         while (state == ConnState.Ready) { vm.refreshOrg(quiet = true); delay(600_000) }
     }
 
+    val keep = onPick == null       // 조직도 탭(고르기 화면이 아님)
+
+    // 태그: 조직도 탭에서 켠 것은 뷰모델에(교사 바텀시트에서 태그를 눌러 들어오게), 고르기 화면은 저마다 따로
+    val tags by vm.tags.collectAsStateWithLifecycle()
+    val tagMode by vm.tagMode.collectAsStateWithLifecycle()
+    val tabSel by vm.orgTagSel.collectAsStateWithLifecycle()
+    var pickSel by remember { mutableStateOf(emptyList<String>()) }
+    val sel = (if (keep) tabSel else pickSel).filter { s -> tags.any { it.name == s } }
+    val setSel: (List<String>) -> Unit = { if (keep) vm.orgTagSel.value = it else pickSel = it }
+    var tagEditing by remember { mutableStateOf(false) }
+    var tagDialog by remember { mutableStateOf<String?>(null) }     // "" 이면 새 태그, 아니면 그 태그 이름 바꾸기
+    var tagging by remember { mutableStateOf(false) }               // 고른 사람들에게 태그 붙이기
+
     val q = text.trim()
-    val shown = remember(groups, favorites, q) {
-        val favs = groups.flatMap { it.people }.filter { it.id in favorites }.distinctBy { it.id }
-        (if (favs.isEmpty() || q.isNotEmpty()) groups else listOf(OrgGroup("", FAV_PATH, favs)) + groups)
-            .map { g -> g.copy(people = g.people.filter { q.isEmpty() || it.matches(g.path, q) }) }
+    val shown = remember(groups, q, tags, sel, tagMode) {
+        val byTag = tagFilter(tags, sel, tagMode)
+        // 검색어가 태그 이름에 걸리면 그 태그를 가진 사람도 나온다
+        val byText = if (q.isEmpty()) emptySet() else tags.filter { it.name.contains(q, true) }.flatMap { it.members }.toSet()
+        groups
+            .map { g -> g.copy(people = g.people.filter { p ->
+                val key = vm.tagKey(p)
+                (byTag == null || key in byTag) && (q.isEmpty() || p.matches(g.path, q) || key in byText)
+            }) }
             .filter { it.people.isNotEmpty() }
     }
     val underOf = { path: String -> shown.filter { it.path == path || it.path.startsWith(path + PATH_SEP) }.flatMap { it.people }.distinctBy { it.id } }
 
-    // 찾는 중에는 다 편다
-    val rows = remember(shown, collapsed, q) { orgRows(shown, if (q.isEmpty()) collapsed else emptySet()) }
+    // 찾거나 태그로 거르는 중에는 다 편다
+    val filtering = q.isNotEmpty() || sel.isNotEmpty()
+    val rows = remember(shown, collapsed, filtering) { orgRows(shown, if (!filtering) collapsed else emptySet()) }
 
     // 마지막으로 보던 자리에서 시작하고, 스크롤이 멈출 때마다 적어 둔다(거르는 중의 자리는 적지 않는다)
-    val keep = onPick == null
     val start = remember { if (keep) vm.orgScroll else 0 to 0 }
     val listState = rememberLazyListState(start.first, start.second)
-    val unfiltered by rememberUpdatedState(q.isEmpty())
+    val unfiltered by rememberUpdatedState(!filtering)
     if (keep) LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }.collect { moving ->
             if (!moving && unfiltered) vm.orgScroll = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
@@ -198,7 +213,7 @@ fun OrgChartScreen(
                         val under = if (!marking) emptyList() else remember(shown, r.path) { underOf(r.path) }
                         val n = under.count { u -> chosen.any { it.id == u.id } }
                         FolderRow(
-                            r, open = q.isNotEmpty() || r.path !in collapsed,
+                            r, open = filtering || r.path !in collapsed,
                             mark = if (!marking) null else if (n == 0) R.drawable.ic_check_box_blank else if (n == under.size) R.drawable.ic_check_box else R.drawable.ic_check_box_some,
                             onMark = {
                                 chosen = if (n == under.size) chosen.filterNot { c -> under.any { it.id == c.id } }
@@ -206,10 +221,10 @@ fun OrgChartScreen(
                                 if (selecting && chosen.isEmpty()) selecting = false
                             },
                             onHold = { hold(underOf(r.path)) },
-                        ) { if (q.isEmpty()) vm.toggleOrgGroup(r.path) }      // 찾는 중에는 다 펴 보이니 눌러도 그대로 — 안 보이는 채로 기억만 뒤집히지 않게
+                        ) { if (!filtering) vm.toggleOrgGroup(r.path) }      // 찾는 중에는 다 펴 보이니 눌러도 그대로 — 안 보이는 채로 기억만 뒤집히지 않게
                     }
                     else PersonRow(
-                        p, r.depth, p.id in favorites && r.path != FAV_PATH,
+                        p, r.depth,
                         checked = if (!marking) null else chosen.any { it.id == p.id },
                         onHold = { hold(listOf(p)) },
                         onSwipe = if (marking) null else ({ write -> if (write) onWrite(p) else onHistory(p) }),
@@ -219,48 +234,90 @@ fun OrgChartScreen(
             // 여러 명 고르는 중: 검색 줄 바로 위 오른쪽에 떠 있는 버튼
             if (selecting) Row(Modifier.align(Alignment.BottomEnd).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 // 둘 이상 골랐으면 함께 보는 시간표(같이 빈 시간 찾기)
+                FloatButton(null, "태그") { tagging = true }
                 if (chosen.size >= 2) FloatButton(R.drawable.ic_timetable, "시간표") { val list = chosen; stopSelecting(); onTimetable(list) }
                 FloatButton(R.drawable.ic_mail, "메시지") { val list = chosen; stopSelecting(); onWriteMany(list) }
             }
         }
+        // 고르는 중에 태그로 걸렀으면 보이는 사람을 한 번에 체크하거나 푼다
+        val visible = if (marking && sel.isNotEmpty()) shown.flatMap { it.people }.distinctBy { it.id } else emptyList()
+        val allIn = visible.isNotEmpty() && visible.all { v -> chosen.any { it.id == v.id } }
+        TagBar(
+            tags, sel, tagMode, tagEditing,
+            onTap = { name -> if (tagEditing) tagDialog = name else setSel(tagTapped(sel, name, tagMode)) },
+            onMode = { val m = vm.cycleTagMode(); if (m == com.yoshi0311.cooler.data.net.TagStore.ONE && sel.size > 1) setSel(listOf(sel.last())) },
+            onEdit = { tagEditing = !tagEditing },
+            onAdd = { tagDialog = "" },
+            all = if (visible.isEmpty()) null else if (allIn) "${visible.size}명 모두 풀기" else "${visible.size}명 모두 선택",
+            onAll = {
+                chosen = if (allIn) chosen.filterNot { c -> visible.any { it.id == c.id } } else chosen + visible.filterNot { v -> chosen.any { it.id == v.id } }
+                if (selecting && chosen.isEmpty()) selecting = false
+            },
+        )
         OrgSearchBar(text, onText = { if (it.isEmpty() && text.isNotEmpty()) clears++; text = it }, done = if (onPick == null) null else "완료 (${chosen.size})", onDone = { onPick?.invoke(chosen) })
     }
 
     sheet?.let { p ->
-        PersonSheet(p, p.id in favorites, vm.phoneOf(p), vm.directOf(p), vm.extOf(p), vm.dutyOf(p), onDismiss = { sheet = null }, onWrite = onWrite, onHistory = onHistory, onFavorite = { vm.toggleOrgFavorite(p.id) }, onTimetable = { onTimetable(listOf(it)) })
+        PersonSheet(
+            vm, p, onDismiss = { sheet = null }, onWrite = onWrite, onHistory = onHistory, onTimetable = { onTimetable(listOf(it)) },
+            onTag = { name -> sheet = null; text = ""; setSel(listOf(name)) },
+        )
+    }
+    if (tagging) TagAssignSheet(vm, chosen, onDismiss = { tagging = false })
+    tagDialog?.let { name ->
+        if (name.isEmpty()) TagNameDialog("새 태그", onDismiss = { tagDialog = null }, onSave = vm::addTag)
+        else TagNameDialog("태그 이름 바꾸기", init = name, onDismiss = { tagDialog = null }, onSave = { vm.renameTag(name, it).also { ok -> if (ok && !keep) pickSel = pickSel.map { s -> if (s == name) it.trim() else s } } }, onDelete = { vm.deleteTag(name) })
     }
 }
 
 @Composable
-private fun FloatButton(icon: Int, label: String, onClick: () -> Unit) {
+private fun FloatButton(icon: Int?, label: String, onClick: () -> Unit) {
     Row(
         Modifier.shadow(6.dp, RoundedCornerShape(50)).background(HeaderBlueDeep, RoundedCornerShape(50)).clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ic(icon, Color.White, size = 20.dp)
-        Text("  $label", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        if (icon != null) Ic(icon, Color.White, size = 20.dp)
+        Text(if (icon != null) "  $label" else label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
     }
 }
 
 /**
  * 사람을 눌렀을 때 아래에서 올라오는 메뉴(쿨메신저 우클릭 메뉴에서 쓸 것만). 읽기 화면의 보낸사람에서도 쓴다.
- * [phone] 은 등록해 둔 개인 번호, [direct] 는 내선 앞 번호 + [ext], [duty] 는 업무분장. 없으면 빈 글
+ * 번호는 등록해 둔 개인 번호, 내선(앞 번호 + 내선), 업무분장 — 없으면 그 줄이 없다.
+ * 메시지 버튼 줄 위에 그 사람의 태그. 태그를 누르면 [onTag](조직도를 그 태그로 거른다)
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun PersonSheet(p: Person, favorite: Boolean, phone: String, direct: String, ext: String, duty: String, onDismiss: () -> Unit, onWrite: (Person) -> Unit, onHistory: (Person) -> Unit, onFavorite: () -> Unit, onTimetable: ((Person) -> Unit)? = null) {
+fun PersonSheet(vm: AppViewModel, p: Person, onDismiss: () -> Unit, onWrite: (Person) -> Unit, onHistory: (Person) -> Unit, onTimetable: ((Person) -> Unit)? = null, onTag: (String) -> Unit) {
     val ctx = LocalContext.current
+    val phone = vm.phoneOf(p)
+    val direct = vm.directOf(p)
+    val ext = vm.extOf(p)
+    val duty = vm.dutyOf(p)
+    val tags by vm.tags.collectAsStateWithLifecycle()
+    val mine = tags.filter { vm.tagKey(p) in it.members }
+    var tagging by remember { mutableStateOf(false) }
+    if (tagging) TagAssignSheet(vm, listOf(p), onDismiss = { tagging = false })
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
             Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 StatusDot(p.st)
                 Spacer(Modifier.width(8.dp))
                 Text(p.name, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text("  " + listOf(p.dept, p.role, p.st.takeIf { it != "?" }.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("  " + listOf(p.dept, p.role).filter { it.isNotBlank() }.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             val card = MaterialTheme.colorScheme.surfaceContainerLow      // 밀리는 줄 뒤로 색 띠가 비치지 않게
-            SheetItem(R.drawable.ic_edit, "메시지 보내기") { onDismiss(); onWrite(p) }
-            SheetItem(R.drawable.ic_mail, "주고받은 메시지 보기") { onDismiss(); onHistory(p) }
+            androidx.compose.foundation.layout.FlowRow(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                mine.forEach { t -> TagPill(t.name) { onDismiss(); onTag(t.name) } }
+                TagPill("＋ 태그", neutral = true) { tagging = true }
+            }
+            Row(Modifier.fillMaxWidth()) {
+                SheetItem(R.drawable.ic_edit, "메시지 보내기", modifier = Modifier.weight(1f)) { onDismiss(); onWrite(p) }
+                SheetItem(R.drawable.ic_mail, "받은 메시지", modifier = Modifier.weight(1f)) { onDismiss(); onHistory(p) }
+            }
             if (onTimetable != null) SheetItem(R.drawable.ic_timetable, "시간표") { onDismiss(); onTimetable(p) }
             // 번호 줄은 메시지함·조직도와 같은 손짓: 왼쪽으로 밀면 전화, (휴대전화는) 오른쪽으로 밀면 문자. 눌러도 전화
             if (direct.isNotEmpty()) SwipeRow(start = null, end = R.drawable.ic_call to "전화 걸기", onSwipe = { onDismiss(); ctx.openUri("tel:$direct") }) {
@@ -271,7 +328,7 @@ fun PersonSheet(p: Person, favorite: Boolean, phone: String, direct: String, ext
                 start = R.drawable.ic_sms to "문자 보내기", end = R.drawable.ic_call to "전화 걸기",
                 onSwipe = { toLeft -> onDismiss(); ctx.openUri(if (toLeft) "tel:$phone" else "smsto:$phone") },
             ) {
-                Box(Modifier.background(card)) { SheetItem(R.drawable.ic_call, "휴대전화  $phone", note = "문자 →  ← 전화") { onDismiss(); ctx.openUri("tel:$phone") } }
+                Box(Modifier.background(card)) { SheetItem(R.drawable.ic_smartphone, "휴대전화  $phone", note = "문자 →  ← 전화") { onDismiss(); ctx.openUri("tel:$phone") } }
             }
             if (duty.isNotEmpty()) {
                 var open by remember(p.id) { mutableStateOf(false) }
@@ -283,16 +340,15 @@ fun PersonSheet(p: Person, favorite: Boolean, phone: String, direct: String, ext
                 }
                 if (open) Text(duty, Modifier.padding(start = 58.dp, end = 22.dp, bottom = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 21.sp)
             }
-            SheetItem(if (favorite) R.drawable.ic_star else R.drawable.ic_star_outline, if (favorite) "즐겨찾기에서 빼기" else "즐겨찾기에 추가") { onFavorite(); onDismiss() }
         }
     }
 }
 
 /** [strong] 은 굵게·밑줄로 보일 끝 글자 수(내선번호의 내선 부분) */
 @Composable
-private fun SheetItem(icon: Int, label: String, enabled: Boolean = true, note: String = "", strong: Int = 0, onClick: () -> Unit) {
+private fun SheetItem(icon: Int, label: String, enabled: Boolean = true, note: String = "", strong: Int = 0, modifier: Modifier = Modifier.fillMaxWidth(), onClick: () -> Unit) {
     val ink = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 22.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.clickable(enabled = enabled, onClick = onClick).padding(horizontal = 22.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Ic(icon, ink, size = 22.dp)
         Spacer(Modifier.width(14.dp))
         Text(
@@ -334,24 +390,23 @@ private fun StatusDot(st: String) {
 }
 
 @Composable
-private fun PersonRow(p: Person, depth: Int, starred: Boolean, checked: Boolean? = null, onHold: () -> Unit = {}, onSwipe: ((write: Boolean) -> Unit)? = null, onClick: () -> Unit) {
+private fun PersonRow(p: Person, depth: Int, checked: Boolean? = null, onHold: () -> Unit = {}, onSwipe: ((write: Boolean) -> Unit)? = null, onClick: () -> Unit) {
     val mail = R.drawable.ic_mail
     SwipeRow(
         start = if (onSwipe != null) mail to "받은 메시지" else null, end = if (onSwipe != null) mail to "메시지 보내기" else null,
         onSwipe = { toLeft -> onSwipe?.invoke(toLeft) },
-    ) { PersonRowBody(p, depth, starred, checked, onHold, onClick) }
+    ) { PersonRowBody(p, depth, checked, onHold, onClick) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PersonRowBody(p: Person, depth: Int, starred: Boolean, checked: Boolean?, onHold: () -> Unit, onClick: () -> Unit) {
+private fun PersonRowBody(p: Person, depth: Int, checked: Boolean?, onHold: () -> Unit, onClick: () -> Unit) {
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).combinedClickable(onClick = onClick, onLongClick = onHold)) {
         Row(Modifier.padding(start = 16.dp + INDENT * depth, end = 14.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             if (checked != null) CoolCheck(if (checked) 1 else 0, Modifier.padding(end = 8.dp))
             StatusDot(p.st)
             Spacer(Modifier.width(8.dp))
-            if (starred) Ic(R.drawable.ic_star, StarYellow, Modifier.padding(end = 3.dp), size = 15.dp)
             Text(p.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (p.st == "로그오프") sub else MaterialTheme.colorScheme.onSurface)
             Text(
                 "  " + listOf(p.role, p.tail).filter { it.isNotBlank() }.joinToString(" · "),

@@ -81,6 +81,8 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
     LaunchedEffect(Unit) { runCatching { (if (!reply && d.tos.isEmpty()) toFocus else bodyFocus).requestFocus() } }
     val groups by vm.orgGroups.collectAsStateWithLifecycle()
     val everyone = remember(groups) { groups.flatMap { it.people }.distinctBy { it.id } }
+    val tags by vm.tags.collectAsStateWithLifecycle()
+    val tagNames = remember(tags) { tags.map { it.name } }
     val toLabel = when {
         reply -> d.orig?.let { o -> nameOf(o.sender) + roleOf(o.sender).let { if (it.isEmpty()) "" else " ($it)" } }.orEmpty()
         else -> d.tos.joinToString(", ") { it.name }
@@ -109,8 +111,8 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
             if (reply) {
                 LabeledRow("받는사람") { Text(toLabel, color = ink, fontSize = 15.sp, modifier = Modifier.weight(1f)) }
             } else {
-                PeopleRow("받는사람", d.tos, everyone, toFocus, onAdd = { vm.addPerson(it, cc = false) }, onOrg = { onPick(false) }, onRemove = vm::removePerson)
-                PeopleRow("참 조", d.ccs, everyone, null, onAdd = { vm.addPerson(it, cc = true) }, onOrg = { onPick(true) }, onRemove = vm::removePerson)
+                PeopleRow("받는사람", d.tos, everyone, tagNames, toFocus, onAdd = { vm.addPerson(it, cc = false) }, onTag = { vm.addPeople(vm.tagPeople(it), cc = false) }, tagSize = { vm.tagPeople(it).size }, onOrg = { onPick(false) }, onRemove = vm::removePerson)
+                PeopleRow("참 조", d.ccs, everyone, tagNames, null, onAdd = { vm.addPerson(it, cc = true) }, onTag = { vm.addPeople(vm.tagPeople(it), cc = true) }, tagSize = { vm.tagPeople(it).size }, onOrg = { onPick(true) }, onRemove = vm::removePerson)
             }
             Box(Modifier.fillMaxWidth().heightIn(min = 160.dp).padding(14.dp)) {
                 if (d.body.isEmpty()) Text(if (d.mode == Draft.FORWARD) "덧붙일 말 (없어도 됨)" else "내용", color = sub, fontSize = 15.sp)
@@ -158,11 +160,15 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
 
 /**
  * 받는사람·참조 칸: 고른 사람들(누르면 뺀다) 뒤에 이름을 치는 칸. 치는 동안 맞는 사람이 아래에 알약 버튼으로 뜨고,
- * 누르면 들어간다("홍ㄱ"·"ㅎㄱㄷ"도 된다). 오른쪽 아이콘은 조직도에서 고르기
+ * 누르면 들어간다("홍ㄱ"·"ㅎㄱㄷ"도 된다). 이름이 걸리는 태그도 앞에 뜨고, 누르면 그 태그의 사람들이 한꺼번에 들어간다.
+ * 오른쪽 아이콘은 조직도에서 고르기
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PeopleRow(label: String, people: List<Person>, everyone: List<Person>, focus: FocusRequester?, onAdd: (Person) -> Unit, onOrg: () -> Unit, onRemove: (Person) -> Unit) {
+private fun PeopleRow(
+    label: String, people: List<Person>, everyone: List<Person>, tags: List<String>, focus: FocusRequester?,
+    onAdd: (Person) -> Unit, onTag: (String) -> Unit, tagSize: (String) -> Int, onOrg: () -> Unit, onRemove: (Person) -> Unit,
+) {
     val line = MaterialTheme.colorScheme.outline
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     val ink = MaterialTheme.colorScheme.onSurface
@@ -171,6 +177,10 @@ private fun PeopleRow(label: String, people: List<Person>, everyone: List<Person
     val found = remember(q, everyone, people) {
         val t = q.trim()
         if (t.isEmpty()) emptyList() else everyone.filter { e -> people.none { it.id == e.id } && hangulMatch(e.name, t) }.take(8)
+    }
+    val foundTags = remember(q, tags) {
+        val t = q.trim()
+        if (t.isEmpty()) emptyList() else tags.filter { it.contains(t, true) || hangulMatch(it, t) }.map { it to tagSize(it) }.filter { it.second > 0 }.take(4)
     }
     val add = { p: Person -> onAdd(p); q = "" }
     val own = remember { FocusRequester() }
@@ -201,8 +211,9 @@ private fun PeopleRow(label: String, people: List<Person>, everyone: List<Person
             }
             Ic(R.drawable.ic_account_tree, HeaderBlueDeep, Modifier.clickable(onClick = onOrg).padding(8.dp), size = 22.dp, desc = "조직도에서 고르기")
         }
-        if (found.isNotEmpty()) {
+        if (found.isNotEmpty() || foundTags.isNotEmpty()) {
             FlowRow(Modifier.padding(start = 78.dp, end = 14.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                foundTags.forEach { (name, n) -> TagPill("# $name  ${n}명", colorKey = name) { onTag(name); q = "" } }
                 found.forEach { p ->
                     Text(
                         buildAnnotatedString {

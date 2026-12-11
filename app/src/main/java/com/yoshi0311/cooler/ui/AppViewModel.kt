@@ -87,6 +87,7 @@ class AppViewModel @Inject constructor(
     private val fetcher: FileFetcher,
     private val body: com.yoshi0311.cooler.data.net.BodyStore,
     private val tt: com.yoshi0311.cooler.data.net.TimetableStore,
+    private val tagStore: com.yoshi0311.cooler.data.net.TagStore,
     /** 에이전트 탭(PC 의 Claude Code) */
     val agent: com.yoshi0311.cooler.data.net.AgentLink,
     private val backup: com.yoshi0311.cooler.data.Backup,
@@ -249,10 +250,39 @@ class AppViewModel @Inject constructor(
 
     val orgGroups = org.groups
     val orgCollapsed = org.collapsed
-    val orgFavorites = org.favorites
     val orgRefreshing = MutableStateFlow(false)
     fun toggleOrgGroup(path: String) = org.toggleCollapsed(path)
-    fun toggleOrgFavorite(id: String) = org.toggleFavorite(id)
+
+    // ── 교사 태그(docs/tags.md) ──
+    val tags = tagStore.tags
+    val tagMode = tagStore.mode
+    /** 조직도 탭에서 켜 둔 태그(누른 차례). 고르기 화면은 저마다 따로 둔다 */
+    val orgTagSel = MutableStateFlow<List<String>>(emptyList())
+    private var dupFor: List<com.yoshi0311.cooler.data.net.OrgGroup>? = null
+    private var dups = emptySet<String>()
+
+    /** 태그에 적는 교사 열쇠: 이름. 조직도에 같은 이름이 둘 이상이면 이름|직위 (직위는 해마다 바뀌어 늘 쓰지는 않는다) */
+    fun tagKey(p: Person): String {
+        val g = org.groups.value
+        if (g !== dupFor) {
+            dupFor = g
+            dups = g.flatMap { it.people }.distinctBy { it.id }.groupBy { it.name }.filterValues { it.size > 1 }.keys
+        }
+        return if (p.name in dups) p.id else p.name
+    }
+
+    /** 태그를 가진 사람들(조직도에 지금 있는 사람만) */
+    fun tagPeople(name: String): List<Person> {
+        val m = tags.value.firstOrNull { it.name == name }?.members ?: return emptyList()
+        return org.groups.value.flatMap { it.people }.distinctBy { it.id }.filter { tagKey(it) in m }
+    }
+
+    fun addTag(name: String) = tagStore.add(name)
+    fun setTag(name: String, people: List<Person>, on: Boolean) = tagStore.set(name, people.map(::tagKey), on)
+    fun renameTag(old: String, new: String): Boolean =
+        tagStore.rename(old, new).also { ok -> if (ok) orgTagSel.value = orgTagSel.value.map { if (it == old) new.trim() else it } }
+    fun deleteTag(name: String) { tagStore.delete(name); orgTagSel.value = orgTagSel.value - name }
+    fun cycleTagMode() = tagStore.cycleMode()
     var orgScroll: Pair<Int, Int>
         get() = org.scroll
         set(v) { org.scroll = v }
@@ -397,6 +427,13 @@ class AppViewModel @Inject constructor(
     fun setPeople(list: List<Person>, cc: Boolean) = editDraft { d ->
         val ids = list.map { it.id }.toSet()
         if (cc) d.copy(tos = d.tos.filterNot { it.id in ids }, ccs = list) else d.copy(tos = list, ccs = d.ccs.filterNot { it.id in ids })
+    }
+
+    /** 여러 명을 받는사람(또는 참조) 끝에 더한다. 이미 받는사람·참조 어디에든 든 사람은 건너뛴다 */
+    fun addPeople(list: List<Person>, cc: Boolean) = editDraft { d ->
+        val have = (d.tos + d.ccs).map { it.id }.toSet()
+        val add = list.filter { it.id !in have }.distinctBy { it.id }
+        if (cc) d.copy(ccs = d.ccs + add) else d.copy(tos = d.tos + add)
     }
 
     fun removePerson(p: Person) = editDraft { d -> d.copy(tos = d.tos - p, ccs = d.ccs - p) }

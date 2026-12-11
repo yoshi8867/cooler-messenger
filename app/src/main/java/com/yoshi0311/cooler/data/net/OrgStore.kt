@@ -13,7 +13,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 data class Person(val name: String, val role: String, val tail: String, val ext: String, val st: String, val dept: String) {
-    /** 즐겨찾기에 쓰는 표. 같은 사람이 여러 묶음에 나와도 같다 */
+    /** 사람을 가리는 표. 같은 사람이 여러 묶음에 나와도 같다 */
     val id get() = "$name|$role"
 }
 
@@ -22,7 +22,7 @@ data class OrgGroup(val dept: String, val path: String, val people: List<Person>
 /** 조직도 고침의 한 걸음(새 묶음 하나마다): 옛 [from] 번째 묶음을 그대로, 또는 [ops](자리, 지울 수, 넣을 사람 — 적힌 차례대로)로 고쳐서, 또는 새 묶음 [group] */
 class OrgStep(val from: Int, val ops: List<Triple<Int, Int, List<Person>>> = emptyList(), val group: OrgGroup? = null)
 
-/** 조직도. PC 에서 받아 파일 하나에 두고(PC 가 꺼져 있어도 보인다), 접은 묶음·즐겨찾기를 기억한다 */
+/** 조직도. PC 에서 받아 파일 하나에 두고(PC 가 꺼져 있어도 보인다), 접은 묶음을 기억한다 */
 @Singleton
 class OrgStore @Inject constructor(@ApplicationContext ctx: Context, private val conn: Connection) {
     private val file = File(ctx.filesDir, "org.json")
@@ -36,10 +36,6 @@ class OrgStore @Inject constructor(@ApplicationContext ctx: Context, private val
     private val _collapsed = MutableStateFlow(p.getStringSet(COLLAPSED, emptySet())!!.toSet())
     /** 접어 둔 묶음의 path */
     val collapsed: StateFlow<Set<String>> = _collapsed
-
-    private val _favorites = MutableStateFlow(p.getStringSet(FAVORITES, emptySet())!!.toSet())
-    /** 즐겨찾는 사람의 [Person.id] */
-    val favorites: StateFlow<Set<String>> = _favorites
 
     /** PC 에서 새로 받는다. 실패는 [RequestError].
      * 가진 뼈대의 표(ver)를 함께 보내면 PC 는 뼈대가 그대로일 때 상태 글자(st)만, 달라졌으면 바뀐 데만(patch) 준다.
@@ -83,13 +79,10 @@ class OrgStore @Inject constructor(@ApplicationContext ctx: Context, private val
         get() = p.getInt(SCROLL_INDEX, 0) to p.getInt(SCROLL_OFFSET, 0)
         set(v) = p.edit().putInt(SCROLL_INDEX, v.first).putInt(SCROLL_OFFSET, v.second).apply()
 
-    fun toggleCollapsed(path: String) = flip(_collapsed, COLLAPSED, path)
-    fun toggleFavorite(id: String) = flip(_favorites, FAVORITES, id)
-
-    private fun flip(flow: MutableStateFlow<Set<String>>, name: String, item: String) {
-        val next = if (item in flow.value) flow.value - item else flow.value + item
-        flow.value = next
-        p.edit().putStringSet(name, next).apply()
+    fun toggleCollapsed(path: String) {
+        val next = if (path in _collapsed.value) _collapsed.value - path else _collapsed.value + path
+        _collapsed.value = next
+        p.edit().putStringSet(COLLAPSED, next).apply()
     }
 
     private fun parse(frame: JSONObject): List<OrgGroup> {
@@ -125,7 +118,6 @@ class OrgStore @Inject constructor(@ApplicationContext ctx: Context, private val
         }
 
         private const val COLLAPSED = "org_collapsed"
-        private const val FAVORITES = "org_favorites"
         private const val SCROLL_INDEX = "org_scroll_index"
         private const val SCROLL_OFFSET = "org_scroll_offset"
     }
