@@ -153,7 +153,7 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Section("시간표 — 동명이인")
-            Text("컴시간에 같은 이름이 여럿인 사람(예: 정은숙(수학)·정은숙(지리))의 시간표를 열면 누구인지 묻는 창이 뜹니다. 거기서 고른 것이 여기에 적힙니다. 지우면 다음에 다시 묻습니다.", color = sub, fontSize = 13.sp)
+            Text("컴시간에 같은 이름이 여럿인 사람(예: 홍길동(수학)·홍길동(지리))의 시간표를 열면 누구인지 묻는 창이 뜹니다. 거기서 고른 것이 여기에 적힙니다. 지우면 다음에 다시 묻습니다.", color = sub, fontSize = 13.sp)
             if (ttNames.isEmpty()) Text("아직 고른 적이 없습니다. 여기서 따로 정할 것은 없습니다.", color = MaterialTheme.colorScheme.onSurface)
             ttNames.forEach { (id, name) ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
