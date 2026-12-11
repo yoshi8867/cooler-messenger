@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -120,7 +121,9 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
     val paired by ag.paired.collectAsStateWithLifecycle()
     val locked by ag.locked.collectAsStateWithLifecycle()
     val sessions by ag.sessions.collectAsStateWithLifecycle()
-    val dirs by ag.dirs.collectAsStateWithLifecycle()
+    val root by ag.root.collectAsStateWithLifecycle()
+    val recent by ag.recent.collectAsStateWithLifecycle()
+    var picking by remember { mutableStateOf(false) }               // 「다른 폴더…」 창
     val events by ag.events.collectAsStateWithLifecycle()
     val cmds by ag.cmds.collectAsStateWithLifecycle()
     val older by ag.older.collectAsStateWithLifecycle()
@@ -168,18 +171,20 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
         drawerContent = {
             ModalDrawerSheet(Modifier.widthIn(max = 320.dp)) {
                 Column(Modifier.statusBarsPadding().padding(12.dp)) {
-                    // PC 에 등록된 작업 폴더가 하나뿐이면 고를 것이 없다 → 「＋ 새 세션」 하나. 여럿이면 폴더 이름으로 고른다
-                    if (dirs.size == 1) OutlinedButton(onClick = { ag.open(null); newDir = dirs[0]; scope.launch { drawer.close() } }) { Text("＋ 새 세션") }
+                    // 새 세션: 누르면 곧장 PC 의 기본 폴더(바탕화면)에서. 다른 폴더는 「다른 폴더…」에서 타고 내려가 고르고, 최근에 쓴 폴더는 아래 줄에
+                    val pick = { d: String -> ag.open(null); newDir = d; scope.launch { drawer.close() } }
+                    if (root == null) Text("PC에서 폴더 정보를 받는 중입니다…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     else {
-                        Text("새 세션", fontWeight = FontWeight.Bold)
-                        if (dirs.isNotEmpty()) Text("에이전트가 일할 PC 폴더를 고릅니다", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            dirs.forEach { d ->
-                                OutlinedButton(onClick = { ag.open(null); newDir = d; scope.launch { drawer.close() } }) { Text(d) }
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = { pick("") }) { Text("＋ 새 세션") }
+                            OutlinedButton(onClick = { picking = true }) { Text("다른 폴더…") }
+                        }
+                        val others = recent.filter { it.isNotEmpty() }.take(6)
+                        if (others.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            others.forEach { d -> TextButton(onClick = { pick(d) }) { Text(d.substringAfterLast('/'), maxLines = 1) } }
                         }
                     }
-                    if (dirs.isEmpty()) Text("PC 설정(agent_dirs)에 작업 폴더가 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    if (picking) FolderPicker(vm, root.orEmpty(), onDismiss = { picking = false }) { d -> picking = false; pick(d) }
                     HorizontalDivider(Modifier.padding(vertical = 10.dp))
                     // 승인 방식: PC 에 하나 — 모든 세션에 곧바로 먹는다. 옛 PC(모름)는 고르지 못한다
                     Text("승인 방식", fontWeight = FontWeight.Bold)
@@ -215,7 +220,7 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text(s.name.ifEmpty { "(이름 없음)" }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                                    Text("${s.dir} · ${stateLabel(s.state)} · ${ago(s.at)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("${dirLabel(s.dir, root)} · ${stateLabel(s.state)} · ${ago(s.at)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if (s.sid == held) Ic(
                                     R.drawable.ic_delete, Danger, desc = "세션 지우기", size = 22.dp,
@@ -261,7 +266,7 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
                     Text("지문(생체인증)으로 풉니다. 30분 동안 쓰지 않으면 다시 잠깁니다.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
                     Button(onClick = { unlockAgent(ctx, { ag.unlocked() }, { vm.notify(it) }) }) { Text("잠금 풀기") }
                 }
-                else -> Body(vm, sess, events[current].orEmpty(), cmds[current].orEmpty(), dirs, term, older = current in older, fetching = current in fetching, ::guarded)
+                else -> Body(vm, sess, events[current].orEmpty(), cmds[current].orEmpty(), root, term, older = current in older, fetching = current in fetching, ::guarded)
             }
         }
     }
@@ -271,9 +276,44 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
 private var newDir by mutableStateOf<String?>(null)
 private var newModel by mutableStateOf("")              // 새 세션에 쓸 모델([AgModel.value]). "" = claude 의 기본
 
+/** 세션 폴더(기본 폴더에서 본 상대 경로)를 보이는 글로. "" 은 기본 폴더 이름 */
+private fun dirLabel(d: String, root: String?) = d.ifEmpty { root ?: "기본 폴더" }
+
+/** 「다른 폴더…」: PC 의 기본 폴더에서 시작해 하위 폴더를 눌러 들어가고, 「여기서 열기」로 고른다 */
+@Composable
+private fun FolderPicker(vm: AppViewModel, root: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val ag = vm.agent
+    var at by remember { mutableStateOf("") }
+    val listing by ag.listing.collectAsStateWithLifecycle()
+    LaunchedEffect(at) { ag.listDir(at) }
+    val subs = listing?.takeIf { it.first == at }?.second
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (at.isEmpty()) root else "$root/$at", maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 16.sp) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                if (at.isNotEmpty()) item(key = "..") {
+                    Text("↑ 위로", color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.fillMaxWidth().clickable { at = at.substringBeforeLast('/', "") }.padding(vertical = 10.dp))
+                }
+                when {
+                    subs == null -> item(key = "wait") { Text("받는 중…", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 10.dp)) }
+                    subs.isEmpty() -> item(key = "none") { Text("아래 폴더가 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 10.dp)) }
+                    else -> items(subs, key = { it }) { name ->
+                        Text("📁  $name", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().clickable { at = if (at.isEmpty()) name else "$at/$name" }.padding(vertical = 10.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onPick(at) }) { Text("여기서 열기") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
 @Composable
 private fun Body(
-    vm: AppViewModel, sess: AgSession?, evs: List<AgEv>, cmds: List<String>, dirs: List<String>, term: Boolean,
+    vm: AppViewModel, sess: AgSession?, evs: List<AgEv>, cmds: List<String>, root: String?, term: Boolean,
     older: Boolean, fetching: Boolean, guarded: (() -> Unit) -> Unit,
 ) {
     val ag = vm.agent
@@ -288,7 +328,7 @@ private fun Body(
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
     val asked = remember(evs) { evs.filter { it.kind == "asked" }.associateBy { it.ask } }         // 승인 번호 → 답
     val ends = remember(evs) { evs.filter { it.kind == "tool_end" }.associateBy { it.tid } }       // 도구 번호 → 결과
-    val dir = if (sess == null) (newDir?.takeIf { it in dirs } ?: dirs.firstOrNull()) else null     // 고른 폴더가 PC 설정에서 빠졌으면 첫 폴더
+    val dir = if (sess == null && root != null) newDir ?: "" else null     // 새 세션을 열 폴더(고르지 않았으면 기본 폴더)
     val busy = sess?.state == "run"
     // 맨 위에 한 줄(더 옛것이 PC 에 있으면 「이전 대화 더 보기」, 아니면 명령창 모양의 환영 상자), 명령창 모양은 일하는 동안 맨 아래에 도는 표시가 한 줄 더 있다
     val head = if (older || term) 1 else 0
@@ -331,7 +371,7 @@ private fun Body(
     else models.firstOrNull { it.value == newModel }?.let { it.id.ifEmpty { it.value } }.orEmpty()
     val status: @Composable () -> Unit = {
         StatusLine(
-            head = listOfNotNull(sess?.dir ?: dir, sess?.let { stateLabel(it.state) } ?: "새 세션").joinToString(" · "),
+            head = listOfNotNull((sess?.dir ?: dir)?.let { dirLabel(it, root) }, sess?.let { stateLabel(it.state) } ?: "새 세션").joinToString(" · "),
             model = modelLabel(modelId).ifEmpty { "기본 모델" }, tail = if (ctx >= 0) "컨텍스트 $ctx%" else "", term = term, models = models,
             isCurrent = { m -> if (sess == null) m.value == newModel else m.value != "default" && m.id == modelId },
             onPick = { m -> if (sess == null) newModel = m.value else guarded { ag.setModel(sess.sid, m.value) } },
@@ -349,14 +389,14 @@ private fun Body(
     Column(Modifier.fillMaxSize().background(if (term) TermBg else MaterialTheme.colorScheme.background)) {
         if (sess == null) {
             if (term) Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp)) {
-                TermWelcome(dir)
+                TermWelcome(dir?.let { dirLabel(it, root) })
                 Text(
-                    if (dirs.isEmpty()) "PC에서 세션 목록을 받는 중입니다…" else "첫 말을 보내면 이 폴더에서 새 세션이 열립니다.\n폴더·지난 세션은 왼쪽 위 ☰ 에서 고릅니다.",
+                    if (dir == null) "PC에서 세션 목록을 받는 중입니다…" else "첫 말을 보내면 이 폴더에서 새 세션이 열립니다.\n폴더·지난 세션은 왼쪽 위 ☰ 에서 고릅니다.",
                     color = TermDim, fontFamily = Mono, fontSize = 12.sp, lineHeight = 18.sp,
                 )
             } else Notice(
-                if (dirs.isEmpty()) "PC에서 세션 목록을 받는 중입니다…"
-                else "새 세션 — 작업 폴더: ${dir}\n(왼쪽 위 ☰ 에서 폴더나 지난 세션을 고릅니다)",
+                if (dir == null) "PC에서 세션 목록을 받는 중입니다…"
+                else "새 세션 — 작업 폴더: ${dirLabel(dir, root)}\n(왼쪽 위 ☰ 에서 폴더나 지난 세션을 고릅니다)",
                 Modifier.weight(1f),
             )
         } else {
@@ -369,7 +409,7 @@ private fun Body(
                                 color = if (term) TermAsk else MaterialTheme.colorScheme.primary, fontFamily = if (term) Mono else null, fontSize = 13.sp, textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth().clickable(enabled = !fetching) { ag.loadOlder(sess.sid) }.padding(vertical = 12.dp),
                             )
-                        } else if (term) item(key = "welcome") { TermWelcome(sess.dir) }
+                        } else if (term) item(key = "welcome") { TermWelcome(dirLabel(sess.dir, root)) }
                         if (evs.isEmpty() && fetching) item(key = "fetching") {
                             Text("대화를 받는 중…", color = if (term) TermDim else MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = if (term) Mono else null, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
                         }

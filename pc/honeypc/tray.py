@@ -151,6 +151,7 @@ class App:
         tk.Button(row, text="폰과 연동…",
                   command=lambda: self.show_pair(w, relay_var.get().strip())).pack(side="left", padx=(6, 0))
         tk.Button(row, text="에이전트 연동…", command=lambda: self.show_agent_pair(w)).pack(side="left", padx=(6, 0))
+        tk.Button(row, text="에이전트 폴더…", command=lambda: self.show_agent_dirs(w)).pack(side="left", padx=(6, 0))
         state = tk.Label(w, text="", fg="#555")
         state.pack(anchor="w", padx=14)
 
@@ -303,13 +304,9 @@ class App:
 
     # ── 에이전트 연동 ───────────────────────────────────────────────
     def show_agent_pair(self, parent):
-        """에이전트 열쇠 QR. 폰은 이 열쇠를 생체인증에 묶어 둔다. 작업 폴더는 config.json 의 agent_dirs 에 적는다."""
+        """에이전트 열쇠 QR. 폰은 이 열쇠를 생체인증에 묶어 둔다. 기본 폴더·막을 폴더는 「에이전트 폴더…」에서 정한다."""
         if not self.cfg.get("cooler_key"):
             messagebox.showerror(APP, "먼저 「폰과 연동」을 해 주세요.", parent=parent)
-            return
-        if not self.cfg.get("agent_dirs"):
-            messagebox.showinfo(APP, "에이전트가 일할 폴더를 먼저 적어 주세요:\n"
-                                     f"{config.CONFIG_FILE}\n의 agent_dirs 에 {{\"이름\": \"경로\"}}", parent=parent)
             return
         import qrcode
         made = not self.cfg.get("agent_key")
@@ -344,6 +341,69 @@ class App:
 
         tk.Button(btns, text="열쇠 새로 만들기", command=renew).pack(side="left", padx=4)
         tk.Button(btns, text="닫기", width=10, command=top.destroy).pack(side="left", padx=4)
+        top.transient(parent)
+        top.lift()
+
+    # ── 에이전트 폴더 ───────────────────────────────────────────────
+    def show_agent_dirs(self, parent):
+        """기본 폴더(폰은 이 폴더와 그 아래만 고른다)와 막을 폴더. 저장하면 연결부를 다시 켜 곧바로 먹는다."""
+        top = tk.Toplevel(parent)
+        top.title("에이전트 폴더")
+        top.resizable(False, False)
+        tk.Label(top, text="기본 폴더 — 폰에서 새 세션을 열면 여기서 시작하고, 그 아래 폴더를 골라 열 수도 있습니다.",
+                 justify="left").pack(anchor="w", padx=14, pady=(14, 0))
+        row = tk.Frame(top)
+        row.pack(fill="x", padx=14, pady=4)
+        root_var = tk.StringVar(value=self.cfg.get("agent_root") or agent.default_root())
+        tk.Entry(row, textvariable=root_var, width=56).pack(side="left", fill="x", expand=True)
+
+        def pick_root():
+            p = filedialog.askdirectory(parent=top, title="에이전트 기본 폴더", initialdir=root_var.get() or None)
+            if p:
+                root_var.set(os.path.normpath(p))
+        tk.Button(row, text="찾아보기…", command=pick_root).pack(side="left", padx=(6, 0))
+
+        tk.Label(top, text="막을 폴더 — 에이전트가 읽지도 고치지도 못하고, 폰의 폴더 목록에도 보이지 않습니다.\n"
+                           "(꿀메신저PC 설정 폴더와 로그인 자격증명은 따로 적지 않아도 늘 막습니다)",
+                 justify="left").pack(anchor="w", padx=14, pady=(12, 0))
+        row2 = tk.Frame(top)
+        row2.pack(fill="x", padx=14, pady=4)
+        box = tk.Listbox(row2, width=60, height=8)
+        box.pack(side="left", fill="both", expand=True)
+        for b in self.cfg.get("agent_blocked") or []:
+            box.insert("end", b)
+        side = tk.Frame(row2)
+        side.pack(side="left", fill="y", padx=(6, 0))
+
+        def add():
+            p = filedialog.askdirectory(parent=top, title="막을 폴더", initialdir=root_var.get() or None)
+            if p and os.path.normpath(p) not in box.get(0, "end"):
+                box.insert("end", os.path.normpath(p))
+
+        def remove():
+            for i in reversed(box.curselection()):
+                box.delete(i)
+        tk.Button(side, text="추가…", width=8, command=add).pack(pady=(0, 4))
+        tk.Button(side, text="빼기", width=8, command=remove).pack()
+
+        def save():
+            r = root_var.get().strip()
+            if not os.path.isdir(r):
+                messagebox.showerror(APP, "기본 폴더가 없습니다.", parent=top)
+                return
+            # 바탕화면 그대로면 적어 두지 않는다 — 비워 두면 늘 바탕화면을 쓴다
+            self.cfg["agent_root"] = "" if os.path.normcase(os.path.normpath(r)) == os.path.normcase(agent.default_root()) else r
+            self.cfg["agent_blocked"] = list(box.get(0, "end"))
+            config.save_config(self.cfg)
+            if self.cfg.get("cooler_url") and self.cfg.get("cooler_key"):
+                self.phone.start(self.cfg)
+            self.log("[에이전트] 폴더 설정을 저장했습니다")
+            top.destroy()
+
+        btns = tk.Frame(top)
+        btns.pack(fill="x", padx=14, pady=12)
+        tk.Button(btns, text="닫기", width=10, command=top.destroy).pack(side="right")
+        tk.Button(btns, text="저장", width=10, command=save).pack(side="right", padx=6)
         top.transient(parent)
         top.lift()
 

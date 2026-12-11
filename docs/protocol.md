@@ -164,7 +164,7 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
   키 보호: `setUserAuthenticationRequired(true)` + `setUserAuthenticationParameters(8시간, BIOMETRIC_STRONG)` — 생체인증 한 번에 길어야 8시간 동안만 싸고 풀 수 있다.
   그 안에서도 폰에서 30분 동안 명령을 보내지 않으면 앱이 잠근다(PC 가 보내 오는 것은 치지 않는다). 잠기면 다음 명령·화면 열기 때 다시 인증한다. 열쇠는 밖으로 꺼낼 수 없다(기기 백업에도 안 실린다).
 - 에이전트 연동은 폰 1대만. 다시 연동하면 PC 가 새 A 를 만든다 → 옛 폰은 그 순간 쓸 수 없다(폰을 잃어버렸을 때 이것으로 끊는다).
-- PC 는 A 를 `config.json` 의 `agent_key` 에 둔다(K 와 같은 자리, 저장소 밖). 작업 폴더는 `agent_dirs`(`{"이름":"경로"}`, 지금은 손으로 적는다), claude 위치는 `agent_cli`(비면 PATH).
+- PC 는 A 를 `config.json` 의 `agent_key` 에 둔다(K 와 같은 자리, 저장소 밖). 기본 폴더는 `agent_root`(비면 바탕화면), 막을 폴더는 `agent_blocked`(둘 다 설정 창의 「에이전트 폴더…」에서 고른다), claude 위치는 `agent_cli`(비면 PATH).
   가짜 PC 는 `tools/.fake_pc_agkey`·`tools/.fake_agent/`(둘 다 깃 제외). 기준 구현은 `pc/honeypc/agent.py`.
 
 ### 봉투 두 겹
@@ -186,7 +186,8 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
 | `t` | 넣는 것 | 답(속) |
 |---|---|---|
 | `ag_list` | – | `ag_sessions` |
-| `ag_new` | `dir`(PC 가 알려 준 작업 폴더 이름), `text`(첫 프롬프트), `resume`(이어 갈 옛 세션 id, 없어도 됨), `model`(쓸 모델 — `ag_sessions` 의 `models` 에 있는 `v`. 없으면 claude 의 기본, 이어 갈 때는 그 세션에 적어 둔 것) | `ag_sessions` 다음 `ag_ev` 들 |
+| `ag_ls` | `dir`(기본 폴더에서 본 상대 경로, `""` = 기본 폴더) — 폴더 고르기. 그 바로 아래 폴더 이름들을 준다(숨김·시스템·막아 둔 폴더는 뺀다) | `{"t":"ag_ls","dir":…,"subs":[이름…]}` |
+| `ag_new` | `dir`(기본 폴더에서 본 상대 경로, `/` 로 잇는다. `""` = 기본 폴더), `text`(첫 프롬프트), `resume`(이어 갈 옛 세션 id, 없어도 됨), `model`(쓸 모델 — `ag_sessions` 의 `models` 에 있는 `v`. 없으면 claude 의 기본, 이어 갈 때는 그 세션에 적어 둔 것) | `ag_sessions`(방금 연 세션 id 를 `made` 에 싣는다) 다음 `ag_ev` 들 |
 | `ag_say` | `sid`, `text` — `/compact` 처럼 `/` 로 시작하면 명령어로 그대로 넘긴다. 멈춘 세션(`state:"off"`)이면 그 대화를 이어서 연다(`ag_new` 에 `resume` 을 준 것과 같다 — 이때는 `ag_sessions` 가 먼저 온다) | `ag_ev` 들 |
 | `ag_ok` | `sid`, `ask`(승인 번호), `allow`: true/false, `why`(거부 사유, 없어도 됨), `always`(true 면 「이 세션에서 계속 허용」 — 그 요청의 `keep` 규칙을 세션이 끝날 때까지 묻지 않는다. 같은 규칙으로 기다리던 다른 요청도 허용된다) | `ag_ev` (`kind:"asked"`) |
 | `ag_perm` | `mode`: `ask`(매번 묻기) · `edits`(파일 고치기는 묻지 않기 — 작업 폴더 밖에 쓰는 것도) · `auto`(묻지 않기 — 묻던 것을 모두 허용, `.env` 만 묻는다). PC 에 하나(`agent\perm.json`), 모든 세션에 곧바로 먹는다. 차단 등급은 어느 방식에서든 막는다 | `ag_sessions`(`perm` 이 실린다) |
@@ -196,12 +197,12 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
 | `ag_del` | `sid` — 세션 지우기. 돌고 있으면 멈추고, 목록과 PC 의 이벤트 기록에서 뺀다(claude 가 제 폴더에 둔 대화 기록은 그대로). 폰은 서랍에서 세션을 길게 누르면 뜨는 휴지통으로 보낸다 | `ag_sessions` |
 | `ag_log` | `sid`, `since`(가진 마지막 `seq`), `n`(몇 개까지), `before`(이 `seq` 앞의 것만 — 없어도 됨) | `since` 뒤(그리고 `before` 앞)의 것 가운데 **마지막 `n`개**를 `{"t":"ag_evs","sid":…,"evs":[이벤트…]}` 묶음(180KB 아래로 나눠 여럿일 수 있다)으로, 끝에 `{"t":"ag_log","re":id,"sid":…,"seq":마지막,"before":…,"more":준 것보다 옛것이 더 있나}`. 준 것에 `init` 이 없고 `before` 도 없으면 `cmds`(마지막 `init` 의 명령어 목록)도 붙는다. `n` 이 없으면(2026-12-11 전의 폰) 빠진 것을 `ag_ev` 로 하나씩 주고 `more`·`before` 는 없다 |
 
-- 폰은 폴더 경로를 말하지 않는다 — PC 설정 `agent_dirs`(이름 → 경로)에 적힌 이름 가운데 고른다.
-- 한 폴더에는 살아 있는 세션 하나만(두 세션이 같은 파일을 고치면 꼬인다). 이미 있으면 `err`. 나중에 필요하면 git worktree 로 폴더를 갈라 준다.
+- 폰은 기본 폴더에서 본 상대 경로만 말한다. PC 는 링크·정션을 따라간 실제 자리가 기본 폴더 안인지, 막아 둔 곳이 아닌지, 있는지 보고 연다(`..`·드라이브 글자는 거절).
+- 같은 폴더(또는 위아래로 겹치는 폴더)에서 세션 여럿이 함께 돌아도 막지 않는다 — Claude Code 도 막지 않는다.
 
 ### PC → 폰 (속 알맹이)
 
-- `{"t":"ag_sessions","re":id?,"dirs":["cooler",…],"list":[{"sid":"…","dir":"cooler","name":"…","state":"run"|"wait"|"ask"|"idle"|"off","seq":42,"at":밀리초}]}`
+- `{"t":"ag_sessions","re":id?,"root":"Desktop","recent":["dev/cooler-messenger",…],"list":[{"sid":"…","dir":"dev/cooler-messenger","name":"…","state":"run"|"wait"|"ask"|"idle"|"off","seq":42,"at":밀리초}]}`
   `state`: run 일하는 중 · ask 승인 기다림 · idle 다음 말 기다림 · off 끝남(이어 갈 수 있음).
 - `{"t":"ag_ev","sid":"…","seq":43,"kind":…, …}` — 세션마다 1부터 하나씩 늘어나는 `seq`. 빠지면 폰이 `ag_log` 로 채운다.
   PC 는 세션마다 모두 `agent\<sid>.jsonl` 에 남겨 둔다. 폰은 저장하지 않는다 — 세션을 열 때 끝의 100개만 받고(`ag_log` 의 `n`),

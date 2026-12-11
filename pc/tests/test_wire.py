@@ -92,7 +92,7 @@ async def _log_test(base):
     async def say(obj):
         out.append(wire.open_ag(AE, wire.AG_PC, obj["box"]))
 
-    ag = agent.Agent(K, {}, say, base)
+    ag = agent.Agent(K, None, say, base)
     with open(ag.file("s1.jsonl"), "w", encoding="utf-8") as f:
         for i in range(1, 251):
             e = {"t": "ag_ev", "sid": "s1", "seq": i, "kind": "init" if i == 3 else "text", "text": "가" * (60_000 if i == 240 else 10)}

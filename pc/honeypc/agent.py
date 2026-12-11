@@ -45,6 +45,20 @@ def default_blocked():
             os.path.join(home, ".ssh"), os.path.join(home, ".claude", ".credentials.json")]
 
 
+def default_root():
+    """에이전트 기본 폴더(설정의 agent_root 가 비었을 때): 바탕화면, 없으면 홈."""
+    home = os.path.expanduser("~")
+    for d in (os.path.join(home, "Desktop"), os.path.join(home, "OneDrive", "바탕 화면"), os.path.join(home, "OneDrive", "Desktop")):
+        if os.path.isdir(d):
+            return d
+    return home
+
+
+def _rel(x):
+    """폰이 보낸 폴더 글자 → 기본 폴더에서 본 상대 경로(/ 로 잇는다, "" = 기본 폴더)."""
+    return "/".join(p for p in str(x or "").replace("\\", "/").split("/") if p)
+
+
 def _norm(p, base):
     m = re.match(r"^/([a-zA-Z])(/|$)", p)                # git bash 꼴 /c/Users → C:/Users
     if m:
@@ -175,7 +189,7 @@ class Session:
         self.ag, self.sid, self.dir, self.name, self.seq, self.resume = ag, sid, dir_name, name, seq, resume
         self.model = model or None                      # 폰에서 고른 모델(ag.models 의 v). None = claude 의 기본
         self.model_id = ag.model_id(self.model)         # 지금 쓰는 모델의 진짜 이름(claude-…) — init·done 이 알려 주면 그것
-        self.path = ag.dirs[dir_name]
+        self.path = ag.where(dir_name)
         self.state = "run"
         self.client = self.task = None
         self.said = False                               # 이번 턴에 글을 보냈나(슬래시 명령의 답은 result 에만 온다)
@@ -345,9 +359,11 @@ class Session:
 class Agent:
     """에이전트 세션들. say 는 바깥 봉투에 넣어 보낼 dict 를 받는 async 함수(bridge._say)."""
 
-    def __init__(self, akey, dirs, say, base, cli_path=None, blocked=(), log=print, ask_wait=ASK_WAIT):
+    def __init__(self, akey, root, say, base, cli_path=None, blocked=(), log=print, ask_wait=ASK_WAIT):
         self.enc = wire.ag_key(akey)
-        self.dirs = {str(k): os.path.realpath(v) for k, v in (dirs or {}).items()}
+        # 폰은 이 폴더와 그 아래만 고른다 — 폰이 보내는 것은 여기서 본 상대 경로(세션 기록의 dir 도 그것)
+        self.root = os.path.realpath(root or default_root())
+        self.root_n = os.path.normcase(self.root)
         self._say, self.base, self.log, self.ask_wait = say, base, log, ask_wait
         self.cli = cli_path or shutil.which("claude")
         self.blocked = [_norm(b, "/") for b in list(default_blocked()) + list(blocked) if b]
@@ -406,17 +422,57 @@ class Agent:
     async def send(self, obj, hint=""):
         await self._say({"t": "ag", "box": wire.seal_ag(self.enc, wire.AG_PC, obj), "hint": hint})
 
+    # ── 폴더 ────────────────────────────────────────────────────────
+    def _blocked(self, p):
+        n = os.path.normcase(os.path.realpath(p))
+        return any(_inside(n, b) for b in self.blocked)
+
+    def where(self, rel):
+        """폰이 보낸 폴더(기본 폴더에서 본 상대 경로, "" = 기본 폴더) → 실제 경로. 링크·정션은 따라간 실제 자리로 본다.
+        기본 폴더 밖·막아 둔 곳·없는 폴더는 AgentError."""
+        rel = _rel(rel)
+        if ":" in rel or any(p in (".", "..") for p in rel.split("/")):
+            raise AgentError("기본 폴더 안의 폴더만 고를 수 있습니다.")
+        p = os.path.realpath(os.path.join(self.root, *rel.split("/"))) if rel else self.root
+        if not _inside(os.path.normcase(p), self.root_n):
+            raise AgentError("기본 폴더 안의 폴더만 고를 수 있습니다.")
+        if self._blocked(p):
+            raise AgentError("막아 둔 폴더입니다.")
+        if not os.path.isdir(p):
+            raise AgentError(f"PC 에 없는 폴더입니다: {rel or '(기본 폴더)'}")
+        return p
+
+    async def _do_ag_ls(self, req):
+        """폴더 고르기: 그 폴더 바로 아래의 폴더 이름들. 숨김·시스템 폴더와 막아 둔 곳은 빼고 준다."""
+        rel = _rel(req.get("dir"))
+        p = self.where(rel)
+        subs = []
+        try:
+            with os.scandir(p) as it:
+                for e in it:
+                    try:
+                        if not e.is_dir() or e.name.startswith((".", "$")) or getattr(e.stat(), "st_file_attributes", 0) & 6:
+                            continue
+                    except OSError:
+                        continue
+                    if not self._blocked(e.path):
+                        subs.append(e.name)
+        except OSError:
+            raise AgentError("폴더를 읽지 못했습니다.")
+        subs.sort(key=str.lower)
+        return {"t": "ag_ls", "dir": rel, "subs": subs[:500]}
+
     def sessions(self):
         rows = []
         for sid, b in self.book.items():
-            if b["dir"] not in self.dirs:               # 설정에서 뺀 폴더의 세션 — 이어 열 수 없으니 보이지 않는다(기록은 남는다)
-                continue
             s = self.live.get(sid)
             rows.append({"sid": sid, "dir": b["dir"], "name": b["name"], "state": s.state if s else "off",
                          "seq": s.seq if s else b["seq"], "at": b["at"],
                          "model": s.model_id if s else self.model_id(b.get("model"))})
         rows.sort(key=lambda r: -r["at"])
-        return {"t": "ag_sessions", "dirs": list(self.dirs), "list": rows[:50], "models": self.models, "perm": self.perm}
+        recent = list(dict.fromkeys(r["dir"] for r in rows))[:8]      # 최근에 쓴 폴더(폰의 새 세션 줄에 먼저 보인다)
+        return {"t": "ag_sessions", "root": os.path.basename(self.root) or self.root, "recent": recent,
+                "list": rows[:50], "models": self.models, "perm": self.perm}
 
     # ── 모델 ────────────────────────────────────────────────────────
     def model_id(self, v):
@@ -476,24 +532,17 @@ class Agent:
         return self.sessions()
 
     async def _do_ag_new(self, req):
-        d, text, old = str(req.get("dir", "")), str(req.get("text") or ""), req.get("resume")
+        d, text, old = _rel(req.get("dir")), str(req.get("text") or ""), req.get("resume")
         model = self._model_ok(req.get("model"))
-        if d not in self.dirs:
-            raise AgentError("PC 에 없는 작업 폴더입니다.")
+        self.where(d)                                   # 기본 폴더 안인가·막아 둔 곳인가·있는가
         if not self.cli:
             raise AgentError("이 PC 에서 claude 를 찾지 못했습니다(Claude Code 설치 확인).")
-        # 한 폴더에서는 한 세션만 돈다. 일하는 중인 것이 있으면 못 열고, 쉬고 있는 것(답을 기다리는 것)은 닫아 자리를 낸다
-        # — 닫힌 세션도 말을 걸면 다시 이어지니 잃는 것이 없다
-        others = [s for s in self.live.values() if s.dir == d and s.state != "off" and s.sid != old]
-        if any(s.state != "idle" for s in others):
-            raise AgentError("그 폴더에서 다른 세션이 일하는 중입니다 — 끝나거나 멈춘 뒤에 보내 주세요.")
+        # 같은 폴더(또는 위아래로 겹치는 폴더)에서 세션 여럿이 함께 돌아도 막지 않는다 — Claude Code 도 막지 않는다
         if old and (cur := self.live.get(old)) is not None and cur.state != "off":
             raise AgentError("이미 열려 있는 세션입니다.")
-        for s in others:
-            await s.stop()
         if old:
             b = self.book.get(old)
-            if b is None or b["dir"] != d:
+            if b is None or _rel(b["dir"]) != d:
                 raise AgentError("이어 갈 세션을 찾지 못했습니다.")
             # 꿀메신저PC 가 턴 도중에 꺼지면 sessions.json 의 seq 가 낡는다 — 그대로 이으면 폰이 가진 번호를 다시 써서 폰이 버린다
             s = Session(self, old, d, b["name"], max(b["seq"], self.last_seq(old)), resume=True, model=model or b.get("model"))
@@ -504,7 +553,7 @@ class Agent:
         self.live[s.sid] = s
         self.save_book()
         s.start(text)
-        return self.sessions()
+        return {**self.sessions(), "made": s.sid}      # 폰이 방금 연 세션으로 옮겨 간다(한 폴더에 세션이 여럿일 수 있다)
 
     async def _do_ag_say(self, req):
         sid, text = str(req.get("sid", "")), str(req.get("text") or "")
@@ -662,8 +711,8 @@ class Agent:
 
 
 def from_config(cfg, say, base, log=print, blocked=()):
-    """설정에 에이전트 열쇠와 작업 폴더가 있으면 Agent, 없으면 None."""
-    if not cfg.get("agent_key") or not cfg.get("agent_dirs"):
+    """설정에 에이전트 열쇠가 있으면 Agent, 없으면 None. 기본 폴더는 agent_root(비면 바탕화면), 막을 폴더는 agent_blocked 를 더한다."""
+    if not cfg.get("agent_key"):
         return None
-    return Agent(wire.key_from_text(cfg["agent_key"]), cfg["agent_dirs"], say, base,
-                 cli_path=cfg.get("agent_cli") or None, blocked=blocked, log=log)
+    return Agent(wire.key_from_text(cfg["agent_key"]), cfg.get("agent_root") or None, say, base,
+                 cli_path=cfg.get("agent_cli") or None, blocked=list(blocked) + list(cfg.get("agent_blocked") or []), log=log)

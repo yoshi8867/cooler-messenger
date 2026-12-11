@@ -52,9 +52,15 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     private val _locked = MutableStateFlow(true)
     /** 생체인증 전(또는 [IDLE_MS] 동안 안 써서, 또는 열쇠의 시한이 지나 다시 잠김) */
     val locked: StateFlow<Boolean> = _locked
-    private val _dirs = MutableStateFlow<List<String>>(emptyList())
-    /** PC 가 허락한 작업 폴더 이름들 */
-    val dirs: StateFlow<List<String>> = _dirs
+    private val _root = MutableStateFlow<String?>(null)
+    /** PC 의 기본 폴더 이름(바탕화면이면 Desktop). null 이면 아직 목록을 못 받았다. 세션의 dir 은 여기서 본 상대 경로("" = 기본 폴더) */
+    val root: StateFlow<String?> = _root
+    private val _recent = MutableStateFlow<List<String>>(emptyList())
+    /** 최근에 쓴 폴더(상대 경로, 최근 순) */
+    val recent: StateFlow<List<String>> = _recent
+    private val _listing = MutableStateFlow<Pair<String, List<String>>?>(null)
+    /** 폴더 고르기: 마지막으로 받은 (폴더, 그 바로 아래 폴더 이름들) */
+    val listing: StateFlow<Pair<String, List<String>>?> = _listing
     private val _sessions = MutableStateFlow<List<AgSession>>(emptyList())
     val sessions: StateFlow<List<AgSession>> = _sessions
     private val _events = MutableStateFlow<Map<String, List<AgEv>>>(emptyMap())
@@ -114,7 +120,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
         _locked.value = true
         waiting.clear(); logEnd(null); newReq.clear()
         picked = false
-        _dirs.value = emptyList(); _sessions.value = emptyList(); _events.value = emptyMap(); _cmds.value = emptyMap(); _older.value = emptySet()
+        _root.value = null; _recent.value = emptyList(); _listing.value = null; _sessions.value = emptyList(); _events.value = emptyMap(); _cmds.value = emptyMap(); _older.value = emptySet()
         current.value = null
     }
 
@@ -163,7 +169,8 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     private fun handle(o: JSONObject) {
         when (o.optString("t")) {
             "ag_sessions" -> {
-                _dirs.value = o.optJSONArray("dirs")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+                _root.value = o.optString("root").ifEmpty { "PC" }
+                _recent.value = o.optJSONArray("recent")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
                 val rows = o.optJSONArray("list")?.let { a ->
                     (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {
                         AgSession(it.optString("sid"), it.optString("dir"), it.optString("name"), it.optString("state"), it.optInt("seq"), it.optLong("at"), it.optString("model"))
@@ -181,8 +188,10 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
                     current.value = s.sid
                     scope.launch { catchUp(s.sid) }
                 }
-                newReq.remove(o.optString("re"))?.let { d -> rows.firstOrNull { it.dir == d && it.state != "off" }?.let { current.value = it.sid } }
+                // 방금 연 세션으로 옮겨 간다(PC 가 made 로 알려 준다 — 한 폴더에 세션이 여럿일 수 있다)
+                if (newReq.remove(o.optString("re")) != null) o.optString("made").ifEmpty { null }?.let { current.value = it }
             }
+            "ag_ls" -> _listing.value = o.optString("dir") to (o.optJSONArray("subs")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty())
             "ag_ev" -> onEv(o)
             "ag_evs" -> o.optJSONArray("evs")?.let { a ->
                 val sid = o.optString("sid")
@@ -340,6 +349,8 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
         act("ag_del", "sid" to sid)
     }
     fun refresh() = scope.launch { act("ag_list") }
+    /** 폴더 고르기: 그 폴더(상대 경로) 바로 아래 폴더들을 받는다 → [listing] */
+    fun listDir(dir: String) = scope.launch { act("ag_ls", "dir" to dir) }
 
     /** 속봉투로 싸서 보낸다. 잠겨 있으면 잠금 표시만 하고 말한다(누른 것은 다시 눌러야 한다) */
     private suspend fun act(t: String, vararg kv: Pair<String, Any?>, id: String = UUID.randomUUID().toString()): Boolean {
@@ -372,6 +383,6 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
         const val IDLE_MS = 30 * 60_000L
         /** 세션을 열 때, 그리고 「이전 대화 더 보기」 한 번에 받는 이벤트 수 */
         const val PAGE = 100
-        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop", "ag_model", "ag_del", "ag_name", "ag_perm")
+        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop", "ag_model", "ag_del", "ag_name", "ag_perm", "ag_ls")
     }
 }
