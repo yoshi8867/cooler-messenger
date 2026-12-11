@@ -13,6 +13,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -139,6 +143,7 @@ fun OrgChartScreen(
     val sel = (if (keep) tabSel else pickSel).filter { s -> tags.any { it.name == s } }
     val setSel: (List<String>) -> Unit = { if (keep) vm.orgTagSel.value = it else pickSel = it }
     var tagEditing by remember { mutableStateOf(false) }
+    var tagOpen by rememberSaveable { mutableStateOf(sel.isNotEmpty()) }     // 태그 줄은 검색 줄의 태그 버튼으로 연다
     var tagDialog by remember { mutableStateOf<String?>(null) }     // "" 이면 새 태그, 아니면 그 태그 이름 바꾸기
     var tagging by remember { mutableStateOf(false) }               // 고른 사람들에게 태그 붙이기
 
@@ -234,7 +239,7 @@ fun OrgChartScreen(
             // 여러 명 고르는 중: 검색 줄 바로 위 오른쪽에 떠 있는 버튼
             if (selecting) Row(Modifier.align(Alignment.BottomEnd).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 // 둘 이상 골랐으면 함께 보는 시간표(같이 빈 시간 찾기)
-                FloatButton(null, "태그") { tagging = true }
+                FloatButton(R.drawable.ic_tag, "태그") { tagging = true }
                 if (chosen.size >= 2) FloatButton(R.drawable.ic_timetable, "시간표") { val list = chosen; stopSelecting(); onTimetable(list) }
                 FloatButton(R.drawable.ic_mail, "메시지") { val list = chosen; stopSelecting(); onWriteMany(list) }
             }
@@ -242,25 +247,29 @@ fun OrgChartScreen(
         // 고르는 중에 태그로 걸렀으면 보이는 사람을 한 번에 체크하거나 푼다
         val visible = if (marking && sel.isNotEmpty()) shown.flatMap { it.people }.distinctBy { it.id } else emptyList()
         val allIn = visible.isNotEmpty() && visible.all { v -> chosen.any { it.id == v.id } }
-        TagBar(
-            tags, sel, tagMode, tagEditing,
-            onTap = { name -> if (tagEditing) tagDialog = name else setSel(tagTapped(sel, name, tagMode)) },
-            onMode = { val m = vm.cycleTagMode(); if (m == com.yoshi0311.cooler.data.net.TagStore.ONE && sel.size > 1) setSel(listOf(sel.last())) },
-            onEdit = { tagEditing = !tagEditing },
-            onAdd = { tagDialog = "" },
-            all = if (visible.isEmpty()) null else if (allIn) "${visible.size}명 모두 풀기" else "${visible.size}명 모두 선택",
-            onAll = {
-                chosen = if (allIn) chosen.filterNot { c -> visible.any { it.id == c.id } } else chosen + visible.filterNot { v -> chosen.any { it.id == v.id } }
-                if (selecting && chosen.isEmpty()) selecting = false
-            },
-        )
-        OrgSearchBar(text, onText = { if (it.isEmpty() && text.isNotEmpty()) clears++; text = it }, done = if (onPick == null) null else "완료 (${chosen.size})", onDone = { onPick?.invoke(chosen) })
+        OrgSearchBar(
+            text, onText = { if (it.isEmpty() && text.isNotEmpty()) clears++; text = it }, done = if (onPick == null) null else "완료 (${chosen.size})", onDone = { onPick?.invoke(chosen) },
+            tagOpen = tagOpen, onTagOpen = { if (tagOpen) { setSel(emptyList()); tagEditing = false }; tagOpen = !tagOpen },     // 닫으면 거르기도 푼다
+        ) {
+            TagBar(
+                tags, sel, tagMode, tagEditing,
+                onTap = { name -> if (tagEditing) tagDialog = name else setSel(tagTapped(sel, name, tagMode)) },
+                onMode = { val m = vm.cycleTagMode(); if (m == com.yoshi0311.cooler.data.net.TagStore.ONE && sel.size > 1) setSel(listOf(sel.last())) },
+                onEdit = { tagEditing = !tagEditing },
+                onAdd = { tagDialog = "" },
+                all = if (visible.isEmpty()) null else if (allIn) "${visible.size}명 모두 풀기" else "${visible.size}명 모두 선택",
+                onAll = {
+                    chosen = if (allIn) chosen.filterNot { c -> visible.any { it.id == c.id } } else chosen + visible.filterNot { v -> chosen.any { it.id == v.id } }
+                    if (selecting && chosen.isEmpty()) selecting = false
+                },
+            )
+        }
     }
 
     sheet?.let { p ->
         PersonSheet(
             vm, p, onDismiss = { sheet = null }, onWrite = onWrite, onHistory = onHistory, onTimetable = { onTimetable(listOf(it)) },
-            onTag = { name -> sheet = null; text = ""; setSel(listOf(name)) },
+            onTag = { name -> sheet = null; text = ""; setSel(listOf(name)); tagOpen = true },
         )
     }
     if (tagging) TagAssignSheet(vm, chosen, onDismiss = { tagging = false })
@@ -417,23 +426,30 @@ private fun PersonRowBody(p: Person, depth: Int, checked: Boolean?, onHold: () -
     }
 }
 
-/** 아래 검색 줄. [done] 이 있으면(고르기 화면) 오른쪽에 그 글자의 버튼을 둔다 */
+/**
+ * 아래 검색 줄. 입력칸 오른쪽에 같은 높이의 태그 버튼 — 누르면 입력칸 위에 태그 줄([tagRow])이 열린다.
+ * [done] 이 있으면(고르기 화면) 그 오른쪽에 그 글자의 버튼을 둔다
+ */
 @Composable
-private fun OrgSearchBar(text: String, onText: (String) -> Unit, done: String? = null, onDone: () -> Unit = {}) {
+private fun OrgSearchBar(
+    text: String, onText: (String) -> Unit, done: String? = null, onDone: () -> Unit = {},
+    tagOpen: Boolean, onTagOpen: () -> Unit, tagRow: @Composable () -> Unit,
+) {
     val focus = LocalFocusManager.current
     val line = MaterialTheme.colorScheme.outline
     Column {
         HorizontalDivider(color = line)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (tagOpen) tagRow()
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
             BasicTextField(
                 value = text, onValueChange = onText, singleLine = true,
                 textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
                 decorationBox = { inner ->
-                    Row(Modifier.border(1.dp, line, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.heightIn(min = 40.dp).fillMaxHeight().border(1.dp, line, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Box(Modifier.weight(1f)) {
@@ -446,10 +462,17 @@ private fun OrgSearchBar(text: String, onText: (String) -> Unit, done: String? =
                     }
                 },
             )
-            if (done != null) Text(
-                done, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
-                modifier = Modifier.padding(start = 8.dp).background(HeaderBlueDeep, RoundedCornerShape(8.dp)).clickable(onClick = onDone).padding(horizontal = 16.dp, vertical = 10.dp),
-            )
+            // 태그 버튼: 입력칸과 같은 높이·테두리. 열려 있으면 채운다
+            Box(
+                Modifier.padding(start = 8.dp).fillMaxHeight().width(42.dp).clip(RoundedCornerShape(8.dp))
+                    .then(if (tagOpen) Modifier.background(HeaderBlueDeep) else Modifier.border(1.dp, line, RoundedCornerShape(8.dp)))
+                    .clickable(onClick = onTagOpen),
+                contentAlignment = Alignment.Center,
+            ) { Ic(R.drawable.ic_tag, if (tagOpen) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, size = 20.dp, desc = "태그") }
+            if (done != null) Box(
+                Modifier.padding(start = 8.dp).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(HeaderBlueDeep).clickable(onClick = onDone).padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(done, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
         }
         Spacer(Modifier.height(0.dp))
     }

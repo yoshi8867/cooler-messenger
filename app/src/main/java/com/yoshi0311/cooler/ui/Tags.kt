@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -34,11 +35,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yoshi0311.cooler.R
 import com.yoshi0311.cooler.data.net.Person
 import com.yoshi0311.cooler.data.net.Tag
 import com.yoshi0311.cooler.data.net.TagStore
@@ -93,8 +99,8 @@ fun tagTapped(sel: List<String>, name: String, mode: Int): List<String> = when {
 }
 
 /**
- * 조직도 검색 줄 위의 태그 줄: 방식 버튼(1 → ∨ → ∧) · 태그 칩 · ✎ · ＋.
- * [all] 이 있으면(고르는 중이고 태그로 걸렀을 때) 오른쪽 끝에 그 글자의 「모두 선택」 버튼
+ * 조직도 검색 줄(입력칸 바로 위)의 태그 줄. 오른쪽 정렬: 태그 칩들 · 방식(1 → ∨ → ∧) · 연필 · ＋.
+ * [all] 이 있으면(고르는 중이고 태그로 걸렀을 때) 왼쪽 끝에 그 글자의 「모두 선택」 버튼
  */
 @Composable
 fun TagBar(
@@ -102,23 +108,41 @@ fun TagBar(
     onTap: (String) -> Unit, onMode: () -> Unit, onEdit: () -> Unit, onAdd: () -> Unit,
     all: String? = null, onAll: () -> Unit = {},
 ) {
-    val sub = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (tags.isNotEmpty()) Box(
-                Modifier.height(26.dp).width(30.dp).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp)).clickable(onClick = onMode),
-                contentAlignment = Alignment.Center,
-            ) { Text(when (mode) { TagStore.ANY -> "∨"; TagStore.ALL -> "∧"; else -> "1" }, color = sub, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
-            tags.forEach { t -> TagPill(t.name, on = !editing && t.name in sel, some = editing) { onTap(t.name) } }
-            if (tags.isNotEmpty()) TagPill(if (editing) "완료" else "✎", neutral = true, onClick = onEdit)
-            TagPill(if (tags.isEmpty()) "＋ 태그" else "＋", neutral = true, onClick = onAdd)
-        }
+    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         if (all != null) Text(
             all, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 6.dp).background(HeaderBlueDeep, RoundedCornerShape(6.dp)).clickable(onClick = onAll).padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(end = 6.dp).background(HeaderBlueDeep, RoundedCornerShape(6.dp)).clickable(onClick = onAll).padding(horizontal = 10.dp, vertical = 5.dp),
         )
+        // 칩이 적으면 오른쪽에 붙고, 넘치면 오른쪽 끝부터 보이며 옆으로 민다
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            if (tags.isEmpty()) Text("태그가 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            Row(Modifier.horizontalScroll(rememberScrollState(), reverseScrolling = true), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                tags.forEach { t -> TagPill(t.name, on = !editing && t.name in sel, some = editing) { onTap(t.name) } }
+            }
+        }
+        if (tags.isNotEmpty()) {
+            TagTool(desc = "거르는 방식", onClick = onMode) { ink -> Text(when (mode) { TagStore.ANY -> "∨"; TagStore.ALL -> "∧"; else -> "1" }, color = ink, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+            TagTool(desc = "태그 고치기", on = editing, onClick = onEdit) { ink -> Ic(R.drawable.ic_edit, ink, size = 15.dp) }
+        }
+        TagTool(desc = "새 태그", onClick = onAdd) { ink -> Ic(R.drawable.ic_add, ink, size = 17.dp) }
     }
 }
+
+/** 태그 줄의 회색 동작 버튼(방식·연필·＋). 칩과 같은 높이. [on] 이면 반전 */
+@Composable
+private fun TagTool(desc: String, on: Boolean = false, onClick: () -> Unit, content: @Composable (Color) -> Unit) {
+    val back = if (on) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.surfaceVariant
+    val ink = if (on) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant
+    Box(
+        Modifier.padding(start = 5.dp).height(26.dp).width(32.dp).clip(CircleShape).background(back)
+            .clickable(onClickLabel = desc, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { content(ink) }
+}
+
+/** 이름을 쉼표로 잇는다. [k]명만 적고 나머지는 「… 외 N명」 */
+fun namesLine(names: List<String>, k: Int) =
+    names.take(k).joinToString(", ") + if (k < names.size) " … 외 ${names.size - k}명" else ""
 
 /** 태그 이름 쓰기(새로 만들기·이름 바꾸기). [onSave] 가 false 면 이미 있는 이름. [onDelete] 가 있으면 삭제 버튼 */
 @Composable
@@ -165,8 +189,18 @@ fun TagAssignSheet(vm: AppViewModel, people: List<Person>, onDismiss: () -> Unit
     var adding by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
-            Text(if (people.size == 1) "${people[0].name} 태그" else "${people.size}명 태그", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Text("눌러서 붙이고 뗍니다", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
+            Text("태그 편집", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            // 누구의 태그인지: 한 줄에 들어가는 데까지 이름을 적고 나머지는 「… 외 N명」
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 12.dp)) {
+                val tm = rememberTextMeasurer()
+                val style = TextStyle(fontSize = 13.sp)
+                val names = people.map { it.name }
+                val w = constraints.maxWidth
+                val line = remember(names, w) {
+                    (names.size downTo 1).map { namesLine(names, it) }.firstOrNull { tm.measure(it, style, maxLines = 1).size.width <= w } ?: namesLine(names, 1)
+                }
+                Text(line, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 tags.forEach { t ->
                     val n = people.count { vm.tagKey(it) in t.members }
