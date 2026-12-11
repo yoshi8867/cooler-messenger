@@ -379,6 +379,20 @@ class Agent:
             json.dump(data, f, ensure_ascii=False)
         os.replace(tmp, self.file(name))
 
+    def last_seq(self, sid):
+        """이벤트 기록 파일의 마지막 seq(없으면 0)."""
+        last = 0
+        try:
+            with open(self.file(sid + ".jsonl"), encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        last = max(last, int(json.loads(line).get("seq") or 0))
+                    except (ValueError, AttributeError, TypeError):
+                        pass
+        except OSError:
+            pass
+        return last
+
     def save_book(self):
         for sid, s in self.live.items():
             self.book[sid] = {"dir": s.dir, "name": s.name, "seq": s.seq, "at": int(time.time() * 1000), "model": s.model}
@@ -481,7 +495,8 @@ class Agent:
             b = self.book.get(old)
             if b is None or b["dir"] != d:
                 raise AgentError("이어 갈 세션을 찾지 못했습니다.")
-            s = Session(self, old, d, b["name"], b["seq"], resume=True, model=model or b.get("model"))
+            # 꿀메신저PC 가 턴 도중에 꺼지면 sessions.json 의 seq 가 낡는다 — 그대로 이으면 폰이 가진 번호를 다시 써서 폰이 버린다
+            s = Session(self, old, d, b["name"], max(b["seq"], self.last_seq(old)), resume=True, model=model or b.get("model"))
         else:
             if not text.strip():
                 raise AgentError("첫 말을 적어 주세요.")
