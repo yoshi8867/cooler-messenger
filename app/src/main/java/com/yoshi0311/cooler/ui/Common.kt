@@ -1,6 +1,10 @@
 package com.yoshi0311.cooler.ui
 
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -131,6 +135,22 @@ fun FoldMark(open: Boolean, modifier: Modifier = Modifier, size: Dp = 14.dp) {
             close()
         }
         drawPath(p, if (open) Color(0xFFA9A9A9) else Color(0xFF7D7D7D))
+    }
+}
+
+/**
+ * 펼치기·접기 꺾쇠(⌄, 펼치면 돌아서 ⌃). 테두리 없는 작은 그림이고, 누르는 자리([touch])는 그림보다 조금 넓다.
+ * 누르는 자리를 줄 높이(제목 한 줄)와 비슷하게 두어 줄이 높아지지 않게 한다
+ */
+@Composable
+fun Chevron(open: Boolean, onClick: () -> Unit, color: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, touch: Dp = 24.dp) {
+    val turn by animateFloatAsState(if (open) 180f else 0f, tween(200), label = "chevron")
+    Box(
+        modifier.size(width = touch + 8.dp, height = touch)
+            .clickable(onClickLabel = if (open) "접기" else "더 보기", onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Ic(com.yoshi0311.cooler.R.drawable.ic_expand_more, color, Modifier.rotate(turn), size = size)    // Material 아이콘 expand_more
     }
 }
 

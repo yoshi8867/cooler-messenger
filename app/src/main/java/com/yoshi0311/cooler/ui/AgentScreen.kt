@@ -78,6 +78,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yoshi0311.cooler.R
 import com.yoshi0311.cooler.data.net.AgEv
@@ -342,7 +344,11 @@ private fun Body(
     LaunchedEffect(list) {
         snapshotFlow { list.isScrollInProgress to list.canScrollForward }.collect { (moving, below) -> if (!moving && !below) { follow = true; unseen = false } }
     }
-    val was = remember(sid) { intArrayOf(0, 0, 0) }                 // 지난번의 [첫 이벤트 번호, 끝 이벤트 번호, 줄 수]
+    // 일을 마친 끝(맨 아래)을 화면에서 보았다 → 「일을 마쳤습니다」 알림을 치운다(알림을 직접 누르지 않았어도)
+    val resumed = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.RESUMED)
+    val ended = sess?.state == "idle" || evs.lastOrNull()?.kind == "done"
+    LaunchedEffect(sid, lastSeq, ended, follow, resumed) { if (sid != null && ended && follow && resumed) ag.seen(sid) }
+    val was = remember(sid) { intArrayOf(0, 0, 0) }                // 지난번의 [첫 이벤트 번호, 끝 이벤트 번호, 줄 수]
     // 옛것을 더 받아 앞에 붙었다 → 읽던 자리(그때의 첫 줄)를 그대로 둔다. 그리기 전에 정해야 새로 붙은 맨 위가 번쩍 보이지 않는다
     SideEffect {
         val f0 = was[0]

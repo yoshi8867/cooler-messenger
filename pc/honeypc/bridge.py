@@ -572,7 +572,10 @@ def make_rag(cfg, db_path, log):
         import tokenizers  # noqa: F401
         from . import rag
     except ImportError as e:
-        log(f"뜻 검색을 켜지 못했습니다(모듈 없음: {e.name})")
+        # e.name 은 모듈을 못 찾았을 때만 있다 — 열다 실패한 것(exe 에 속 모듈이 빠졌다 등)은 글을 남긴다
+        text = str(e).strip()
+        why = e.name or (text.splitlines()[-1][:200] if text else repr(e))
+        log(f"뜻 검색을 켜지 못했습니다(모듈을 열지 못함: {why})")
         return None
     return rag.Rag(db_path, os.path.join(config.APP_DIR, "rag"), log=log)
 

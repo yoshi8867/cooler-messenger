@@ -58,6 +58,8 @@ import com.yoshi0311.cooler.data.roleOf
 
 const val TITLE_MAX = 30        // 쿨메신저의 제목 한도
 private const val QUOTE_SHOWN = 600
+/** 빈 칸의 안내 글(받는사람·참조의 「이름 · 초성」, 본문의 「내용」) 색 — 보조 글자색을 이만큼 흐리게 */
+private const val HINT_ALPHA = 0.6f
 
 /** 쿨메신저의 메시지 전송 창. 새 메시지·회신·전달을 한 화면으로 — 쓰던 글은 [AppViewModel.draft] 에 있다 */
 @Composable
@@ -115,7 +117,7 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
                 PeopleRow("참 조", d.ccs, everyone, tagNames, null, onAdd = { vm.addPerson(it, cc = true) }, onTag = { vm.addPeople(vm.tagPeople(it), cc = true) }, tagSize = { vm.tagPeople(it).size }, onOrg = { onPick(true) }, onRemove = vm::removePerson)
             }
             Box(Modifier.fillMaxWidth().heightIn(min = 160.dp).padding(14.dp)) {
-                if (d.body.isEmpty()) Text(if (d.mode == Draft.FORWARD) "덧붙일 말 (없어도 됨)" else "내용", color = sub, fontSize = 15.sp)
+                if (d.body.isEmpty()) Text("내용", color = sub.copy(alpha = HINT_ALPHA), fontSize = 15.sp)     // 받는사람·참조 칸의 안내 글과 같은 색
                 BasicTextField(
                     value = d.body, onValueChange = { v -> vm.editDraft { it.copy(body = v) } },
                     textStyle = field, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), modifier = Modifier.fillMaxWidth().heightIn(min = 132.dp).focusRequester(bodyFocus),
@@ -205,7 +207,7 @@ private fun PeopleRow(
                     keyboardActions = KeyboardActions(onDone = { found.singleOrNull()?.let(add) }),      // 한 명만 남았으면 엔터로 넣는다
                     modifier = Modifier.width(110.dp).padding(vertical = 5.dp).focusRequester(fr),
                     decorationBox = { inner ->
-                        Box { if (q.isEmpty()) Text("이름 · 초성", color = sub.copy(alpha = 0.6f), fontSize = 15.sp); inner() }
+                        Box { if (q.isEmpty()) Text("이름 · 초성", color = sub.copy(alpha = HINT_ALPHA), fontSize = 15.sp); inner() }
                     },
                 )
             }

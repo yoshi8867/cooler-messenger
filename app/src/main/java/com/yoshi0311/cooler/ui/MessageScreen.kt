@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,15 +97,18 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
     // 서식(HTML) 보기를 켜 두었으면 원문을 받아 온다. 못 받으면 일반 글로 보이고 까닭을 적는다
     val html by vm.bodyHtml.collectAsStateWithLifecycle()
     val scale by vm.bodyScale.collectAsStateWithLifecycle()
-    var page by remember(box, key) { mutableStateOf<String?>(null) }
+    // 받아 둔 것이 있으면 처음부터 그것으로 그린다(일반 글이 먼저 떴다가 바뀌지 않게)
+    var page by remember(box, key) { mutableStateOf(if (html) vm.cachedBodyHtml(box, key) else null) }
     var note by remember(box, key) { mutableStateOf("") }
+    var failed by remember(box, key) { mutableStateOf(false) }     // 서식 원문을 못 받았다 → 일반 글로
     LaunchedEffect(box, key, html) {
         if (!html || page != null) return@LaunchedEffect
-        note = "서식 원문을 받는 중…"
+        note = ""      // 받는 동안은 본문 자리에 스피너가 돈다
         try {
             page = vm.bodyHtmlOf(box, key)
             note = if (page.isNullOrBlank()) "이 메시지에는 서식 원문이 없습니다." else ""
         } catch (e: com.yoshi0311.cooler.data.net.RequestError) {
+            failed = true
             note = "서식 원문을 받지 못했습니다 — " + (e.message ?: "PC와 연결되어야 합니다")
         }
     }
@@ -122,7 +126,7 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 m?.let {
                     MessageBody(
-                        it, fetches, html, scale, page, note, onHtml = vm::setBodyHtml, onScale = vm::stepBodyScale,
+                        it, fetches, html, scale, page, note, waiting = html && page == null && !failed, onHtml = vm::setBodyHtml, onScale = vm::stepBodyScale,
                         onFile = { i, f -> if (vm.tapFile(box, key, i, f.size)) askFile = i to f },
                     ) { who = vm.personOf(it.sender) }
                 }
@@ -306,7 +310,7 @@ private fun HtmlBody(html: String, scale: Float) {
 
 @Composable
 private fun MessageBody(
-    m: MessageEntity, fetches: Map<String, Fetch>, html: Boolean, scale: Float, page: String?, note: String,
+    m: MessageEntity, fetches: Map<String, Fetch>, html: Boolean, scale: Float, page: String?, note: String, waiting: Boolean,
     onHtml: (Boolean) -> Unit, onScale: (Boolean) -> Unit, onFile: (Int, FileInfo) -> Unit, onSender: () -> Unit,
 ) {
     val sent = m.box == MessageSync.SENT
@@ -349,8 +353,11 @@ private fun MessageBody(
         }
     }
     HorizontalDivider(color = line)
-    // 본문: 일반 글 또는 서식(HTML) 보기
+    // 본문: 일반 글 또는 서식(HTML) 보기. 서식 원문을 받는 동안은 비워 둔다(일반 글을 먼저 보였다가 바꾸면 번쩍인다)
     if (html && page != null && page.isNotBlank()) HtmlBody(page, scale)
+    else if (waiting) Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+        androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+    }
     else SelectionContainer {
         Text(m.text, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp * scale, lineHeight = 23.sp * scale, modifier = Modifier.fillMaxWidth().padding(14.dp))
     }

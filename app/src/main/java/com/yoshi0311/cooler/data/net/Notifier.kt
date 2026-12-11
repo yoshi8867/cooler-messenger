@@ -142,10 +142,18 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
         .setSmallIcon(R.drawable.ic_notify).setContentTitle(title).setContentText(text)
         .setContentIntent(openAgent()).setAutoCancel(true).setCategory(NotificationCompat.CATEGORY_REMINDER)
 
+    /** 에이전트 자리에 떠 있는 것이 「일을 마쳤습니다」 알림인가 — 그 세션의 끝을 앱에서 보면 치운다 */
+    @Volatile var doneShown = false
+        private set
+
     /** 에이전트 알림(승인 요청·일 마침). 내용은 속봉투 안이라 잠금 전에는 모른다 — 늘 같은 자리 하나만 쓴다 */
-    fun agentNotice(title: String, text: String) {
+    fun agentNotice(title: String, text: String, done: Boolean = false) {
+        doneShown = done
         runCatching { nm.notify(AGENT_ID, agentBuilder(title, text).build()) }
     }
+
+    /** 「일을 마쳤습니다」 알림만 치운다(그새 승인 요청으로 바뀌었으면 둔다) */
+    fun dismissDone() { if (doneShown) dismissAgent() }
 
     /**
      * 승인 요청 알림 — 잠금이 풀려 있어 내용을 읽을 수 있을 때. 무엇을 하려는지(도구·명령)를 보이고 「허용」·「거부」 단추를 단다.
@@ -166,10 +174,11 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
             .addAction(NotificationCompat.Action.Builder(0, "허용", answer(true)).setAuthenticationRequired(true).build())
             .addAction(NotificationCompat.Action.Builder(0, "거부", answer(false)).build())
             .build()
+        doneShown = false
         runCatching { nm.notify(AGENT_ID, n) }
     }
 
-    fun dismissAgent() { runCatching { nm.cancel(AGENT_ID) } }
+    fun dismissAgent() { doneShown = false; runCatching { nm.cancel(AGENT_ID) } }
 
     /** 그 메시지를 앱에서 읽었다 → 알림 서랍에 남은 그 알림을 치운다 */
     fun dismiss(key: Long) { runCatching { nm.cancel(key.toInt()) } }

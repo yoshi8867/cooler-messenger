@@ -88,7 +88,8 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     private val logging = HashSet<String>()             // ag_log 를 기다리는 세션([logStart]·[logEnd] 로만 고친다)
     private val logBuf = HashMap<String, ArrayList<AgEv>>()   // ag_log 의 답이 오기 전에 온 묶음(ag_evs) — 답이 오면 한꺼번에 잇는다
     private val newReq = HashMap<String, String>()      // ag_new 요청 id → 폴더(답이 오면 그 세션으로 옮긴다)
-    private var picked = false                          // 볼 세션(또는 새 세션)이 정해졌나 — 아니면 목록이 올 때 마지막에 쓴 세션을 연다
+    private val unseenDone = HashSet<String>()          // 「일을 마쳤습니다」 알림이 떠 있는 동안 일을 마친 세션 중 아직 끝을 안 본 것
+    private var picked = false                         // 볼 세션(또는 새 세션)이 정해졌나 — 아니면 목록이 올 때 마지막에 쓴 세션을 연다
     private var usedAt = 0L                             // 마지막으로 사용자가 쓴 때(elapsedRealtime — 폰이 자는 동안도 간다)
 
     /** 안 쓴 지 [IDLE_MS] 가 넘었으면 잠근다. PC 가 보내 오는 것은 쓴 것으로 치지 않는다(일하는 에이전트가 잠금을 미루지 못하게) */
@@ -118,7 +119,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
 
     private fun reset() = scope.launch {
         _locked.value = true
-        waiting.clear(); logEnd(null); newReq.clear()
+        waiting.clear(); logEnd(null); newReq.clear(); unseenDone.clear()
         picked = false
         _root.value = null; _recent.value = emptyList(); _listing.value = null; _sessions.value = emptyList(); _events.value = emptyMap(); _cmds.value = emptyMap(); _older.value = emptySet()
         current.value = null
@@ -138,7 +139,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     private fun onOuter(f: JSONObject) {
         val hint = f.optString("hint")
         // 앱을 보고 있는 동안에는 알림을 띄우지 않는다(승인 상자가 화면에 뜬다)
-        if (hint == "done" && !notifier.appVisible) notifier.agentNotice("에이전트가 일을 마쳤습니다", "꿀메신저에서 결과를 보세요")
+        if (hint == "done" && !notifier.appVisible) notifier.agentNotice("에이전트가 일을 마쳤습니다", "꿀메신저에서 결과를 보세요", done = true)
         val box = f.optString("box")
         if (box.isNotEmpty()) {
             waiting.addLast(box)
@@ -239,6 +240,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
         when (ev.kind) {                                // 알림: 앱을 보고 있지 않을 때 온 승인 요청은 단추와 함께, 답이 났으면 치운다
             "ask" -> if (!notifier.appVisible && ev.until > System.currentTimeMillis()) notifier.agentAsk(sid, ev.ask, ev.tool, ev.brief, ev.until)
             "asked" -> notifier.dismissAgent()
+            "done" -> if (notifier.doneShown) unseenDone.add(sid)   // 이 세션의 끝을 보면 알림을 치운다([seen])
         }
         val st = when (ev.kind) { "ask" -> "ask"; "asked", "you" -> "run"; "done" -> "idle"; else -> null }
         if (st != null) _sessions.value = _sessions.value.map { if (it.sid == sid) it.copy(state = st, seq = ev.seq) else it }
@@ -286,6 +288,15 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     fun open(sid: String?) {
         current.value = sid
         scope.launch { picked = true; if (sid != null) catchUp(sid) }
+    }
+
+    /**
+     * 화면에서 그 세션이 일을 마친 끝(맨 아래)을 보았다. 「일을 마쳤습니다」 알림이 기다리던 세션을 다 보았으면 알림을 치운다 —
+     * 알림을 누르지 않고 앱을 열어 봤어도 서랍에 남지 않게
+     */
+    fun seen(sid: String) = scope.launch {
+        if (!notifier.doneShown) { unseenDone.clear(); return@launch }
+        if (unseenDone.remove(sid) && unseenDone.isEmpty()) notifier.dismissDone()
     }
 
     private suspend fun catchUp(sid: String) {

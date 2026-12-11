@@ -307,14 +307,14 @@ private fun MessageRowCard(row: MessageRow, today: LocalDate, q: InboxQuery, bod
                     var armed by remember(row.key) { mutableStateOf(false) }
                     val grey = MaterialTheme.colorScheme.onSurfaceVariant
                     if (armed) Text(
-                        "발송 취소", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        "발송 취소", color = Color.White, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(end = 6.dp).background(Color(0x99000000), RoundedCornerShape(4.dp))
-                            .clickable { armed = false; onRecall() }.padding(horizontal = 6.dp, vertical = 2.dp),
+                            .clickable { armed = false; onRecall() }.padding(horizontal = 6.dp, vertical = 0.dp),
                     )
                     Text(
-                        "미확인", color = grey, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        "미확인", color = grey, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(end = 8.dp).border(1.dp, grey, RoundedCornerShape(4.dp))
-                            .clickable { armed = !armed }.padding(horizontal = 6.dp, vertical = 2.dp),
+                            .clickable { armed = !armed }.padding(horizontal = 6.dp, vertical = 0.dp),
                     )
                 }
                 Text(dateLabel(row.at, today), color = ink, fontSize = 12.sp, fontWeight = weight)
@@ -328,11 +328,8 @@ private fun MessageRowCard(row: MessageRow, today: LocalDate, q: InboxQuery, bod
                     Ic(R.drawable.ic_attach, ink, Modifier.padding(start = 6.dp), size = 15.dp, desc = "첨부")
                     Text("$fileCount", color = ink, fontSize = 13.sp)
                 }
-                Text(
-                    if (open) "닫기" else "더 보기", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(4.dp))
-                        .clickable { open = !open }.padding(horizontal = 6.dp, vertical = 2.dp),
-                )
+                // 본문 펼치기·접기 — 테두리 없는 꺾쇠(⌄/⌃)
+                Chevron(open, { open = !open }, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.padding(start = 2.dp))
             }
             val soft = MaterialTheme.colorScheme.onSurfaceVariant
             if (open) {

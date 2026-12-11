@@ -35,6 +35,9 @@ class BodyStore @Inject constructor(@ApplicationContext ctx: Context, private va
     }
 
     /** 그 쪽지의 서식 원문(HTML 조각). 실패는 [RequestError] */
+    /** 이미 받아 둔 서식 원문(없으면 null). 작은 파일 하나라 화면을 열 때 바로 읽는다 — 일반 글이 먼저 번쩍 보이지 않게 */
+    fun cached(box: String, key: Long): String? = runCatching { File(dir, "${box}_$key.html").readText() }.getOrNull()
+
     suspend fun load(box: String, key: Long): String = withContext(Dispatchers.IO) {
         val file = File(dir, "${box}_$key.html")
         runCatching { file.readText() }.getOrNull()?.let { return@withContext it }

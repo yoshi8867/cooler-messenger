@@ -361,6 +361,7 @@ class AppViewModel @Inject constructor(
     fun setBodyHtml(on: Boolean) = body.setHtml(on)
     fun stepBodyScale(up: Boolean) = body.step(up)
     suspend fun bodyHtmlOf(box: String, key: Long): String = body.load(box, key)
+    fun cachedBodyHtml(box: String, key: Long): String? = body.cached(box, key)
 
     /** 폰에 넣어 둔 시간표(전원 · 전 주). 화면은 이것으로 바로 그린다 */
     val ttBook = tt.book
