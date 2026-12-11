@@ -29,6 +29,8 @@ data class AgEv(
     val seq: Int, val kind: String, val text: String = "", val tool: String = "", val brief: String = "", val tid: String = "",
     val ok: Boolean = true, val ask: String = "", val until: Long = 0, val why: String = "", val allow: Boolean = false,
     val by: String = "", val turns: Int = 0,
+    /** ask: 「이 세션에서 계속 허용」으로 기억할 규칙(비었으면 그 선택을 내주지 않는다). asked: 그렇게 허용했으면 그 규칙 */
+    val keep: String = "",
     /** init·done 에 실려 오는 모델 이름, done 에 실려 오는 컨텍스트 창을 쓴 비율(%). 없으면 ""·-1 */
     val model: String = "", val ctx: Int = -1,
 )
@@ -68,6 +70,9 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     val cmds: StateFlow<Map<String, List<String>>> = _cmds
     private val _models = MutableStateFlow<List<AgModel>>(emptyList())
     val models: StateFlow<List<AgModel>> = _models
+    private val _perm = MutableStateFlow("")
+    /** PC 의 승인 방식: ask(매번 묻기) · edits(파일 고치기는 묻지 않기) · auto(묻지 않기). "" 은 아직 모름(옛 PC) */
+    val perm: StateFlow<String> = _perm
     /** 보고 있는 세션. null 이면 새 세션 쓰기 */
     val current = MutableStateFlow<String?>(null)
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 16)
@@ -165,6 +170,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
                     }
                 }.orEmpty()
                 _sessions.value = rows
+                _perm.value = o.optString("perm")
                 o.optJSONArray("models")?.let { a ->
                     val ms = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { AgModel(it.optString("v"), it.optString("n"), it.optString("id"), it.optBoolean("more")) }
                     if (ms.isNotEmpty()) _models.value = ms
@@ -208,8 +214,8 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     private fun evOf(o: JSONObject) = AgEv(
         o.optInt("seq"), o.optString("kind"), o.optString("text"), o.optString("tool"), o.optString("brief"), o.optString("tid"),
         o.optBoolean("ok", true), o.optString("ask"), o.optLong("until"), o.optString("why"), o.optBoolean("allow"),
-        o.optString("by"), o.optInt("turns"),
-        model = o.optString("model"), ctx = o.optDouble("ctx", -1.0).let { if (it.isNaN() || it < 0) -1 else Math.round(it).toInt() },
+        o.optString("by"), o.optInt("turns"), o.optString("keep"),
+        model =o.optString("model"), ctx = o.optDouble("ctx", -1.0).let { if (it.isNaN() || it < 0) -1 else Math.round(it).toInt() },
     )
 
     /** init 이벤트에 실려 오는 슬래시 명령어 목록 */
@@ -299,7 +305,15 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     }
 
     fun say(sid: String, text: String) = scope.launch { act("ag_say", "sid" to sid, "text" to text) }
-    fun answer(sid: String, ask: String, allow: Boolean) = scope.launch { act("ag_ok", "sid" to sid, "ask" to ask, "allow" to allow) }
+    /** 승인 요청에 답한다. always = 「이 세션에서 계속 허용」(그 요청의 keep 규칙을 세션이 끝날 때까지 묻지 않는다) */
+    fun answer(sid: String, ask: String, allow: Boolean, always: Boolean = false) = scope.launch { act("ag_ok", "sid" to sid, "ask" to ask, "allow" to allow, "always" to always) }
+
+    /** 승인 방식 바꾸기([perm]). 화면에는 바로 보이고, PC 가 답으로 주는 목록이 그것을 굳힌다 */
+    fun setPerm(mode: String) = scope.launch {
+        val before = _perm.value
+        _perm.value = mode
+        if (!act("ag_perm", "mode" to mode)) _perm.value = before
+    }
 
     /** 알림의 「허용」·「거부」 단추. 그새 잠겼으면 보내지 못한다 — 앱을 열어 풀라고 알린다 */
     fun answerFromNotice(sid: String, ask: String, allow: Boolean) = scope.launch {
@@ -328,7 +342,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     fun refresh() = scope.launch { act("ag_list") }
 
     /** 속봉투로 싸서 보낸다. 잠겨 있으면 잠금 표시만 하고 말한다(누른 것은 다시 눌러야 한다) */
-    private suspend fun act(t: String, vararg kv: Pair<String, Any?>, id: String = UUID.randomUUID().toString()) {
+    private suspend fun act(t: String, vararg kv: Pair<String, Any?>, id: String = UUID.randomUUID().toString()): Boolean {
         val inner = JSONObject().put("t", t).put("id", id).put("ts", System.currentTimeMillis())
         kv.forEach { (k, v) -> inner.put(k, v ?: JSONObject.NULL) }
         val box = try {
@@ -339,16 +353,18 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
             _locked.value = true
             logEnd(null)
             if (t != "ag_list" && t != "ag_log") _notices.tryEmit("잠금이 걸렸습니다 — 풀고 다시 눌러 주세요")
-            return
+            return false
         } catch (e: AgentKeyGone) {
             unpair(); _notices.tryEmit(e.message!!)
-            return
+            return false
         }
-        try {
+        return try {
             conn.request("ag", mapOf("box" to box))
+            true
         } catch (e: RequestError) {
             if (t == "ag_log") kv.firstOrNull { it.first == "sid" }?.let { logEnd(it.second as String) }
             _notices.tryEmit(e.message ?: "보내지 못했습니다")
+            false
         }
     }
 
@@ -356,6 +372,6 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
         const val IDLE_MS = 30 * 60_000L
         /** 세션을 열 때, 그리고 「이전 대화 더 보기」 한 번에 받는 이벤트 수 */
         const val PAGE = 100
-        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop", "ag_model", "ag_del", "ag_name")
+        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop", "ag_model", "ag_del", "ag_name", "ag_perm")
     }
 }

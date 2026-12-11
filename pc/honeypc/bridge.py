@@ -186,6 +186,7 @@ class Bridge:
         self.files = {}                         # (box, key, i) → (경로, 이름, 크기, sha256)
         self.agent = None                       # agent.Agent — 설정에 에이전트 열쇠·작업 폴더가 있을 때만
         self.tt_dir = tt_dir or ""              # 컴시간알리미 시간표 폴더(설정 tt_dir). 비면 자동으로 찾는다
+        self.rag = None                         # rag.Rag — 뜻으로 찾기(설정 rag 가 false 면 끈다). run 에서 색인을 시작한다
 
     # ── 연결 ────────────────────────────────────────────────────────
     def _ws_url(self):
@@ -195,6 +196,8 @@ class Bridge:
     async def run(self):
         self.conn = db.connect(self.db_path)
         self.last_key = self.last_real = db.max_key(self.conn)
+        if self.rag is not None:
+            self.rag.start()
         watcher = asyncio.create_task(self._watch())
         awake = None
         delay = 2
@@ -239,6 +242,8 @@ class Bridge:
 
     async def shutdown(self):
         self.stop.set()
+        if self.rag is not None:
+            self.rag.stop()
         if self.agent is not None:
             await self.agent.close()
         ws = self.ws
@@ -446,6 +451,43 @@ class Bridge:
         self.log(f"전달: {len(tos)}명 ← 폰 요청")
         return self._sent(row)
 
+    async def _do_rag(self, req):
+        """뜻으로 찾기. 가까운 쪽지들을 msgs 로 주고(폰에 없는 옛 쪽지도 보이게), 마지막 것에 차례(keys)와 남은 색인 수(left)."""
+        if self.rag is None:
+            raise ValueError("이 PC에서는 뜻 검색(RAG)이 꺼져 있습니다.")
+        box = "sent" if req.get("box") == "sent" else "recv"
+        n = max(1, min(int(req.get("n") or 20), 50))
+        keys = await asyncio.to_thread(self.rag.search, box, str(req.get("q") or ""), n)
+        if self.rag.left < 0 and not keys:
+            raise ValueError("PC가 뜻 검색을 준비하는 중입니다 — " + self.rag.state)
+        if box == "sent":
+            got = await asyncio.to_thread(lambda: [m for k in keys for m in db.fetch_sent(self.conn, k + 1, 1) if m.key == k])
+        else:
+            got = await asyncio.to_thread(lambda: [m for m in (db.fetch_key(self.conn, k) for k in keys) if m])
+        ans = await self._batches(str(req["id"]), box, got)
+        ans["keys"], ans["left"] = keys, max(self.rag.left, 0)
+        return ans
+
+    async def _do_acks(self, req):
+        """보낸 쪽지의 수신 확인 — 받는 사람·참조마다 연 시각('' 은 아직 안 엶)과 회수할 수 있는지."""
+        key = int(req["key"])
+        got = await asyncio.to_thread(db.acks, self.conn, key)
+        if got is None:
+            raise ValueError("그 보낸 쪽지를 찾지 못했습니다(PC에서 지웠거나 회수했을 수 있습니다).")
+        return {"t": "acks", "key": key, **got}
+
+    async def _do_recall(self, req):
+        """보낸 쪽지 회수. 쿨메신저가 보낸함에서 지우면 성공."""
+        key = int(req["key"])
+        row = await asyncio.to_thread(
+            lambda: self.conn.execute("SELECT SendDate, Title FROM tbl_send WHERE MessageKey = ?", (key,)).fetchone())
+        if row is None:
+            raise ValueError("그 보낸 쪽지를 찾지 못했습니다(이미 회수했거나 지웠을 수 있습니다).")
+        async with self._send_lock:
+            note = await asyncio.to_thread(compose.recall, self.db_path, key, row[0], row[1] or "")
+        self.log(f"회수: #{key} ← 폰 요청")
+        return {"t": "recalled", "key": key, "note": note}
+
     @staticmethod
     def _quoted(m, body):
         quote = (m.text or "").strip()
@@ -514,6 +556,21 @@ class Bridge:
                 "end": off + len(part) >= size}
 
 
+def make_rag(cfg, db_path, log):
+    """뜻으로 찾기. 설정 rag 가 false 거나 모듈(onnxruntime·tokenizers)이 없으면 None — 나머지는 그대로 돈다."""
+    if cfg.get("rag") is False:
+        return None
+    try:
+        import numpy  # noqa: F401
+        import onnxruntime  # noqa: F401
+        import tokenizers  # noqa: F401
+        from . import rag
+    except ImportError as e:
+        log(f"뜻 검색을 켜지 못했습니다(모듈 없음: {e.name})")
+        return None
+    return rag.Rag(db_path, os.path.join(config.APP_DIR, "rag"), log=log)
+
+
 def pair_link(url, key_text):
     """폰 앱이 여는 연동 링크. 열쇠가 들어 있다 — 로그에 찍거나 파일로 남기지 않는다."""
     return "cooler://pair?u=" + urllib.parse.quote(url.rstrip("/"), safe="") + "&k=" + key_text
@@ -556,6 +613,7 @@ class Runner:
                        tt_dir=cfg.get("tt_dir"))
             b.agent = agent.from_config(cfg, b._say, os.path.join(config.APP_DIR, "agent"),
                                         log=lambda s: self.log("[에이전트] " + s))
+            b.rag = make_rag(cfg, db_path, lambda s: self.log("[RAG] " + s))
             self.loop, self.bridge = loop, b
             ready.set()
             try:
@@ -609,6 +667,7 @@ def _main():
     log = lambda s: print(time.strftime("%H:%M:%S"), s, flush=True)       # noqa: E731
     b = Bridge(url, wire.key_from_text(key_text), db_path, allow=cfg.get("cooler_allow"), log=log, tt_dir=cfg.get("tt_dir"))
     b.agent = agent.from_config(cfg, b._say, os.path.join(config.APP_DIR, "agent"), log=log)
+    b.rag = make_rag(cfg, db_path, log)
     try:
         asyncio.run(b.run())
     except KeyboardInterrupt:

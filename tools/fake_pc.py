@@ -410,6 +410,39 @@ class FakePc:
         tos, ccs = self._targets(req, by_name_only=bool(m["files"]))      # 첨부가 있으면 이름으로만
         return self._record(tos, ccs, req.get("title") or "FW: " + m["title"], str(req.get("body") or ""))
 
+    async def _do_rag(self, req):
+        """뜻으로 찾기 흉내: 묻는 말의 낱말이 많이 든 쪽지부터(진짜 PC 는 pc/honeypc/rag.py 의 벡터)"""
+        box = "sent" if req.get("box") == "sent" else "recv"
+        src = self.sent if box == "sent" else self.recv
+        words = [w for w in str(req.get("q") or "").split() if w]
+        score = lambda m: sum(w in (m["title"] + " " + m["text"]) for w in words)     # noqa: E731
+        hits = sorted((m for m in src if score(m)), key=lambda m: (-score(m), -m["key"]))[: int(req.get("n") or 20)]
+        ans = await self._batches(str(req["id"]), box, hits)
+        ans["keys"], ans["left"] = [m["key"] for m in hits], 0
+        return ans
+
+    def _sent_one(self, req):
+        m = next((x for x in self.sent if x["key"] == int(req["key"])), None)
+        if m is None:
+            raise ValueError("그 보낸 쪽지를 찾지 못했습니다(PC에서 지웠거나 회수했을 수 있습니다).")
+        return m
+
+    async def _do_acks(self, req):
+        """지어낸 수신 확인: 받는 사람 가운데 짝수 번째는 보낸 지 1분 뒤에 열었다, 홀수 번째는 아직 — 쪽지 번호가 짝수면 모두 열었다"""
+        m = self._sent_one(req)
+        names = [w.split(":")[0].split("(")[0] for w in m["from"].split(";") if w] + [c for c in m["cc"].split(", ") if c]
+        at = (dt.datetime.strptime(m["at"][:19], "%Y/%m/%d %H:%M:%S") + dt.timedelta(minutes=1)).strftime("%Y/%m/%d %H:%M:%S")
+        lst = [{"name": n, "cc": i >= len(names) - len([c for c in m["cc"].split(", ") if c]),
+                "at": at if m["key"] % 2 == 0 or i % 2 == 0 else ""} for i, n in enumerate(names)]
+        return {"t": "acks", "key": m["key"], "list": lst, "recall": any(not x["at"] for x in lst)}
+
+    async def _do_recall(self, req):
+        m = self._sent_one(req)
+        if not (await self._do_acks(req))["recall"]:
+            raise ValueError("받는 사람이 모두 열어 보아 회수할 수 없습니다.")
+        self.sent.remove(m)
+        return {"t": "recalled", "key": m["key"], "note": ""}
+
 
 # ── 스스로 시험: 중계 서버 + 가짜 PC + 가짜 폰 ───────────────────────
 async def selftest():

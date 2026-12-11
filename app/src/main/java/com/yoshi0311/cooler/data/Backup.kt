@@ -79,6 +79,6 @@ class Backup @Inject constructor(@ApplicationContext private val ctx: Context, p
 
     companion object {
         const val DB = "cooler.db"
-        const val DB_VERSION = 3   // AppDatabase 의 version 과 같아야 한다
+        const val DB_VERSION = 4  // AppDatabase 의 version 과 같아야 한다
     }
 }

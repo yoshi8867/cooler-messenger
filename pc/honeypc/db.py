@@ -193,6 +193,32 @@ def unread_keys(conn, n=500):
     return [r[0] for r in rows]
 
 
+def parse_answers(answer_back):
+    """AnswerBack 칸 → {사람 번호: 연 시각}. 형식: |연 사람 수|번호|시각|번호|시각|… (시각은 '2026/12/11 12:42:06 (Fri)')"""
+    parts = [x for x in (answer_back or "").split("|") if x != ""][1:]
+    return {parts[i]: parts[i + 1][:19] for i in range(0, len(parts) - 1, 2)}
+
+
+def acks(conn, key):
+    """보낸 쪽지를 누가 언제 열었나 → {"list": [{"name","cc","at"}], "recall": 아직 안 연 사람이 있나}. 없는 쪽지면 None.
+
+    받는 사람(ReferenceList)·참조(CCList)의 번호와, 쿨메신저가 수신 확인이 올 때마다 고쳐 적는 AnswerBack 을 맞춰 본다.
+    at 이 '' 이면 아직 열지 않았다. 쿨메신저의 「회수」도 안 연 사람이 있을 때만 나온다."""
+    row = conn.execute("SELECT ReferenceList, CCList, AnswerBack FROM tbl_send WHERE MessageKey = ?", (key,)).fetchone()
+    if row is None:
+        return None
+    names = getattr(conn, "cp_names", {})
+    read = parse_answers(row[2])
+    out, seen = [], set()
+    for ids, cc in ((parse_people(row[0]), False), (parse_people(row[1]), True)):
+        for i in ids:
+            if i in seen:
+                continue
+            seen.add(i)
+            out.append({"name": names.get(i, i), "cc": cc, "at": read.get(i, "")})
+    return {"list": out, "recall": any(not x["at"] for x in out)}
+
+
 def fetch_html(conn, box, key):
     """쪽지의 서식 원문(HTML 조각). 없으면 ''."""
     table = "tbl_send" if box == "sent" else "tbl_recv"

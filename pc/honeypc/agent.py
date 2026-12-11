@@ -75,7 +75,7 @@ def judge(tool, inp, folder, blocked):
             return "block", f"막아 둔 낱말이 든 명령입니다: {bad}"
         return "ask", "셸 명령"
     if any(ENV_FILE.match(os.path.basename(p)) for p in paths):
-        return "ask", "비밀 값이 들었을 수 있는 파일(.env)"
+        return "ask", ENV_WHY
     if tool in AUTO_TOOLS:
         return "allow", ""
     if tool in EDIT_TOOLS:
@@ -83,6 +83,60 @@ def judge(tool, inp, folder, blocked):
             return "allow", ""
         return "ask", "작업 폴더 밖에 씁니다"
     return "ask", "그 밖의 도구"
+
+
+ENV_WHY = "비밀 값이 들었을 수 있는 파일(.env)"
+# 승인 방식(폰의 에이전트 설정에서 고른다, PC 에 하나 — perm.json). 「막아 둔 곳」은 어느 방식에서든 막는다
+#   ask   매번 묻기: 셸 명령·작업 폴더 밖에 쓰기·그 밖의 도구를 폰에 묻는다(처음 꼴)
+#   edits 파일 고치기는 묻지 않기: 작업 폴더 밖에 쓰는 것도 묻지 않는다. 셸은 묻는다
+#   auto  묻지 않기: 묻던 것을 모두 허용한다. .env 파일만은 그래도 묻는다
+PERMS = ("ask", "edits", "auto")
+# 「이 세션에서 계속 허용」의 단위 — 명령은 프로그램 이름(+ 하위 명령·스크립트), 그 밖은 도구 이름.
+# 명령을 잇거나(; && |) 넘기는(> <) 글자, 명령 치환이 든 명령은 하나로 묶을 수 없어 내주지 않는다(늘 묻는다)
+CHAINED = re.compile(r"[;&|`<>\r\n]|\$\(")
+TWO_WORD = {"git", "gh", "npm", "npx", "pnpm", "yarn", "pip", "pip3", "uv", "docker", "dotnet", "cargo", "go", "gradle",
+            "gradlew", "winget", "choco", "kubectl", "python", "python3", "py", "node", "powershell", "pwsh", "cmd", "bash", "sh"}
+INLINE_CODE = {"-c", "-e", "/c", "/k", "-command", "-encodedcommand", "-enc", "--eval"}
+VALUE_FLAGS = {"-X", "-W", "-C"}
+
+
+def auto_ok(mode, tool, why):
+    """승인 방식에 따라 묻지 않고 허용할 것인가(judge 가 ask 라고 한 것 가운데)."""
+    if mode == "auto":
+        return why != ENV_WHY
+    if mode == "edits":
+        return tool in EDIT_TOOLS
+    return False
+
+
+def keep_rule(tool, inp, why):
+    """「이 세션에서 계속 허용」으로 기억할 규칙 이름. 내줄 수 없으면 ''. 이 이름이 그대로 폰에 보인다."""
+    if why == ENV_WHY:
+        return ""
+    cmd = inp.get("command")
+    if not isinstance(cmd, str):
+        return tool
+    if CHAINED.search(cmd):
+        return ""
+    toks = cmd.split()
+    if not toks:
+        return ""
+    head = re.sub(r"\.(exe|cmd|bat|ps1)$", "", os.path.basename(toks[0].strip("\"'")).lower())
+    if any(t.lower() in INLINE_CODE for t in toks[1:]):
+        return ""                                       # python -c "…" 따위 — 글이 곧 코드라 묶을 수 없다
+    rest, skip = [], False
+    for t in toks[1:]:
+        if skip:
+            skip = False
+        elif t in VALUE_FLAGS:
+            skip = True                                 # python -X utf8 의 utf8 따위는 하위 명령이 아니다
+        elif not t.startswith("-"):
+            rest.append(t)
+    if head in TWO_WORD and len(toks) > 2 and toks[1] == "-m":         # python -m 모듈
+        head += " -m " + toks[2]
+    elif head in TWO_WORD and rest:
+        head += " " + rest[0]
+    return f"{tool}: {head}"
 
 
 def brief(obj, n):
@@ -125,6 +179,7 @@ class Session:
         self.state = "run"
         self.client = self.task = None
         self.said = False                               # 이번 턴에 글을 보냈나(슬래시 명령의 답은 result 에만 온다)
+        self.rules = set()                              # 「이 세션에서 계속 허용」한 규칙(keep_rule) — 세션이 살아 있는 동안만
 
     # ── 이벤트 ──────────────────────────────────────────────────────
     async def ev(self, kind, **kw):
@@ -221,8 +276,13 @@ class Session:
         tool, args = inp.get("tool_name", ""), inp.get("tool_input") or {}
         verdict, why = judge(tool, args, _norm(self.path, self.path), self.ag.blocked)
         if verdict == "ask":
-            ok, note = await self.ask_phone(tool, args, why)
-            verdict, why = ("allow", "") if ok else ("deny", note)
+            rule = keep_rule(tool, args, why)
+            if auto_ok(self.ag.perm, tool, why) or (rule and rule in self.rules):
+                verdict = "allow"
+                self.ag.audit(f"{self.sid[:8]} 자동 허용({self.ag.perm if not rule or rule not in self.rules else '세션 규칙 ' + rule}) {tool} {brief(args, 120)!r}")
+            else:
+                ok, note = await self.ask_phone(tool, args, why)
+                verdict, why = ("allow", "") if ok else ("deny", note)
         elif verdict == "block":
             verdict = "deny"
             self.ag.audit(f"{self.sid[:8]} 차단 {tool}: {why}")
@@ -243,17 +303,21 @@ class Session:
         self.ag.asks[(self.sid, ask)] = fut
         self.state = "ask"
         until = int(time.time() * 1000) + self.ag.ask_wait * 1000
-        await self.ev("ask", ask=ask, tool=tool, brief=brief(args, ASK_BRIEF), why=why, until=until)
+        keep = keep_rule(tool, args, why)               # 폰이 「이 세션에서 계속 허용」을 내줄 수 있게(비었으면 내주지 않는다)
+        self.ag.keeps[(self.sid, ask)] = keep
+        await self.ev("ask", ask=ask, tool=tool, brief=brief(args, ASK_BRIEF), why=why, until=until, keep=keep)
         try:
             allow, by, note = await asyncio.wait_for(fut, self.ag.ask_wait)
         except asyncio.TimeoutError:
             allow, by, note = False, "timeout", "시간 안에 답이 없어 거부했습니다"
         finally:
             self.ag.asks.pop((self.sid, ask), None)
+            self.ag.keeps.pop((self.sid, ask), None)
         if self.state == "ask" and not any(s == self.sid for s, _ in self.ag.asks):
             self.state = "run"
-        self.ag.audit(f"{self.sid[:8]} 승인 {tool} → {'허용' if allow else '거부'}({by}) {brief(args, 120)!r}")
-        await self.ev("asked", ask=ask, allow=allow, by=by)
+        kept = allow and bool(keep) and keep in self.rules
+        self.ag.audit(f"{self.sid[:8]} 승인 {tool} → {'허용' if allow else '거부'}({by}){' + 세션 규칙 ' + keep if kept else ''} {brief(args, 120)!r}")
+        await self.ev("asked", ask=ask, allow=allow, by=by, keep=keep if kept else "")
         return allow, ("사용자가 거부했습니다" + (f": {note}" if note else "")) if not allow else ""
 
     def _deny_all(self, by, note):
@@ -290,6 +354,10 @@ class Agent:
         os.makedirs(base, exist_ok=True)
         self.live = {}                                  # sid → Session
         self.asks = {}                                  # (sid, ask) → Future
+        self.keeps = {}                                 # (sid, ask) → 그 승인 요청의 keep_rule
+        saved = self._load("perm.json", {})
+        mode = saved.get("mode") if isinstance(saved, dict) else None
+        self.perm = mode if mode in PERMS else "ask"    # 승인 방식 — 폰에서 바꾸고 PC 에 남는다
         self.book = self._load("sessions.json", {})     # sid → {"dir","name","seq","at","model"}
         self.models = self._load("models.json", [])     # 고를 수 있는 모델 [{"v","n","id","more"}] — claude 가 알려 준 것
         self.seen = self._load("seen.json", {})         # 속 id → ts
@@ -334,7 +402,7 @@ class Agent:
                          "seq": s.seq if s else b["seq"], "at": b["at"],
                          "model": s.model_id if s else self.model_id(b.get("model"))})
         rows.sort(key=lambda r: -r["at"])
-        return {"t": "ag_sessions", "dirs": list(self.dirs), "list": rows[:50], "models": self.models}
+        return {"t": "ag_sessions", "dirs": list(self.dirs), "list": rows[:50], "models": self.models, "perm": self.perm}
 
     # ── 모델 ────────────────────────────────────────────────────────
     def model_id(self, v):
@@ -468,8 +536,25 @@ class Agent:
         f = self.asks.get((str(req.get("sid", "")), str(req.get("ask", ""))))
         if f is None or f.done():
             raise AgentError("이미 끝난 승인 요청입니다.")
-        f.set_result((bool(req.get("allow")), "phone", str(req.get("why") or "")))
+        sid, ask, allow = str(req.get("sid", "")), str(req.get("ask", "")), bool(req.get("allow"))
+        keep = self.keeps.get((sid, ask))
+        f.set_result((allow, "phone", str(req.get("why") or "")))
+        if allow and req.get("always") and keep and sid in self.live:      # 「이 세션에서 계속 허용」
+            self.live[sid].rules.add(keep)
+            for (s2, a2), f2 in list(self.asks.items()):                   # 같은 규칙으로 함께 기다리던 것도 허용
+                if s2 == sid and self.keeps.get((s2, a2)) == keep and not f2.done():
+                    f2.set_result((True, "phone", ""))
         return None                                     # 답은 ag_ev(asked) 로
+
+    async def _do_ag_perm(self, req):
+        """승인 방식 바꾸기(PERMS). PC 에 하나 — 모든 세션에 곧바로 먹는다."""
+        mode = str(req.get("mode") or "")
+        if mode not in PERMS:
+            raise AgentError("모르는 승인 방식입니다.")
+        self.perm = mode
+        self._save("perm.json", {"mode": mode})
+        self.audit(f"승인 방식 → {mode}")
+        return self.sessions()
 
     async def _do_ag_stop(self, req):
         sid = str(req.get("sid", ""))

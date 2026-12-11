@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -125,6 +126,7 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
     val older by ag.older.collectAsStateWithLifecycle()
     val fetching by ag.fetching.collectAsStateWithLifecycle()
     val current by ag.current.collectAsStateWithLifecycle()
+    val perm by ag.perm.collectAsStateWithLifecycle()
     var term by rememberSaveable { mutableStateOf(true) }       // 명령창 모양 / 채팅 모양
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -178,6 +180,22 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
                         }
                     }
                     if (dirs.isEmpty()) Text("PC 설정(agent_dirs)에 작업 폴더가 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                    // 승인 방식: PC 에 하나 — 모든 세션에 곧바로 먹는다. 옛 PC(모름)는 고르지 못한다
+                    Text("승인 방식", fontWeight = FontWeight.Bold)
+                    if (perm.isEmpty()) Text("PC의 꿀메신저PC를 새 판으로 바꾸면 고를 수 있습니다", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else PERM_MODES.forEach { (v, name, note) ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { if (perm != v) guarded { ag.setPerm(v) } }.padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = perm == v, onClick = { if (perm != v) guarded { ag.setPerm(v) } })
+                            Column(Modifier.weight(1f)) {
+                                Text(name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (v == "auto") Danger else MaterialTheme.colorScheme.onSurface)
+                                Text(note, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 16.sp)
+                            }
+                        }
+                    }
                     HorizontalDivider(Modifier.padding(vertical = 10.dp))
                     Text("세션", fontWeight = FontWeight.Bold)
                     // 길게 누른 줄에만 휴지통이 뜬다. 휴지통을 누르면 지우고, 다른 데를 누르거나 서랍을 닫으면 사라진다
@@ -356,7 +374,7 @@ private fun Body(
                             Text("대화를 받는 중…", color = if (term) TermDim else MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = if (term) Mono else null, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
                         }
                         items(evs, key = { it.seq }) { e ->
-                            if (e.kind == "ask") AskCard(e, asked[e.ask], now = now, term = term) { allow -> guarded { ag.answer(sess.sid, e.ask, allow) } }
+                            if (e.kind == "ask") AskCard(e, asked[e.ask], now = now, term = term) { allow, always -> guarded { ag.answer(sess.sid, e.ask, allow, always) } }
                             else if (term) TermRow(e, ends[e.tid]) else ChatLine(e)
                         }
                         if (term && busy) item(key = "busy") { TermBusy() }
@@ -568,21 +586,25 @@ private fun ChatLine(e: AgEv) {
 
 /** 승인 요청. 기다리는 동안만 단추가 있다 — 시간이 지나면 PC 가 거부한다 */
 @Composable
-private fun AskCard(e: AgEv, answer: AgEv?, now: Long, term: Boolean, onAnswer: (Boolean) -> Unit) {
+private fun AskCard(e: AgEv, answer: AgEv?, now: Long, term: Boolean, onAnswer: (allow: Boolean, always: Boolean) -> Unit) {
     val pending = answer == null && e.until > now
     val left = "${((e.until - now) / 1000).coerceAtLeast(0)}초 남음 (답이 없으면 거부)"
-    // 명령창 모양: 터미널의 권한 물음처럼 연보라 테두리 상자에 명령 전문, 아래에 고를 것 둘
+    // 「이 세션에서 계속 허용」: PC 가 묶을 규칙(keep)을 줄 때만 — 여러 명령을 잇거나 .env 를 읽는 것은 늘 묻는다
+    val keepLabel = "이 세션에서 계속 허용 (${e.keep})"
+    // 명령창 모양: 터미널의 권한 물음처럼 연보라 테두리 상자에 명령 전문, 아래에 고를 것(허용 · 계속 허용 · 거부)
     if (term) {
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).border(1.dp, if (pending) TermAsk else TermLine, RoundedCornerShape(6.dp)).padding(10.dp)) {
             Text("승인 요청 · ${e.tool}" + (if (e.why.isNotEmpty()) " (${e.why})" else ""), color = if (pending) TermAsk else TermDim, fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             Text(e.brief, color = TermText, fontFamily = Mono, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(vertical = 8.dp))
             if (pending) {
                 Text("실행할까요?  $left", color = TermDim, fontFamily = Mono, fontSize = 12.sp)
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("1. 허용", color = TermBg, fontFamily = Mono, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.background(TermAsk, RoundedCornerShape(4.dp)).clickable { onAnswer(true) }.padding(horizontal = 18.dp, vertical = 9.dp))
-                    Text("2. 거부", color = TermText, fontFamily = Mono, fontSize = 14.sp,
-                        modifier = Modifier.border(1.dp, TermLine, RoundedCornerShape(4.dp)).clickable { onAnswer(false) }.padding(horizontal = 18.dp, vertical = 9.dp))
+                        modifier = Modifier.background(TermAsk, RoundedCornerShape(4.dp)).clickable { onAnswer(true, false) }.padding(horizontal = 18.dp, vertical = 9.dp))
+                    if (e.keep.isNotEmpty()) Text("2. $keepLabel", color = TermText, fontFamily = Mono, fontSize = 14.sp,
+                        modifier = Modifier.border(1.dp, TermAsk, RoundedCornerShape(4.dp)).clickable { onAnswer(true, true) }.padding(horizontal = 18.dp, vertical = 9.dp))
+                    Text((if (e.keep.isNotEmpty()) "3" else "2") + ". 거부", color = TermText, fontFamily = Mono, fontSize = 14.sp,
+                        modifier = Modifier.border(1.dp, TermLine, RoundedCornerShape(4.dp)).clickable { onAnswer(false, false) }.padding(horizontal = 18.dp, vertical = 9.dp))
                 }
             } else {
                 // 답이 난 뒤: 허용했는지 거부됐는지 한 줄
@@ -599,14 +621,24 @@ private fun AskCard(e: AgEv, answer: AgEv?, now: Long, term: Boolean, onAnswer: 
         Text(e.brief, color = Color(0xFF1B1B1B), fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
         if (pending) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(left, color = Color(0xFF6B6B6B), fontSize = 12.sp, modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = { onAnswer(false) }) { Text("거부") }
+            OutlinedButton(onClick = { onAnswer(false, false) }) { Text("거부") }
             Spacer(Modifier.size(6.dp))
-            Button(onClick = { onAnswer(true) }, colors = ButtonDefaults.buttonColors(containerColor = HeaderBlueDeep)) { Text("허용") }
+            Button(onClick = { onAnswer(true, false) }, colors = ButtonDefaults.buttonColors(containerColor = HeaderBlueDeep)) { Text("허용") }
         }
+        if (pending && e.keep.isNotEmpty()) TextButton(onClick = { onAnswer(true, true) }, modifier = Modifier.align(Alignment.End)) { Text(keepLabel, fontSize = 13.sp) }
+        else if (!pending && answer?.keep?.isNotEmpty() == true) Text("허용함 · 이 세션에서 계속 (${answer.keep})", color = Color(0xFF6B6B6B), fontSize = 12.sp)
     }
 }
 
+/** 승인 방식(값 · 이름 · 설명) — pc/honeypc/agent.py 의 PERMS 와 같다. 막아 둔 곳(꿀메신저PC 열쇠·로그인 정보)은 어느 것이든 막는다 */
+private val PERM_MODES = listOf(
+    Triple("ask", "매번 묻기", "셸 명령, 작업 폴더 밖에 쓰기, 그 밖의 도구를 매번 묻습니다"),
+    Triple("edits", "파일 고치기는 묻지 않기", "파일 고치기는 어디든 묻지 않고, 셸 명령은 묻습니다"),
+    Triple("auto", "묻지 않기", "모두 허용합니다(.env 파일만 묻습니다). 폰을 잃으면 위험하니 잠깐만 쓰세요"),
+)
+
 private fun askedLabel(e: AgEv) = when {
+    e.allow && e.keep.isNotEmpty() -> "허용함 · 이 세션에서 계속 (${e.keep})"
     e.allow -> "허용함"
     e.by == "timeout" -> "시간이 지나 거부됨"
     e.by == "stop" -> "정지로 거부됨"

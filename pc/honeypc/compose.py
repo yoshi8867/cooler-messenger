@@ -550,6 +550,104 @@ def forward(msg, name, body, db_path, title=None, timeout=15, more=(), ccs=()):
                                                                # 다음 답장이 닫히는 중인 창을 잡지 않게
 
 
+# ── 회수 ─────────────────────────────────────────────────────────────────────
+ID_BOX_RECV, ID_BOX_SENT = 4337, 4338     # 관리함 「받은메시지」·「보낸메시지」
+ID_RECALL = 2927                          # 관리함 「회수」 — 보낸 쪽지를 안 연 사람이 있을 때만 보인다
+RECALL_ASK = "발송한 메시지를 회수"       # 확인 창 제목의 앞머리. [확인] 5025 · [취소] 5026 (2026-12-11 확인)
+
+
+def _sent_gone(db_path, key):
+    """회수되면 쿨메신저가 보낸함에서 지운다 — 행이 없어졌거나 DeletedDate 가 찼으면 참."""
+    conn = sqlite3.connect("file:" + db_path.replace("\\", "/") + "?mode=ro", uri=True, timeout=5)
+    try:
+        row = conn.execute("SELECT DeletedDate FROM tbl_send WHERE MessageKey = ?", (key,)).fetchone()
+    finally:
+        conn.close()
+    return row is None or row[0] is not None
+
+
+def _find_sent_row(remote, lv, stamp, title):
+    """보낸메시지 목록에서 보낸 시각(초까지)과 제목 앞머리가 같은 행. 열: 받는이 / 제목 / 날짜"""
+    from . import attach
+    want = attach._norm(title)[:12]
+    for row in range(user32.SendMessageW(lv, attach.LVM_GETITEMCOUNT, 0, 0)):
+        if remote.cell(lv, row, 2).startswith(stamp) and attach._norm(remote.cell(lv, row, 1)).startswith(want):
+            return row
+    return None
+
+
+def recall(db_path, key, stamp, title, timeout=10):
+    """보낸 쪽지(tbl_send 의 key)를 회수한다. 관리함 → 보낸메시지 → 그 행 → 「회수」 → 확인 창 [확인].
+
+    stamp 는 보낸 시각 '2026/12/09 11:32:04', title 은 제목(행을 찾는 데 쓴다).
+    받는 사람이 모두 열었으면 쿨메신저가 「회수」를 내주지 않는다 → SendError.
+    끝나면 쿨메신저가 띄운 안내 글(있으면)을 돌려준다. 보낸함에서 지워졌는지로 성공을 가린다.
+    """
+    from . import attach
+    stamp = (stamp or "")[:19]
+    if len(stamp) < 19:
+        raise SendError("보낸 시각을 알 수 없는 쪽지입니다.")
+    with _lock:
+        try:
+            main, pid = org._find_coolmessenger()
+        except OrgError as e:
+            raise SendError(str(e))
+        mgr = attach._find_manager(pid)
+        opened = mgr is None
+        if opened:
+            mgr = _open_manager(main, pid)
+        remote = attach._Remote(pid)
+        try:
+            _press(user32.GetDlgItem(mgr, ID_BOX_SENT))
+            time.sleep(1.0)
+            attach._show_all(pid, mgr)
+            lv = user32.GetDlgItem(mgr, attach.ID_MSG_LIST)
+            row = _wait(lambda: (lambda r: r + 1 if r is not None else None)(_find_sent_row(remote, lv, stamp, title)), 6, 0.5)
+            if not row:
+                raise SendError("메시지 관리함의 보낸메시지에서 그 쪽지를 찾지 못했습니다.")
+            row -= 1
+            user32.SendMessageW(lv, attach.LVM_ENSUREVISIBLE, row, 0)
+            left, top, _right, bottom = remote.rect(lv, row)
+            _click(lv, left + 40, (top + bottom) // 2)
+            btn = user32.GetDlgItem(mgr, ID_RECALL)
+            if not _wait(lambda: user32.SendMessageW(lv, attach.LVM_GETNEXTITEM, 0xFFFFFFFF, attach.LVNI_SELECTED) == row
+                         and btn and user32.IsWindowVisible(btn), 4):
+                raise SendError("받는 사람이 모두 열어 보아 회수할 수 없습니다.")
+            before = set(_tops(pid))
+            _press(btn)
+            ask = _wait(lambda: [w for w in _tops(pid) if w not in before and _text(w).startswith(RECALL_ASK)], 4)
+            if not ask:
+                raise SendError("회수 확인 창이 뜨지 않았습니다.")
+            before = set(_tops(pid))
+            _press(_ctl(ask[0], ID_CLOSE_OK))
+            # 회수 뒤 안내 창이 뜨면 글을 읽고 닫는다(무엇이 뜨는지는 아직 못 봤다 — 뜨지 않을 수도 있다)
+            said, seen = [], set()
+
+            def settle():
+                for w in _tops(pid):
+                    if w not in before and w not in seen and _cls(w) == "#32770" and _text(w).strip():
+                        seen.add(w)
+                        said.append(" ".join(_text(w).split()))
+                        ok = _ctl(w, ID_CLOSE_OK) or _ctl(w, 1)
+                        if ok:
+                            _press(ok)
+                return _sent_gone(db_path, key)
+
+            gone = _wait(settle, timeout, 0.3)
+            note = " ".join(said)
+            if not gone:
+                raise SendError(note or "회수되었는지 확인하지 못했습니다 — PC 쿨메신저에서 확인해 주세요.")
+            return note
+        finally:
+            remote.close()
+            if user32.IsWindow(mgr):
+                if opened:
+                    user32.PostMessageW(mgr, WM_CLOSE, 0, 0)
+                    _wait(lambda: not user32.IsWindow(mgr), 5)
+                else:
+                    _press(user32.GetDlgItem(mgr, ID_BOX_RECV))      # 열려 있던 관리함은 받은메시지 보기로 돌려 둔다
+
+
 if __name__ == "__main__":
     import sys
 

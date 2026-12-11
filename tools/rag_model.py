@@ -1,5 +1,8 @@
 """뜻으로 찾기(RAG)의 임베딩 모델을 준비한다 — multilingual-e5-small.
 
+2026-12-11 부터 뜻 검색은 PC(pc/honeypc/rag.py)가 한다 — 꿀메신저PC 가 모델을 스스로 내려받는다.
+이 도구는 모델을 받아 품질을 견주어 볼 때(eval)만 쓴다. push(폰에 넣기)는 앱이 더는 읽지 않는다.
+
   python -X utf8 tools/rag_model.py get          모델·토크나이저를 tools/rag_model/ 에 내려받고 vocab.txt 를 만든다
   python -X utf8 tools/rag_model.py get --full   원본(470MB)도 받는다(견주어 볼 때)
   python -X utf8 tools/rag_model.py eval         가짜 PC 메시지로 검색 품질을 본다(받아 둔 모델마다)

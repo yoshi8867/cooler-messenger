@@ -9,7 +9,6 @@ import com.yoshi0311.cooler.data.PendingContact
 import com.yoshi0311.cooler.data.MessageEntity
 import com.yoshi0311.cooler.data.MessageRow
 import com.yoshi0311.cooler.data.PairSettings
-import com.yoshi0311.cooler.data.Rag
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -61,11 +60,18 @@ data class InboxQuery(val box: String = MessageSync.RECV, val filter: Int = 0, v
     val plain get() = filter == 0 && text.isBlank() && from.isEmpty() && to.isEmpty()
 }
 
+/** 보낸 쪽지의 수신 확인 한 줄. at 이 비었으면 아직 안 열었다 */
+data class Ack(val name: String, val cc: Boolean, val at: String)
+/** 보낸 쪽지의 수신 확인. recall 은 아직 안 연 사람이 있어 회수할 수 있는가 */
+data class Acks(val list: List<Ack>, val recall: Boolean) {
+    val read get() = list.count { it.at.isNotEmpty() }
+}
+
 val FILTERS = listOf("전체", "안 읽음", "첨부", "별표")
 val SCOPES = listOf("내용", "제목", "발신자", "RAG")
 /** 찾는 범위의 이름. 보낸 메시지함에서는 그 칸이 받는 사람이므로 「수신자」 */
 fun scopeLabel(i: Int, box: String) = if (i == 2 && box == MessageSync.SENT) "수신자" else SCOPES[i]
-/** SCOPES 의 「RAG」: 글자가 아니라 뜻이 가까운 메시지를 찾는다([Rag]) */
+/** SCOPES 의 「RAG」: 글자가 아니라 뜻이 가까운 메시지를 찾는다 — PC(꿀메신저PC)가 찾아 준다([MessageSync.meaning]) */
 const val MEANING = 3
 
 /** 화면 전체가 함께 쓰는 상태(액티비티에 하나) */
@@ -79,7 +85,6 @@ class AppViewModel @Inject constructor(
     private val notifier: Notifier,
     private val contacts: ContactStore,
     private val fetcher: FileFetcher,
-    private val rag: Rag,
     private val body: com.yoshi0311.cooler.data.net.BodyStore,
     private val tt: com.yoshi0311.cooler.data.net.TimetableStore,
     /** 에이전트 탭(PC 의 Claude Code) */
@@ -105,10 +110,18 @@ class AppViewModel @Inject constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     val rows: StateFlow<List<MessageRow>?> = query
         .flatMapLatest { q ->
-            if (q.scope != MEANING || q.text.isBlank()) dao.rows(q.box, q.filter, q.scope, likeEscape(q.text), q.text.trim(), q.from, q.to)
+            if (q.scope != MEANING || q.text.isBlank()) { ragNote.value = ""; dao.rows(q.box, q.filter, q.scope, likeEscape(q.text), q.text.trim(), q.from, q.to) }
             else flow {
                 delay(500)                                      // 치는 동안은 기다린다
-                val keys = runCatching { rag.search(q.box, q.text) }.getOrDefault(emptyList())
+                ragNote.value = "PC에 묻는 중…"
+                val keys = try {
+                    val (keys, left) = sync.meaning(q.box, q.text)
+                    ragNote.value = if (left > 0) "PC가 쪽지를 읽어 두는 중 — ${left}통 남음 (그동안은 일부만 찾습니다)" else ""
+                    keys
+                } catch (e: RequestError) {
+                    ragNote.value = "뜻 검색은 PC가 합니다 — " + (e.message ?: "PC에 묻지 못했습니다")
+                    emptyList()
+                }
                 val rank = keys.withIndex().associate { it.value to it.index }
                 emitAll(dao.rowsOf(q.box, keys).map { rows -> rows.sortedBy { rank[it.key] } })     // 가까운 것부터(거르기는 무시)
             }
@@ -118,10 +131,8 @@ class AppViewModel @Inject constructor(
     /** 목록에서 「더 보기」로 펼칠 본문 */
     suspend fun bodyOf(box: String, key: Long): String = dao.get(box, key)?.text.orEmpty()
 
-    /** 뜻으로 찾기: 모델이 폰에 있는가, 아직 벡터로 못 바꾼 통 수 */
-    val ragReady: Boolean get() = rag.ready
-    val ragLeft = rag.left
-    fun ragKick() = rag.kick()
+    /** 뜻으로 찾기(PC 가 한다)의 형편 — 묻는 중·PC 가 아직 읽어 두는 중·못 물음. 빈 글자면 할 말 없음 */
+    val ragNote = MutableStateFlow("")
 
     val refreshing = MutableStateFlow(false)
     val loadingOlder = MutableStateFlow(false)
@@ -454,6 +465,34 @@ class AppViewModel @Inject constructor(
     fun replyFromNotice(key: Long, then: () -> Unit) {
         notifier.dismiss(key)
         startReply(key, then)
+    }
+
+    /** 보낸 쪽지를 누가 열었나 — PC 가 쿨메신저 보낸함의 수신 확인 기록을 읽어 준다. 실패는 [RequestError] */
+    suspend fun acksOf(key: Long): Acks {
+        val f = conn.request("acks", mapOf("key" to key)).first()
+        val arr = f.optJSONArray("list") ?: JSONArray()
+        val list = (0 until arr.length()).map { i -> arr.getJSONObject(i).let { Ack(it.optString("name"), it.optBoolean("cc"), it.optString("at")) } }
+        return Acks(list, f.optBoolean("recall", list.any { it.at.isEmpty() }))
+    }
+
+    val recalling = MutableStateFlow(false)
+
+    /** 보낸 쪽지 회수 — PC 가 쿨메신저의 「회수」를 누른다. 되면 폰에서도 지우고 done(null), 안 되면 done(까닭) */
+    fun recall(key: Long, done: (String?) -> Unit) {
+        if (recalling.value) return
+        recalling.value = true
+        viewModelScope.launch {
+            try {
+                val f = conn.request("recall", mapOf("key" to key)).first()
+                dao.hide(MessageSync.SENT, key)
+                notify(f.optString("note").ifBlank { "회수했습니다" })
+                done(null)
+            } catch (e: RequestError) {
+                done(e.message ?: "회수하지 못했습니다")
+            } finally {
+                recalling.value = false
+            }
+        }
     }
 
     fun deleteLocal(box: String, key: Long) {

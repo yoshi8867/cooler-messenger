@@ -5,7 +5,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [MessageEntity::class, VecEntity::class], version = 3)
+@Database(entities = [MessageEntity::class], version = 4)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
 
@@ -22,7 +22,12 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("CREATE TABLE IF NOT EXISTS `vecs` (`box` TEXT NOT NULL, `key` INTEGER NOT NULL, `tag` INTEGER NOT NULL, `v` BLOB NOT NULL, PRIMARY KEY(`box`, `key`))")
         }
 
+        /** 3→4: 뜻으로 찾기를 PC(꿀메신저PC)가 하게 되어 폰의 벡터 표(vecs)를 버린다 */
+        val M3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) = db.execSQL("DROP TABLE IF EXISTS `vecs`")
+        }
+
         /** 판을 올릴 때마다 여기에 하나씩 더한다. 빠지면 앱이 열리지 않는다(지우고 새로 만들지 않는다) */
-        val MIGRATIONS = arrayOf(M1_2, M2_3)
+        val MIGRATIONS = arrayOf(M1_2, M2_3, M3_4)
     }
 }

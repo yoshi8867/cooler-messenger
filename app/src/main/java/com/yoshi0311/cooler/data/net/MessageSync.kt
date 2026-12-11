@@ -126,6 +126,19 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
         }
     }
 
+    /**
+     * 뜻으로 찾기 — PC 가 쪽지 벡터로 찾아 가까운 쪽지 번호(가까운 것부터)와 아직 못 읽어 둔 통 수를 준다.
+     * 찾은 쪽지들도 함께 오므로 폰에 없던 옛 쪽지도 넣어 둔다(있던 것은 내용만 고친다 — 읽음·별표·지움은 그대로). 실패는 [RequestError]
+     */
+    suspend fun meaning(box: String, q: String): Pair<List<Long>, Int> {
+        val frames = conn.request("rag", mapOf("box" to box, "q" to q.trim(), "n" to MEANING_TOP))
+        mutex.withLock { dao.upsert(messagesOf(frames, box, unread = false)) }
+        val last = frames.lastOrNull() ?: return emptyList<Long>() to 0
+        val arr = last.optJSONArray("keys")
+        val keys = (0 until (arr?.length() ?: 0)).map { arr!!.optLong(it) }
+        return keys to last.optInt("left")
+    }
+
     /** 보낸 쪽지 최신 50통 */
     suspend fun refreshSent() = mutex.withLock {
         dao.upsert(messagesOf(conn.request("history", mapOf("box" to SENT, "before" to 0, "n" to PAGE)), SENT, unread = false))
@@ -133,10 +146,9 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
 
     suspend fun clearAll() = mutex.withLock { wipe() }
 
-    /** 받은·보낸 메시지와 뜻 벡터를 모두 지운다 */
+    /** 받은·보낸 메시지를 모두 지운다 */
     private suspend fun wipe() {
         dao.clear()
-        dao.clearVecs()
         _ended.value = emptySet()
     }
 
@@ -144,6 +156,8 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
         const val RECV = "recv"
         const val SENT = "sent"
         const val PAGE = 50
+        /** 뜻으로 찾기에서 받는 쪽지 수 */
+        const val MEANING_TOP = 20
         /** 메시지 글의 꼴 번호. 2 = 이모티콘이 든 쪽지는 글 끝에 `(이모티콘)` 이 붙는다(그림은 서식 보기에서) */
         const val TEXT_VER = 2
         const val RECHECK_MS = 5 * 60_000L

@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
@@ -72,6 +73,27 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
     val ctx = LocalContext.current
     val fetches by vm.fetches.collectAsStateWithLifecycle()
     var askFile by remember { mutableStateOf<Pair<Int, FileInfo>?>(null) }   // 이동통신망에서 받을지 묻는 중
+    // 보낸 쪽지: 열면 수신 확인을 PC 에 물어 둔다(회수 버튼을 켤지 정하고, 「수신확인」을 누르면 바로 보이게). 못 물으면 까닭만 적어 둔다
+    var acks by remember(box, key) { mutableStateOf<Acks?>(null) }
+    var acksNote by remember(box, key) { mutableStateOf("") }
+    var reloadAcks by remember(box, key) { mutableStateOf(0) }
+    var showAcks by remember { mutableStateOf(false) }
+    var askRecall by remember { mutableStateOf(false) }
+    val recalling by vm.recalling.collectAsStateWithLifecycle()
+    val conn by vm.state.collectAsStateWithLifecycle()
+    LaunchedEffect(box, key, reloadAcks, conn) {
+        if (box != MessageSync.SENT || conn != com.yoshi0311.cooler.data.net.ConnState.Ready) {
+            if (box == MessageSync.SENT && acks == null) acksNote = "PC와 연결되면 볼 수 있습니다"
+            return@LaunchedEffect
+        }
+        acksNote = "PC에 묻는 중…"
+        try {
+            acks = vm.acksOf(key)
+            acksNote = ""
+        } catch (e: com.yoshi0311.cooler.data.net.RequestError) {
+            acksNote = e.message ?: "수신 확인을 받지 못했습니다"
+        }
+    }
     // 서식(HTML) 보기를 켜 두었으면 원문을 받아 온다. 못 받으면 일반 글로 보이고 까닭을 적는다
     val html by vm.bodyHtml.collectAsStateWithLifecycle()
     val scale by vm.bodyScale.collectAsStateWithLifecycle()
@@ -112,36 +134,64 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
             val cur = m
             val sent = box == MessageSync.SENT
             val other = cur?.let { c -> if (!sent) vm.personOf(c.sender) else c.sender.split(';').filter { it.isNotBlank() }.singleOrNull()?.let { vm.personOf(it) } }
-            listOf(
-                Triple(R.drawable.ic_reply, "회신", cur != null && !sent),
-                Triple(R.drawable.ic_forward, "전달", cur != null),
-                Triple(R.drawable.ic_copy, "복사", cur != null),
-                Triple(R.drawable.ic_call, "내선", other != null),
-            ).forEachIndexed { i, (icon, label, on) ->
+            // 보낸 쪽지는 회신 자리에 「수신확인」·「회수」 — 회수는 안 연 사람이 있을 때만(모르면 눌러 보게 둔다)
+            val acts = buildList {
+                if (sent) {
+                    add(Act.ACKS to (cur != null))
+                    add(Act.RECALL to (cur != null && acks?.recall != false && !recalling))
+                } else add(Act.REPLY to (cur != null))
+                add(Act.FORWARD to (cur != null))
+                add(Act.COPY to (cur != null))
+                add(Act.CALL to (other != null))
+            }
+            acts.forEach { (act, on) ->
                 val tint = if (on) HeaderBlueDeep else MaterialTheme.colorScheme.outline
                 Row(
                     Modifier.clickable(enabled = on) {
                         val c = cur ?: return@clickable
-                        when (i) {
-                            0 -> onCompose(Draft.REPLY, c)
-                            1 -> onCompose(Draft.FORWARD, c)
-                            2 -> {
+                        when (act) {
+                            Act.REPLY -> onCompose(Draft.REPLY, c)
+                            Act.ACKS -> showAcks = true
+                            Act.RECALL -> askRecall = true
+                            Act.FORWARD -> onCompose(Draft.FORWARD, c)
+                            Act.COPY -> {
                                 ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("메시지", c.text))
                                 if (android.os.Build.VERSION.SDK_INT < 33) vm.notify("본문을 복사했습니다")   // 13부터는 안드로이드가 알아서 알려 준다
                             }
-                            else -> {
+                            Act.CALL -> {
                                 val number = other?.let { vm.directOf(it) }.orEmpty()
                                 if (number.isEmpty()) vm.notify("내선번호를 모릅니다 (설정 → 교사 연락처, 내선 앞 번호)") else ctx.openUri("tel:$number")
                             }
                         }
-                    }.padding(horizontal = 8.dp, vertical = 12.dp),
+                    }.padding(horizontal = if (acts.size > 4) 4.dp else 8.dp, vertical = 12.dp),     // 다섯 칸이면 좁혀서 한 줄에
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Ic(icon, tint, size = 19.dp)
-                    Text("  $label", color = tint, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Ic(act.icon, tint, size = 19.dp)
+                    Text((if (acts.size > 4) " " else "  ") + act.label, color = tint, fontWeight = FontWeight.SemiBold, fontSize = if (acts.size > 4) 14.sp else 15.sp)
                 }
             }
         }
+    }
+    if (showAcks) AcksDialog(acks, acksNote, onReload = { reloadAcks++ }, onDismiss = { showAcks = false })
+    if (askRecall) {
+        AlertDialog(
+            onDismissRequest = { askRecall = false },
+            title = { Text("보낸 메시지를 회수할까요?") },
+            text = {
+                Text(
+                    "아직 열어 보지 않은 사람에게서 사라지고, PC 쿨메신저의 보낸 메시지함과 이 폰에서도 지워집니다. " +
+                        "이미 열어 본 사람에게서는 회수되지 않습니다." +
+                        (acks?.let { "\n\n${it.list.size}명 중 ${it.read}명이 열어 보았습니다." } ?: ""),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askRecall = false
+                    vm.recall(key) { err -> if (err == null) onBack() else vm.notify(err) }
+                }) { Text("회수") }
+            },
+            dismissButton = { TextButton(onClick = { askRecall = false }) { Text("취소") } },
+        )
     }
     askFile?.let { (i, f) ->
         AlertDialog(
@@ -156,6 +206,44 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
         PersonSheet(p, p.id in favorites, vm.phoneOf(p), vm.directOf(p), vm.extOf(p), vm.dutyOf(p), onDismiss = { who = null }, onWrite = onWrite, onHistory = onHistory, onFavorite = { vm.toggleOrgFavorite(p.id) }, onTimetable = onTimetable)
     }
 }
+
+/** 읽기 화면 아래 줄의 버튼들 */
+private enum class Act(val icon: Int, val label: String) {
+    REPLY(R.drawable.ic_reply, "회신"),
+    ACKS(R.drawable.ic_done_all, "수신확인"),
+    RECALL(R.drawable.ic_undo, "회수"),
+    FORWARD(R.drawable.ic_forward, "전달"),
+    COPY(R.drawable.ic_copy, "복사"),
+    CALL(R.drawable.ic_call, "내선"),
+}
+
+/** 보낸 쪽지의 수신 확인: 받는 사람·참조마다 연 시각, 안 연 사람은 「안 읽음」. 안 읽은 사람을 위로 */
+@Composable
+private fun AcksDialog(acks: Acks?, note: String, onReload: () -> Unit, onDismiss: () -> Unit) {
+    val sub = MaterialTheme.colorScheme.onSurfaceVariant
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (acks == null) "수신 확인" else "수신 확인 (${acks.list.size}명 중 ${acks.read}명 읽음)") },
+        text = {
+            if (acks == null) Text(note.ifEmpty { "PC에 묻는 중…" }, color = sub)
+            else Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (note.isNotEmpty()) Text(note, color = sub, fontSize = 13.sp)
+                acks.list.sortedBy { it.at.isNotEmpty() }.forEach { a ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(a.name + if (a.cc) " (참조)" else "", color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        if (a.at.isEmpty()) Text("안 읽음", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        else Text(ackTime(a.at), color = sub, fontSize = 13.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
+        dismissButton = { TextButton(onClick = onReload) { Text("새로고침") } },
+    )
+}
+
+/** '2026/12/11 12:42:06' → '12/11 12:42' */
+private fun ackTime(at: String): String = if (at.length >= 16) at.substring(5, 16) else at
 
 @Composable
 private fun BodyButton(label: String, onClick: () -> Unit) {

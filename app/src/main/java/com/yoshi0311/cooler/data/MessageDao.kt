@@ -95,26 +95,6 @@ abstract class MessageDao {
     @Query("SELECT box, `key`, sender, title, at, toLine, filesJson, unread, starred, '' AS snippet FROM messages WHERE box = :box AND deleted = 0 AND `key` IN (:keys)")
     abstract fun rowsOf(box: String, keys: List<Long>): Flow<List<MessageRow>>
 
-    /** 이 모델(tag)의 벡터가 아직 없는 쪽지, 최신부터 */
-    @Query(
-        "SELECT m.* FROM messages m LEFT JOIN vecs v ON v.box = m.box AND v.`key` = m.`key` AND v.tag = :tag " +
-            "WHERE v.`key` IS NULL AND m.deleted = 0 ORDER BY m.sortAt DESC LIMIT :n"
-    )
-    abstract suspend fun unindexed(tag: Long, n: Int): List<MessageEntity>
-
-    @Query("SELECT COUNT(*) FROM messages m LEFT JOIN vecs v ON v.box = m.box AND v.`key` = m.`key` AND v.tag = :tag WHERE v.`key` IS NULL AND m.deleted = 0")
-    abstract suspend fun unindexedCount(tag: Long): Int
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    abstract suspend fun putVec(v: VecEntity)
-
-    // ponytail: 벡터는 쪽지와 따로 지우지 않는다(남아도 목록에 안 나온다). PC 가 본문을 고쳐 보내도 다시 만들지 않는다
-    @Query("SELECT * FROM vecs WHERE box = :box AND tag = :tag")
-    abstract suspend fun vecs(box: String, tag: Long): List<VecEntity>
-
     @Query("DELETE FROM messages")
     abstract suspend fun clear()
-
-    @Query("DELETE FROM vecs")
-    abstract suspend fun clearVecs()
 }

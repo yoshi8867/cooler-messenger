@@ -43,7 +43,7 @@ android {
         versionName = "1.$coolerCode"
         // 서명 인증서의 SHA-256 지문 — 앱 안 업데이트가 받은 APK 를 이것과 맞춰 본다(공개해도 되는 값)
         buildConfigField("String", "RELEASE_CERT", "\"" + providers.gradleProperty("coolerReleaseCert").getOrElse("") + "\"")
-        // ONNX Runtime 이 ABI 마다 20MB 남짓이라 폰(arm64)과 에뮬레이터(x86_64)만 넣는다
+        // 폰(arm64)과 에뮬레이터(x86_64)만 넣는다(예전에 ONNX Runtime 이 ABI 마다 20MB 남짓이라 걸러 둔 것 — 뜻 검색은 이제 PC 가 한다)
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
 
         testInstrumentationRunner = "com.yoshi0311.cooler.HiltTestRunner"
@@ -147,7 +147,6 @@ dependencies {
     implementation(libs.okhttp)
 
     // 뜻으로 찾기: 임베딩 모델을 폰에서 돌린다(모델 파일은 APK 에 없다 — tools/rag_model.py)
-    implementation(libs.onnxruntime.android)
 
     // Navigation
     implementation(libs.androidx.navigation3.ui)

@@ -171,9 +171,8 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
             ) { Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "맨 위로", tint = Color.White, modifier = Modifier.size(22.dp).rotate(90f)) }
         }
         if (q.scope == MEANING) {
-            val left by vm.ragLeft.collectAsStateWithLifecycle()
-            LaunchedEffect(Unit) { vm.ragKick() }
-            val note = if (!vm.ragReady) "RAG 모델이 폰에 없습니다. 앱을 새로 깔면 PC에서 다시 넣어야 합니다 (tools/rag_model.py push)" else if (left > 0) "메시지를 읽어 두는 중 — ${left}통 남음 (그동안은 일부만 찾습니다)" else ""
+            // 뜻 검색은 PC(꿀메신저PC)가 한다 — PC 가 꺼져 있거나 아직 쪽지를 다 읽어 두지 못했으면 그 까닭을 적는다
+            val note by vm.ragNote.collectAsStateWithLifecycle()
             if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp))
         }
         SearchBar(q, onScope = { vm.query.value = q.copy(scope = it) }, onText = { if (it.isEmpty() && q.text.isNotEmpty()) clears++; vm.query.value = q.copy(text = it) }, onWrite = onWrite)

@@ -5,3 +5,6 @@ pillow
 qrcode
 pyinstaller
 claude-agent-sdk
+numpy
+onnxruntime
+tokenizers
