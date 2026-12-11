@@ -36,7 +36,8 @@ data class AgEv(
 /**
  * 에이전트 탭의 바탕. PC 와는 쪽지 연결([Connection])의 `ag` 봉투 안에 [AgentKey] 로 한 번 더 싼 속봉투로 말한다.
  * 속봉투는 생체인증으로 잠금을 풀어야 싸고 풀 수 있다 — 잠긴 동안 온 것은 쌓아 뒀다가 풀리면 차례대로 연다.
- * 이벤트는 폰에 저장하지 않는다(PC 가 세션마다 2000개를 갖고 있다 — 열 때 ag_log 로 받는다).
+ * 이벤트는 폰에 저장하지 않는다(PC 가 갖고 있다). 세션을 열 때 ag_log 로 끝의 [PAGE] 개만 묶음으로 받고,
+ * 더 옛것은 [loadOlder] 로 거슬러 받는다. 앱이 살아 있는 동안은 받은 것을 쥐고 있다가 빠진 것만 받는다.
  * 상태는 모두 한 줄짜리 디스패처에서만 고친다(잠금 없이 차례가 지켜진다).
  */
 @Singleton
@@ -56,6 +57,12 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     val sessions: StateFlow<List<AgSession>> = _sessions
     private val _events = MutableStateFlow<Map<String, List<AgEv>>>(emptyMap())
     val events: StateFlow<Map<String, List<AgEv>>> = _events
+    private val _older = MutableStateFlow<Set<String>>(emptySet())
+    /** PC 에 더 옛 이벤트가 남아 있는 세션(화면 맨 위에 「이전 대화 더 보기」) */
+    val older: StateFlow<Set<String>> = _older
+    private val _fetching = MutableStateFlow<Set<String>>(emptySet())
+    /** 지난 이벤트를 받는 중인 세션 */
+    val fetching: StateFlow<Set<String>> = _fetching
     private val _cmds = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     /** 세션마다 먹히는 슬래시 명령어(init 이벤트) */
     val cmds: StateFlow<Map<String, List<String>>> = _cmds
@@ -67,7 +74,8 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     val notices: SharedFlow<String> = _notices
 
     private val waiting = ArrayDeque<String>()          // 잠긴 동안 온 속봉투
-    private val logging = HashSet<String>()             // ag_log 를 기다리는 세션
+    private val logging = HashSet<String>()             // ag_log 를 기다리는 세션([logStart]·[logEnd] 로만 고친다)
+    private val logBuf = HashMap<String, ArrayList<AgEv>>()   // ag_log 의 답이 오기 전에 온 묶음(ag_evs) — 답이 오면 한꺼번에 잇는다
     private val newReq = HashMap<String, String>()      // ag_new 요청 id → 폴더(답이 오면 그 세션으로 옮긴다)
     private var picked = false                          // 볼 세션(또는 새 세션)이 정해졌나 — 아니면 목록이 올 때 마지막에 쓴 세션을 연다
     private var usedAt = 0L                             // 마지막으로 사용자가 쓴 때(elapsedRealtime — 폰이 자는 동안도 간다)
@@ -99,9 +107,9 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
 
     private fun reset() = scope.launch {
         _locked.value = true
-        waiting.clear(); logging.clear(); newReq.clear()
+        waiting.clear(); logEnd(null); newReq.clear()
         picked = false
-        _dirs.value = emptyList(); _sessions.value = emptyList(); _events.value = emptyMap(); _cmds.value = emptyMap()
+        _dirs.value = emptyList(); _sessions.value = emptyList(); _events.value = emptyMap(); _cmds.value = emptyMap(); _older.value = emptySet()
         current.value = null
     }
 
@@ -117,15 +125,16 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
 
     // ── 받기 ────────────────────────────────────────────────────────
     private fun onOuter(f: JSONObject) {
-        when (f.optString("hint")) {
-            // 앱을 보고 있는 동안에는 알림을 띄우지 않는다(승인 상자가 화면에 뜬다)
-            "ask" -> if (!notifier.appVisible) notifier.agentNotice("에이전트가 승인을 기다립니다", "꿀메신저를 열어 허용·거부를 골라 주세요")
-            "done" -> if (!notifier.appVisible) notifier.agentNotice("에이전트가 일을 마쳤습니다", "꿀메신저에서 결과를 보세요")
-        }
+        val hint = f.optString("hint")
+        // 앱을 보고 있는 동안에는 알림을 띄우지 않는다(승인 상자가 화면에 뜬다)
+        if (hint == "done" && !notifier.appVisible) notifier.agentNotice("에이전트가 일을 마쳤습니다", "꿀메신저에서 결과를 보세요")
         val box = f.optString("box")
-        if (box.isEmpty()) return
-        waiting.addLast(box)
-        if (!idleLock()) drain()
+        if (box.isNotEmpty()) {
+            waiting.addLast(box)
+            if (!idleLock()) drain()
+        }
+        // 승인 요청: 잠금이 풀려 있으면 방금 연 속봉투에서 [onEv] 가 내용과 단추가 든 알림을 띄웠다. 잠겨 있으면 내용을 모르니 알리기만 한다
+        if (hint == "ask" && !notifier.appVisible && _locked.value) notifier.agentNotice("에이전트가 승인을 기다립니다", "꿀메신저를 열어 허용·거부를 골라 주세요")
     }
 
     private fun drain() {
@@ -169,7 +178,12 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
                 newReq.remove(o.optString("re"))?.let { d -> rows.firstOrNull { it.dir == d && it.state != "off" }?.let { current.value = it.sid } }
             }
             "ag_ev" -> onEv(o)
-            "ag_log" -> logging.remove(o.optString("sid"))
+            "ag_evs" -> o.optJSONArray("evs")?.let { a ->
+                val sid = o.optString("sid")
+                val buf = logBuf.getOrPut(sid) { ArrayList() }
+                for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> buf.add(evOf(e)); cmdsOf(sid, e) }
+            }
+            "ag_log" -> onLog(o)
             "err" -> { newReq.remove(o.optString("re")); _notices.tryEmit(o.optString("why").ifEmpty { "PC가 거절했습니다" }) }
         }
     }
@@ -180,24 +194,76 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
         val list = _events.value[sid].orEmpty()
         val last = list.lastOrNull()?.seq ?: 0
         if (seq <= last) return                         // 이미 있다
-        if (seq > last + 1) {                           // 사이가 빈다 → 빠진 데부터 다시 받는다
-            if (logging.add(sid)) scope.launch { act("ag_log", "sid" to sid, "since" to last) }
+        // 사이가 빈다 → 빠진 데부터 다시 받는다. 다만 아무것도 없이 지난 것을 기다리는 중이면 이것을 첫 줄로 삼는다(답이 오면 그 앞이 붙는다)
+        if (seq > last + 1 && !(list.isEmpty() && sid in logging)) {
+            if (logStart(sid)) scope.launch { act("ag_log", "sid" to sid, "since" to last, "n" to PAGE) }
             return
         }
-        val ev = AgEv(
-            seq, o.optString("kind"), o.optString("text"), o.optString("tool"), o.optString("brief"), o.optString("tid"),
-            o.optBoolean("ok", true), o.optString("ask"), o.optLong("until"), o.optString("why"), o.optBoolean("allow"),
-            o.optString("by"), o.optInt("turns"),
-            model = o.optString("model"), ctx = o.optDouble("ctx", -1.0).let { if (it.isNaN() || it < 0) -1 else Math.round(it).toInt() },
-        )
+        val ev = evOf(o)
         _events.value = _events.value + (sid to list + ev)
-        if (ev.kind == "init") {
-            val a = o.optJSONArray("cmds")
-            _cmds.value = _cmds.value + (sid to (0 until (a?.length() ?: 0)).map { a!!.optString(it) })
+        cmdsOf(sid, o)
+        arrived(sid, ev)
+    }
+
+    private fun evOf(o: JSONObject) = AgEv(
+        o.optInt("seq"), o.optString("kind"), o.optString("text"), o.optString("tool"), o.optString("brief"), o.optString("tid"),
+        o.optBoolean("ok", true), o.optString("ask"), o.optLong("until"), o.optString("why"), o.optBoolean("allow"),
+        o.optString("by"), o.optInt("turns"),
+        model = o.optString("model"), ctx = o.optDouble("ctx", -1.0).let { if (it.isNaN() || it < 0) -1 else Math.round(it).toInt() },
+    )
+
+    /** init 이벤트에 실려 오는 슬래시 명령어 목록 */
+    private fun cmdsOf(sid: String, o: JSONObject) {
+        if (o.optString("kind") != "init") return
+        val a = o.optJSONArray("cmds")
+        _cmds.value = _cmds.value + (sid to (0 until (a?.length() ?: 0)).map { a!!.optString(it) })
+    }
+
+    /** 새 이벤트(가진 것보다 뒤의 것)가 들어왔다 → 알림과 세션 상태 */
+    private fun arrived(sid: String, ev: AgEv) {
+        when (ev.kind) {                                // 알림: 앱을 보고 있지 않을 때 온 승인 요청은 단추와 함께, 답이 났으면 치운다
+            "ask" -> if (!notifier.appVisible && ev.until > System.currentTimeMillis()) notifier.agentAsk(sid, ev.ask, ev.tool, ev.brief, ev.until)
+            "asked" -> notifier.dismissAgent()
         }
         val st = when (ev.kind) { "ask" -> "ask"; "asked", "you" -> "run"; "done" -> "idle"; else -> null }
-        if (st != null) _sessions.value = _sessions.value.map { if (it.sid == sid) it.copy(state = st, seq = seq) else it }
+        if (st != null) _sessions.value = _sessions.value.map { if (it.sid == sid) it.copy(state = st, seq = ev.seq) else it }
         if (ev.model.isNotEmpty()) _sessions.value = _sessions.value.map { if (it.sid == sid && it.model != ev.model) it.copy(model = ev.model) else it }
+    }
+
+    /** ag_log 의 답: 그동안 온 묶음을 가진 것의 앞이나 뒤에 한꺼번에 잇는다(화면이 한 번에 채워진다) */
+    private fun onLog(o: JSONObject) {
+        val sid = o.optString("sid")
+        val got = logBuf[sid].orEmpty()
+        logEnd(sid)
+        o.optJSONArray("cmds")?.let { a -> if (a.length() > 0) _cmds.value = _cmds.value + (sid to (0 until a.length()).map { a.optString(it) }) }
+        val more = o.optBoolean("more")                 // 준 것보다 옛것이 PC 에 더 있다(옛 PC 는 말하지 않는다 — 그때는 전부 준 것이다)
+        if (got.isEmpty()) {
+            if (o.optInt("before") > 0 && !more) _older.value = _older.value - sid
+            return
+        }
+        val cur = _events.value[sid].orEmpty()
+        val lo = got.first().seq
+        val merged = when {
+            cur.isEmpty() || lo > cur.last().seq + 1 -> got     // 처음이거나 사이가 빈다(오래 떠나 있었다) → 새로 받은 것만. 그 앞은 「이전 대화 더 보기」로
+            got.last().seq < cur.first().seq - 1 -> return      // 가진 것과 이어지지 않는 옛것 — 버린다
+            else -> got.filter { it.seq < cur.first().seq } + cur + got.filter { it.seq > cur.last().seq }
+        }
+        _events.value = _events.value + (sid to merged)
+        if (merged.first().seq == lo) _older.value = if (more) _older.value + sid else _older.value - sid
+        val last = cur.lastOrNull()?.seq ?: 0
+        got.forEach { if (it.seq > last) arrived(sid, it) }
+    }
+
+    private fun logStart(sid: String): Boolean {
+        if (!logging.add(sid)) return false
+        _fetching.value = logging.toSet()
+        return true
+    }
+
+    /** 기다리던 ag_log 가 끝났다(답이 왔거나 못 보냈다). null 이면 전부 */
+    private fun logEnd(sid: String?) {
+        if (sid == null) { logging.clear(); logBuf.clear() } else { logging.remove(sid); logBuf.remove(sid) }
+        _fetching.value = logging.toSet()
     }
 
     // ── 보내기 ──────────────────────────────────────────────────────
@@ -208,7 +274,13 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     }
 
     private suspend fun catchUp(sid: String) {
-        if (logging.add(sid)) act("ag_log", "sid" to sid, "since" to (_events.value[sid]?.lastOrNull()?.seq ?: 0))
+        if (logStart(sid)) act("ag_log", "sid" to sid, "since" to (_events.value[sid]?.lastOrNull()?.seq ?: 0), "n" to PAGE)
+    }
+
+    /** 가진 것보다 옛 이벤트를 [PAGE] 개 더 받는다(「이전 대화 더 보기」) */
+    fun loadOlder(sid: String) = scope.launch {
+        val first = _events.value[sid]?.firstOrNull()?.seq ?: return@launch
+        if (logStart(sid)) act("ag_log", "sid" to sid, "before" to first, "n" to PAGE)
     }
 
     fun newSession(dir: String, text: String, model: String = "") = scope.launch {
@@ -228,6 +300,13 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
 
     fun say(sid: String, text: String) = scope.launch { act("ag_say", "sid" to sid, "text" to text) }
     fun answer(sid: String, ask: String, allow: Boolean) = scope.launch { act("ag_ok", "sid" to sid, "ask" to ask, "allow" to allow) }
+
+    /** 알림의 「허용」·「거부」 단추. 그새 잠겼으면 보내지 못한다 — 앱을 열어 풀라고 알린다 */
+    fun answerFromNotice(sid: String, ask: String, allow: Boolean) = scope.launch {
+        act("ag_ok", "sid" to sid, "ask" to ask, "allow" to allow)
+        if (_locked.value) notifier.agentNotice("잠금이 걸려 답을 보내지 못했습니다", "꿀메신저를 열어 지문으로 풀고 골라 주세요")
+        else notifier.dismissAgent()
+    }
     /** 긴급 정지: 모든 세션을 끝낸다 */
     fun stopAll() = scope.launch { act("ag_stop", "sid" to "*") }
     fun stop(sid: String) = scope.launch { act("ag_stop", "sid" to sid) }
@@ -243,6 +322,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
         if (current.value == sid) { picked = true; current.value = null }
         _events.value = _events.value - sid
         _cmds.value = _cmds.value - sid
+        _older.value = _older.value - sid
         act("ag_del", "sid" to sid)
     }
     fun refresh() = scope.launch { act("ag_list") }
@@ -257,7 +337,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
             key.seal(inner.toString())
         } catch (e: AgentLocked) {
             _locked.value = true
-            logging.clear()
+            logEnd(null)
             if (t != "ag_list" && t != "ag_log") _notices.tryEmit("잠금이 걸렸습니다 — 풀고 다시 눌러 주세요")
             return
         } catch (e: AgentKeyGone) {
@@ -267,13 +347,15 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
         try {
             conn.request("ag", mapOf("box" to box))
         } catch (e: RequestError) {
-            if (t == "ag_log") kv.firstOrNull { it.first == "sid" }?.let { logging.remove(it.second as String) }
+            if (t == "ag_log") kv.firstOrNull { it.first == "sid" }?.let { logEnd(it.second as String) }
             _notices.tryEmit(e.message ?: "보내지 못했습니다")
         }
     }
 
     companion object {
         const val IDLE_MS = 30 * 60_000L
+        /** 세션을 열 때, 그리고 「이전 대화 더 보기」 한 번에 받는 이벤트 수 */
+        const val PAGE = 100
         private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop", "ag_model", "ag_del", "ag_name")
     }
 }

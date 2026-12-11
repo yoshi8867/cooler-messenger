@@ -74,6 +74,13 @@ abstract class MessageDao {
     @Query("UPDATE messages SET unread = 0 WHERE box = :box AND `key` = :key AND unread = 1")
     abstract suspend fun markRead(box: String, key: Long)
 
+    /** 폰에서 안 읽은 받은 쪽지 번호들(from 이상) */
+    @Query("SELECT `key` FROM messages WHERE box = 'recv' AND unread = 1 AND `key` >= :from")
+    abstract suspend fun unreadKeys(from: Long): List<Long>
+
+    @Query("UPDATE messages SET unread = 0 WHERE box = 'recv' AND unread = 1 AND `key` IN (:keys)")
+    abstract suspend fun markReadAll(keys: List<Long>)
+
     @Query("UPDATE messages SET starred = NOT starred WHERE box = :box AND `key` = :key")
     abstract suspend fun toggleStar(box: String, key: Long)
 

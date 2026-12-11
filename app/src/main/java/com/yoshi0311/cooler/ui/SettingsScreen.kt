@@ -93,7 +93,7 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
                     ctx.startActivity(
                         android.content.Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                             .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
-                            .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, com.yoshi0311.cooler.data.net.Notifier.CH_LINK)
+                            .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, vm.linkChannel)
                     )
                 }
             }) { Text("상주 표시 숨기기 (폰 설정 열기)") }

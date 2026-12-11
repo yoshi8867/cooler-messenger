@@ -29,6 +29,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
 
+    <!-- 삼성 런처의 아이콘 뱃지 숫자: 그 수신기를 지정해 방송을 보낸다(없는 폰에서는 아무 일도 없다) -->
+    <queries>
+        <package android:name="com.sec.android.provider.badge" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -68,6 +73,7 @@
         <!-- 새 메시지 알림을 켰을 때 연결을 붙들고 있는다 (PC → 폰으로 쪽지를 건네받는 용도) -->
         <service android:name=".data.net.KeepAliveService" android:exported="false" android:foregroundServiceType="remoteMessaging" />
         <receiver android:name=".data.Updater$InstallResult" android:exported="false" />
+        <receiver android:name=".data.net.NoticeActions" android:exported="false" />
     </application>
 
 </manifest>

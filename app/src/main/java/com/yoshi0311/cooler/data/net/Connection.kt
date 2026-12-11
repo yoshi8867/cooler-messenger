@@ -173,7 +173,7 @@ class Connection @Inject constructor(private val pair: PairSettings) {
         val obj = runCatching { JSONObject(Wire.open(k, "pc", text)) }.getOrNull() ?: return   // 못 푸는 것은 버린다
         if (!obj.isNull("re")) {
             pending[obj.optString("re")]?.trySend(obj)
-        } else if (obj.optString("t") == "msg") {
+        } else if (obj.optString("t") == "msg" || obj.optString("t") == "unread") {   // 새 쪽지, 쿨메신저의 안 읽은 목록
             _pushes.tryEmit(obj)
         } else if (obj.optString("t") == "ag") {
             _agPushes.tryEmit(obj)

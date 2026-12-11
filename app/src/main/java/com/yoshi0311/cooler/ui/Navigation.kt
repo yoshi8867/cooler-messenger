@@ -71,6 +71,15 @@ fun MainNavigation(vm: AppViewModel) {
         backStack.add(Inbox)
         backStack.add(MessageView("recv", key))
     }
+    // 알림의 「회신」으로 들어오면 메시지함 위에 그 쪽지의 회신 쓰기 화면을 연다
+    val replyTo by vm.replyRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(replyTo) {
+        val key = replyTo ?: return@LaunchedEffect
+        vm.replyRequest.value = null
+        while (backStack.size > 1) backStack.removeLastOrNull()
+        backStack.add(Inbox)
+        vm.replyFromNotice(key) { openCompose() }
+    }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),   // 머리띠·아래 띠는 각 화면이 스스로 비킨다
         snackbarHost = { SnackbarHost(snackbar) },

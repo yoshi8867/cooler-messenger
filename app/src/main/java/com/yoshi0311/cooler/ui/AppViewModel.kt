@@ -167,6 +167,10 @@ class AppViewModel @Inject constructor(
 
     /** 알림을 눌러 들어왔을 때 열 받은 쪽지 번호 */
     val openRequest = MutableStateFlow<Long?>(null)
+    /** 연결 유지 알림의 채널(설정에서 그 알림을 끄는 화면을 열 때 쓴다) */
+    val linkChannel get() = notifier.linkChannel
+    /** 알림의 「회신」을 눌렀다 → 그 쪽지의 회신 쓰기 화면을 연다 */
+    val replyRequest = MutableStateFlow<Long?>(null)
 
     /** 연동 링크를 받아 저장하고 곧바로 붙는다. 링크가 틀리면 false */
     fun pairWith(link: String): Boolean {
@@ -444,6 +448,12 @@ class AppViewModel @Inject constructor(
             startCompose(Draft.REPLY, orig = m)
             then()
         }
+    }
+
+    /** 알림의 「회신」: 그 알림을 치우고 회신 글을 시작한다 */
+    fun replyFromNotice(key: Long, then: () -> Unit) {
+        notifier.dismiss(key)
+        startReply(key, then)
     }
 
     fun deleteLocal(box: String, key: Long) {

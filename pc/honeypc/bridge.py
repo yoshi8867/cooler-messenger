@@ -41,6 +41,7 @@ HTML_PART = 60_000              # 서식 원문 한 조각(글자) — UTF-8 로
 FILE_PART = 192 * 1024          # 첨부 한 조각(원본 바이트) — 봉투에 싸면 약 1.8배, 프레임 한도 512KB 아래
 FILE_MAX = 50 * 1024 * 1024     # 폰으로 보내는 첨부 상한
 FILE_FETCH_WAIT = 300           # 쿨메신저가 첨부를 내려받기를 기다리는 한도(초)
+UNREAD_MAX = 500                # 폰에 알려 주는 안 읽은 쪽지 번호 수(최신부터)
 
 
 def msg_dict(m):
@@ -178,6 +179,7 @@ class Bridge:
         self.seen = collections.OrderedDict()    # 명령 id → 보냈던 답(같은 id 가 또 오면 그대로 답)
         self.conn = None
         self.last_key = self.last_real = 0
+        self.unread = None                      # 마지막으로 본 안 읽은 목록(_unread) — 바뀔 때만 폰에 준다
         self.stop = asyncio.Event()
         self._send_lock = asyncio.Lock()       # 쿨메신저 창을 다루는 일은 한 번에 하나
         self.org_memo = {}                      # 조직도 뼈대의 표 → 뼈대(폰에 바뀐 데만 주려고 기억해 둔다)
@@ -264,6 +266,21 @@ class Bridge:
                 prev, self.last_real = self.last_real, m.key
                 if self.phones:                         # prev: 바로 앞 쪽지 번호 — 폰이 빠진 것을 알아챈다
                     await self._say({"t": "msg", "m": msg_dict(m), "prev": prev})
+            # 쿨메신저에서 읽은 것 — 안 읽은 목록이 바뀌면 폰에 준다(폰은 거기 없는 것을 읽음으로 하고 알림을 치운다)
+            try:
+                unread = await asyncio.to_thread(self._unread)
+            except Exception as e:
+                self.log(f"안 읽은 쪽지 읽기 실패: {e}")
+                continue
+            if unread != self.unread:
+                self.unread = unread
+                if self.phones:
+                    await self._say({"t": "unread", **unread})
+
+    def _unread(self):
+        """{"keys": 안 읽은 번호들, "from": 이 번호부터 아는 것(목록이 잘렸으면 가장 옛 번호, 아니면 0)}"""
+        keys = db.unread_keys(self.conn, UNREAD_MAX)
+        return {"keys": keys, "from": keys[-1] if len(keys) >= UNREAD_MAX else 0}
 
     # ── 폰이 보낸 것 ────────────────────────────────────────────────
     async def _on_frame(self, data):
@@ -337,6 +354,7 @@ class Bridge:
             msgs = await asyncio.to_thread(db.fetch_latest, self.conn, FIRST_SYNC)
         ans = await self._batches(str(req["id"]), "recv", msgs)
         ans["max"] = await asyncio.to_thread(db.max_key, self.conn)
+        ans["unread"] = await asyncio.to_thread(self._unread)   # 쿨메신저에서 안 읽은 것 — 폰이 그사이 PC 에서 읽은 것을 맞춘다
         return ans
 
     async def _do_history(self, req):
@@ -537,8 +555,7 @@ class Runner:
             b = Bridge(url, key, db_path, allow=cfg.get("cooler_allow"), log=lambda s: self.log("[폰] " + s),
                        tt_dir=cfg.get("tt_dir"))
             b.agent = agent.from_config(cfg, b._say, os.path.join(config.APP_DIR, "agent"),
-                                        log=lambda s: self.log("[에이전트] " + s),
-                                        blocked=[os.path.dirname(db_path)])     # 쪽지 DB 폴더도 막는다
+                                        log=lambda s: self.log("[에이전트] " + s))
             self.loop, self.bridge = loop, b
             ready.set()
             try:
@@ -591,8 +608,7 @@ def _main():
     db_path = config.resolve_db_path(cfg)
     log = lambda s: print(time.strftime("%H:%M:%S"), s, flush=True)       # noqa: E731
     b = Bridge(url, wire.key_from_text(key_text), db_path, allow=cfg.get("cooler_allow"), log=log, tt_dir=cfg.get("tt_dir"))
-    b.agent = agent.from_config(cfg, b._say, os.path.join(config.APP_DIR, "agent"), log=log,
-                                blocked=[os.path.dirname(db_path)])
+    b.agent = agent.from_config(cfg, b._say, os.path.join(config.APP_DIR, "agent"), log=log)
     try:
         asyncio.run(b.run())
     except KeyboardInterrupt:

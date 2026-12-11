@@ -11,6 +11,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,8 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -46,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -54,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -66,6 +69,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -118,6 +122,8 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
     val dirs by ag.dirs.collectAsStateWithLifecycle()
     val events by ag.events.collectAsStateWithLifecycle()
     val cmds by ag.cmds.collectAsStateWithLifecycle()
+    val older by ag.older.collectAsStateWithLifecycle()
+    val fetching by ag.fetching.collectAsStateWithLifecycle()
     val current by ag.current.collectAsStateWithLifecycle()
     var term by rememberSaveable { mutableStateOf(true) }       // 명령창 모양 / 채팅 모양
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -237,7 +243,7 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
                     Text("지문(생체인증)으로 풉니다. 30분 동안 쓰지 않으면 다시 잠깁니다.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
                     Button(onClick = { unlockAgent(ctx, { ag.unlocked() }, { vm.notify(it) }) }) { Text("잠금 풀기") }
                 }
-                else -> Body(vm, sess, events[current].orEmpty(), cmds[current].orEmpty(), dirs, term, ::guarded)
+                else -> Body(vm, sess, events[current].orEmpty(), cmds[current].orEmpty(), dirs, term, older = current in older, fetching = current in fetching, ::guarded)
             }
         }
     }
@@ -248,22 +254,56 @@ private var newDir by mutableStateOf<String?>(null)
 private var newModel by mutableStateOf("")              // 새 세션에 쓸 모델([AgModel.value]). "" = claude 의 기본
 
 @Composable
-private fun Body(vm: AppViewModel, sess: AgSession?, evs: List<AgEv>, cmds: List<String>, dirs: List<String>, term: Boolean, guarded: (() -> Unit) -> Unit) {
+private fun Body(
+    vm: AppViewModel, sess: AgSession?, evs: List<AgEv>, cmds: List<String>, dirs: List<String>, term: Boolean,
+    older: Boolean, fetching: Boolean, guarded: (() -> Unit) -> Unit,
+) {
     val ag = vm.agent
     // 글과 깜박이 자리를 함께 쥔다 — 자동완성으로 글을 갈아 끼울 때 깜박이를 글 끝으로 보내려고
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     val input = field.text
     val setInput = { t: String -> field = TextFieldValue(t, TextRange(t.length)) }
-    val list = rememberLazyListState()
+    val sid = sess?.sid
+    val list = remember(sid) { LazyListState() }
+    val scope = rememberCoroutineScope()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
     val asked = remember(evs) { evs.filter { it.kind == "asked" }.associateBy { it.ask } }         // 승인 번호 → 답
     val ends = remember(evs) { evs.filter { it.kind == "tool_end" }.associateBy { it.tid } }       // 도구 번호 → 결과
     val dir = if (sess == null) (newDir?.takeIf { it in dirs } ?: dirs.firstOrNull()) else null     // 고른 폴더가 PC 설정에서 빠졌으면 첫 폴더
     val busy = sess?.state == "run"
-    // 명령창 모양은 맨 위에 환영 상자, 일하는 동안 맨 아래에 도는 표시가 한 줄씩 더 있다
-    val rows = evs.size + (if (term) 1 else 0) + (if (term && busy) 1 else 0)
-    LaunchedEffect(rows) { if (evs.isNotEmpty()) list.animateScrollToItem(rows - 1) }
+    // 맨 위에 한 줄(더 옛것이 PC 에 있으면 「이전 대화 더 보기」, 아니면 명령창 모양의 환영 상자), 명령창 모양은 일하는 동안 맨 아래에 도는 표시가 한 줄 더 있다
+    val head = if (older || term) 1 else 0
+    val rows = head + evs.size + (if (term && busy) 1 else 0)
+    val firstSeq = evs.firstOrNull()?.seq ?: 0
+    val lastSeq = evs.lastOrNull()?.seq ?: 0
+    // 맨 아래를 따라간다 — 손으로 올려 읽기 시작하면 멈추고(새 줄이 와도 끌고 가지 않는다), 맨 아래에 다시 닿으면 따라간다
+    var follow by remember(sid) { mutableStateOf(true) }
+    var unseen by remember(sid) { mutableStateOf(false) }           // 올려 읽는 동안 새 줄이 왔다
+    LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) follow = false } }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress to list.canScrollForward }.collect { (moving, below) -> if (!moving && !below) { follow = true; unseen = false } }
+    }
+    val was = remember(sid) { intArrayOf(0, 0, 0) }                 // 지난번의 [첫 이벤트 번호, 끝 이벤트 번호, 줄 수]
+    // 옛것을 더 받아 앞에 붙었다 → 읽던 자리(그때의 첫 줄)를 그대로 둔다. 그리기 전에 정해야 새로 붙은 맨 위가 번쩍 보이지 않는다
+    SideEffect {
+        val f0 = was[0]
+        if (f0 != 0 && firstSeq in 1 until f0) evs.indexOfFirst { it.seq == f0 }.let { if (it >= 0) list.requestScrollToItem(head + it) }
+        was[0] = firstSeq
+    }
+    LaunchedEffect(sid, lastSeq, rows) {
+        if (evs.isEmpty()) return@LaunchedEffect
+        val l0 = was[1]
+        val grew = lastSeq > l0 || rows == was[2] + 1               // 아래에 줄이 늘었다(위에 붙은 것·줄어든 것은 아니다)
+        was[1] = lastSeq; was[2] = rows
+        when {
+            l0 == 0 -> list.scrollToItem(rows - 1)                  // 방금 열었다 — 훑어 내려가지 않고 바로 맨 아래
+            !grew -> Unit
+            !follow -> if (lastSeq > l0) unseen = true
+            lastSeq - l0 > 3 -> list.scrollToItem(rows - 1)         // 한꺼번에 여럿(빠진 것을 받았다)
+            else -> list.animateScrollToItem(rows - 1)
+        }
+    }
     val can = input.isNotBlank() && (sess != null || dir != null)
     // 입력 줄 아래 작은 글씨: 폴더 · 상태 · 모델(누르면 바꾼다) · 컨텍스트 창을 쓴 비율(PC 가 턴이 끝날 때마다 알려 준다 — 첫 턴이 끝나기 전에는 없다)
     val models by ag.models.collectAsStateWithLifecycle()
@@ -302,15 +342,35 @@ private fun Body(vm: AppViewModel, sess: AgSession?, evs: List<AgEv>, cmds: List
                 Modifier.weight(1f),
             )
         } else {
-            SelectionContainer(Modifier.weight(1f)) {
-                LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(if (term) 2.dp else 8.dp)) {
-                    if (term) item(key = "welcome") { TermWelcome(sess.dir) }
-                    items(evs, key = { it.seq }) { e ->
-                        if (e.kind == "ask") AskCard(e, asked[e.ask], now = now, term = term) { allow -> guarded { ag.answer(sess.sid, e.ask, allow) } }
-                        else if (term) TermRow(e, ends[e.tid]) else ChatLine(e)
+            Box(Modifier.weight(1f)) {
+                SelectionContainer(Modifier.fillMaxSize()) {
+                    LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(if (term) 2.dp else 8.dp)) {
+                        if (older) item(key = "older") {
+                            Text(
+                                if (fetching) "받는 중…" else "↑ 이전 대화 더 보기",
+                                color = if (term) TermAsk else MaterialTheme.colorScheme.primary, fontFamily = if (term) Mono else null, fontSize = 13.sp, textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().clickable(enabled = !fetching) { ag.loadOlder(sess.sid) }.padding(vertical = 12.dp),
+                            )
+                        } else if (term) item(key = "welcome") { TermWelcome(sess.dir) }
+                        if (evs.isEmpty() && fetching) item(key = "fetching") {
+                            Text("대화를 받는 중…", color = if (term) TermDim else MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = if (term) Mono else null, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+                        }
+                        items(evs, key = { it.seq }) { e ->
+                            if (e.kind == "ask") AskCard(e, asked[e.ask], now = now, term = term) { allow -> guarded { ag.answer(sess.sid, e.ask, allow) } }
+                            else if (term) TermRow(e, ends[e.tid]) else ChatLine(e)
+                        }
+                        if (term && busy) item(key = "busy") { TermBusy() }
                     }
-                    if (term && busy) item(key = "busy") { TermBusy() }
                 }
+                // 올려 읽는 중: 맨 아래로 가는 단추(그동안 새 줄이 왔으면 그렇게 적는다)
+                if (!follow && list.canScrollForward) Text(
+                    if (unseen) "↓ 새 내용" else "↓ 맨 아래",
+                    color = if (term) TermBg else MaterialTheme.colorScheme.onPrimary, fontFamily = if (term) Mono else null, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
+                        .background(if (term) TermAsk else MaterialTheme.colorScheme.primary, RoundedCornerShape(50))
+                        .clickable { follow = true; unseen = false; scope.launch { list.scrollToItem(rows - 1) } }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                )
             }
         }
         // 슬래시 명령어 자동완성: 「/」 뒤에 친 글자로 시작하는 명령어들(다 친 것은 뺀다). 없으면 아무것도 보이지 않는다

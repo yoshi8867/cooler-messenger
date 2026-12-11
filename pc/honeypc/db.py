@@ -184,6 +184,15 @@ def _to_message(conn, r):
                    cc_line=_people_line(parse_people(cc), names, owner))
 
 
+def unread_keys(conn, n=500):
+    """쿨메신저에서 아직 안 읽은 받은 쪽지 번호들, 최신부터 n개까지.
+    IsUnRead 는 안 읽었으면 0 이 아닌 수(값 자체는 뜻이 없다), 읽으면 0. 지운 것은 넣지 않는다(다룬 것으로 본다)."""
+    rows = conn.execute(
+        "SELECT MessageKey FROM tbl_recv WHERE IsUnRead <> 0 AND DeletedDate IS NULL "
+        "ORDER BY MessageKey DESC LIMIT ?", (n,)).fetchall()
+    return [r[0] for r in rows]
+
+
 def fetch_html(conn, box, key):
     """쪽지의 서식 원문(HTML 조각). 없으면 ''."""
     table = "tbl_send" if box == "sent" else "tbl_recv"

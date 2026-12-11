@@ -6,7 +6,7 @@
 지키는 것
   · 속봉투는 A 로만 푼다. 속의 id 는 디스크(seen.json)에 남겨, 다시 켠 직후에도 같은 명령이 두 번 돌지 않는다.
   · 도구 판정은 PreToolUse 훅에서 한다(설정 파일의 allow 규칙보다 앞). 셸은 전부 폰에 묻고, 답이 없으면 거부.
-  · 쿨메신저 발송 길은 주지 않는다. 열쇠·쪽지 본문은 로그에 찍지 않는다.
+  · 묻지도 않고 막는 것은 꿀메신저PC 의 열쇠(설정 폴더)와 로그인 자격증명뿐이다. 열쇠·쪽지 본문은 로그에 찍지 않는다.
   · 인증은 이 PC 의 claude 로그인 그대로 — 여기서 토큰을 다루지 않는다.
 """
 import asyncio
@@ -24,30 +24,24 @@ TS_WINDOW_MS = 120_000          # 이보다 오래된(또는 앞선) 명령은 �
 ASK_WAIT = 120                  # 폰 승인을 기다리는 한도(초). 넘으면 거부
 TEXT_PART = 60_000              # 글 한 조각(글자) — 두 겹 봉투에 싸도 프레임 한도 512KB 아래
 BRIEF, ASK_BRIEF = 200, 2000    # 도구 입력·결과 요약 길이, 승인 요청에 싣는 입력 길이
-KEEP_EV = 2000                  # ag_log 로 다시 주는 이벤트 수(세션마다)
+KEEP_EV = 2000                  # ag_log 로 한 번에 다시 주는 이벤트 수의 한도(세션마다)
+LOG_PART = 180_000              # ag_evs 한 묶음의 크기(바이트) — 두 겹 봉투에 싸도 프레임 한도 512KB 아래
 
 # 판정 세 등급 — 자동 허용 / 폰 승인 / 차단
 AUTO_TOOLS = {"Read", "Glob", "Grep", "LS", "NotebookRead", "TodoWrite", "ToolSearch",
               "Task", "Agent", "Skill"}       # 읽기·계획뿐. 하위 에이전트가 쓰는 도구는 다시 이 훅을 지난다
 EDIT_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit"}     # 작업 폴더 안이면 자동, 밖이면 폰 승인
 PATH_KEYS = ("file_path", "notebook_path", "path")
-# 셸 글자에 이것이 들면 묻지도 않고 막는다. ponytail: 글자 어림 — 변수·인코딩으로 돌아갈 수 있다. 진짜로 막는 것은 「셸은 전부 폰 승인」
-BAD_WORDS = ("honeypc", "honeymessenger", "coolmessenger", "쿨메신저", "꿀메신저",
-             ".credentials", ".ssh", "cooler_key", "agent_key")
-# 쿨메신저가 자료를 두는 자리(쪽지 DB 가 든 CoolMessenger/Memo, 받은 파일이 든 「CoolMessenger Files」)는 낱말 검사에서 뺀다 —
-# Read 로는 원래 읽히는 곳이고, 쪽지를 찾아 답하는 일(업무비서 따위)이 셸로 여기를 읽는다. 폰 승인은 그대로 거친다.
-# 쿨메신저 프로그램 자체(실행 파일·창·설치 폴더)를 적은 명령은 여전히 막힌다
-DATA_OK = re.compile(r"coolmessenger(?:[\\/]+memo\b| files\b)")
-ENV_FILE = re.compile(r"(^|[\\/\s\"'=])\.env(\.[\w.-]+)?($|[\s\"';|&)])", re.I)
+# 셸 글자에 이것이 들면 묻지도 않고 막는다 — 아래 default_blocked 의 자리를 가리키는 낱말뿐이다(2026-12-11: 쿨메신저·꿀메신저 같은
+# 이름 낱말은 뺐다. 이 저장소에서 일하는 것까지 막았다). ponytail: 글자 어림 — 변수·인코딩으로 돌아갈 수 있다. 진짜로 막는 것은 「셸은 전부 폰 승인」
+BAD_WORDS = ("honeymessengerpc", ".credentials", ".ssh")
+ENV_FILE = re.compile(r"^\.env(\.[\w.-]+)?$", re.I)      # 비밀 값이 들었을 수 있는 파일 — 막지는 않고, 읽기도 폰에 묻는다
 
 
 def default_blocked():
-    """읽기까지 막는 곳: 시스템 폴더, 꿀메신저PC 설정(열쇠), 자격증명."""
+    """읽기까지 막는 곳: 꿀메신저PC 설정 폴더(연동 열쇠·에이전트 열쇠·승인 기록)와 로그인 자격증명. 그 밖은 막지 않는다."""
     home = os.path.expanduser("~")
-    e = os.environ
-    return [e.get("SystemRoot", r"C:\Windows"), e.get("ProgramFiles", r"C:\Program Files"),
-            e.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
-            os.path.join(e.get("APPDATA") or home, "HoneyMessengerPC"),
+    return [os.path.join(os.environ.get("APPDATA") or home, "HoneyMessengerPC"),
             os.path.join(home, ".ssh"), os.path.join(home, ".claude", ".credentials.json")]
 
 
@@ -70,16 +64,18 @@ def judge(tool, inp, folder, blocked):
     paths = [_norm(inp[k], folder) for k in PATH_KEYS if isinstance(inp.get(k), str) and inp[k]]
     for p in paths:
         hit = next((b for b in blocked if _inside(p, b)), None)
-        if hit or ENV_FILE.search(os.sep + os.path.basename(p)):
-            return "block", f"막아 둔 곳입니다: {hit or os.path.basename(p)}"
+        if hit:
+            return "block", f"막아 둔 곳입니다: {hit}"
     cmd = inp.get("command")
     if isinstance(cmd, str):                            # Bash·PowerShell 따위
-        low = DATA_OK.sub("", cmd.lower())
+        low = cmd.lower()
         bad = next((w for w in BAD_WORDS if w in low), None) or next(
             (b for b in blocked if b in low or b.replace("\\", "/") in low), None)
-        if bad or ENV_FILE.search(cmd):
-            return "block", f"막아 둔 낱말이 든 명령입니다: {bad or '.env'}"
+        if bad:
+            return "block", f"막아 둔 낱말이 든 명령입니다: {bad}"
         return "ask", "셸 명령"
+    if any(ENV_FILE.match(os.path.basename(p)) for p in paths):
+        return "ask", "비밀 값이 들었을 수 있는 파일(.env)"
     if tool in AUTO_TOOLS:
         return "allow", ""
     if tool in EDIT_TOOLS:
@@ -515,22 +511,49 @@ class Agent:
         return self.sessions()
 
     async def _do_ag_log(self, req):
+        """지난 이벤트 다시 주기. `n` 이 있으면 `since` 보다 뒤(그리고 `before` 가 있으면 그 앞)의 것 가운데 **마지막 n개**를
+        ag_evs 묶음으로 준다 — 폰은 열 때 끝의 얼마만 받고, 더 옛것은 `before` 로 거슬러 받는다. `n` 이 없으면(옛 폰) 하나씩 ag_ev 로."""
         sid, since = str(req.get("sid", "")), int(req.get("since") or 0)
+        n, before = int(req.get("n") or 0), int(req.get("before") or 0)
+        evs = []
         try:
             with open(self.file(sid + ".jsonl"), encoding="utf-8") as f:
-                lines = f.readlines()[-KEEP_EV:]        # ponytail: 파일은 자르지 않고 끝만 읽는다. 커지면 돌려 쓰기
+                for line in f:                          # ponytail: 파일은 자르지 않고 통째로 읽는다. 커지면 돌려 쓰기
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(e, dict) and isinstance(e.get("seq"), int):
+                        evs.append(e)
         except (OSError, ValueError):
-            lines = []
-        last = since
-        for line in lines:
-            try:
-                e = json.loads(line)
-            except ValueError:
-                continue
-            if e.get("seq", 0) > since:
-                await self.send(e)
-                last = e["seq"]
-        return {"t": "ag_log", "sid": sid, "seq": last}
+            pass
+        if n <= 0:                                      # 옛 폰: 빠진 것을 하나씩
+            last = since
+            for e in evs[-KEEP_EV:]:
+                if e["seq"] > since:
+                    await self.send(e)
+                    last = e["seq"]
+            return {"t": "ag_log", "sid": sid, "seq": last}
+        pick = [e for e in evs if e["seq"] > since and (not before or e["seq"] < before)][-min(n, KEEP_EV):]
+        part, size = [], 0
+        for e in pick:
+            b = len(json.dumps(e, ensure_ascii=False).encode("utf-8"))
+            if part and size + b > LOG_PART:
+                await self.send({"t": "ag_evs", "sid": sid, "evs": part})
+                part, size = [], 0
+            part.append(e)
+            size += b
+        if part:
+            await self.send({"t": "ag_evs", "sid": sid, "evs": part})
+        edge = pick[0]["seq"] if pick else before       # 이보다 옛것이 PC 에 더 있나 — 폰이 「이전 대화 더 보기」를 보일지 정한다
+        ans = {"t": "ag_log", "sid": sid, "seq": pick[-1]["seq"] if pick else since, "before": before,
+               "more": any(e["seq"] < edge for e in evs)}
+        if not before and not any(e.get("kind") == "init" for e in pick):
+            # 슬래시 명령어 목록은 init 이벤트에 실려 온다 — 준 것 안에 없으면 마지막 것을 따로 알려 준다
+            cmds = next((e.get("cmds") for e in reversed(evs) if e.get("kind") == "init"), None)
+            if cmds:
+                ans["cmds"] = cmds
+        return ans
 
     async def close(self):
         for s in list(self.live.values()):

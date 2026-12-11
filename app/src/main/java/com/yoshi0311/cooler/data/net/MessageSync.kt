@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -32,12 +33,20 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
     /** 방금 새로 들어온 받은 쪽지(밀려온 것, 또는 끊겼다 붙어 한꺼번에 받은 것). 첫 동기화는 내지 않는다 */
     val arrived: SharedFlow<List<MessageEntity>> = _arrived
 
+    private val _pcRead = MutableSharedFlow<List<Long>>(extraBufferCapacity = 16)
+    /** PC 쿨메신저에서 읽어서 폰에서도 방금 읽음으로 바꾼 받은 쪽지 번호들 */
+    val pcRead: SharedFlow<List<Long>> = _pcRead
+
     init {
         scope.launch {
             conn.state.collect { if (it == ConnState.Ready) runCatching { hello() } }
         }
         scope.launch {
             conn.pushes.collect { f ->
+                if (f.optString("t") == "unread") {
+                    runCatching { mutex.withLock { pcUnread(f) } }
+                    return@collect
+                }
                 val m = f.optJSONObject("m")?.let { messageOf(it, RECV, unread = true) } ?: return@collect
                 // PC 가 바로 앞에 민 쪽지 번호(prev)를 함께 준다. 내가 그것을 못 받았으면 사이가 빈 것 —
                 // 이 쪽지만 넣으면 빈 곳이 영영 가려지므로, 넣지 않고 가진 데서부터 통째로 다시 받는다
@@ -74,6 +83,7 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
         val frames = conn.request("hello", mapOf("since" to since))
         val list = messagesOf(frames, RECV, unread = since > 0)
         if (dao.upsert(list) > 0 && since > 0) _arrived.tryEmit(list.filter { it.key > since })
+        frames.lastOrNull()?.optJSONObject("unread")?.let { pcUnread(it) }     // 옛 PC 는 주지 않는다
         // 한 번만: PC 가 글에 `(이모티콘)` 을 적어 주기 전에 받은 것들 — 최근 것을 다시 받아 내용만 고친다(읽음·별표는 그대로).
         // 그림뿐이라 "빈 쪽지"로 건너뛰었던 것은 이때 안 읽은 것으로 들어온다(알림은 울리지 않는다)
         if (pair.textVer < TEXT_VER) {
@@ -86,6 +96,20 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
         if (moved) runCatching {
             dao.upsert(messagesOf(conn.request("history", mapOf("box" to SENT, "before" to 0, "n" to PAGE)), SENT, unread = false))
         }
+    }
+
+    /**
+     * PC 쿨메신저의 안 읽은 목록(`keys`, `from`)을 받았다 → 폰에서 안 읽은 것 가운데 거기 없는 것은 PC 에서 읽은 것이다:
+     * 폰에서도 읽음으로 하고 [pcRead] 로 알려 알림을 치운다. 거꾸로(폰에서 읽은 것을 안 읽음으로)는 하지 않는다.
+     * 부를 때 [mutex] 를 쥐고 있어야 한다(hello 와 섞이지 않게)
+     */
+    private suspend fun pcUnread(o: JSONObject) {
+        val arr = o.optJSONArray("keys") ?: return
+        val still = HashSet<Long>(arr.length()).apply { for (i in 0 until arr.length()) add(arr.optLong(i)) }
+        val read = dao.unreadKeys(o.optLong("from", 0L)).filter { it !in still }
+        if (read.isEmpty()) return
+        read.chunked(500).forEach { dao.markReadAll(it) }
+        _pcRead.tryEmit(read)
     }
 
     /** 가진 것보다 옛 쪽지를 더 받는다. 받은 함이 비어 있으면 hello 로 대신한다 */

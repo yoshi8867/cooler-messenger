@@ -59,22 +59,77 @@ assert j("Bash", command="ls") == "ask", "셸은 전부 묻는다"
 assert j("PowerShell", command="Get-ChildItem") == "ask"
 assert j("WebFetch", url="https://example.com") == "ask"
 assert j("mcp__x__y") == "ask", "모르는 도구는 묻는다"
-assert j("Read", file_path=r"C:\Windows\win.ini") == "block", "시스템 폴더는 읽기도 막는다"
-assert j("Read", file_path="/c/Windows/win.ini") == "block", "git bash 꼴 경로"
-assert j("Read", file_path=os.path.join(os.environ.get("APPDATA", ""), "HoneyMessengerPC", "config.json")) == "block"
-assert j("Read", file_path=".env") == "block" and j("Read", file_path=".env.local") == "block"
+# 막는 것은 꿀메신저PC 의 열쇠(설정 폴더)와 로그인 자격증명뿐이다
+assert j("Read", file_path=r"C:\Windows\win.ini") == "allow", "시스템 폴더도 읽기는 자동"
+assert j("Edit", file_path="/c/Windows/win.ini") == "ask", "거기 쓰는 것은 폴더 밖 쓰기 — 묻는다"
+APPCFG = os.path.join(os.environ.get("APPDATA", ""), "HoneyMessengerPC", "config.json")
+assert j("Read", file_path=APPCFG) == "block"
+assert j("Read", file_path=agent._norm(APPCFG, "/").replace("\\", "/").replace("c:/", "/c/")) == "block", "git bash 꼴 경로"
+assert j("Read", file_path=".env") == "ask" and j("Edit", file_path=".env.local") == "ask", ".env 는 읽기도 묻는다"
 assert j("Read", file_path=".venv/x.py") == "allow", ".venv 는 .env 가 아니다"
 assert j("Grep", path=os.path.join(os.path.expanduser("~"), ".ssh")) == "block"
 assert j("Bash", command="type %APPDATA%\\HoneyMessengerPC\\config.json") == "block"
-assert j("Bash", command="python -m honeypc.compose") == "block", "발송 길"
-assert j("Bash", command="cat .env") == "block"
+assert j("Bash", command="cat " + agent._norm(APPCFG, "/").replace("\\", "/")) == "block", "설정 폴더 경로를 적은 명령"
+assert j("Bash", command="python -m honeypc.compose") == "ask", "이름 낱말로는 막지 않는다(폰 승인)"
+assert j("Bash", command="cd pc && build.bat && dir dist\\꿀메신저PC.exe") == "ask"
+assert j("Bash", command="cat .env") == "ask"
 assert j("Bash", command=r'python q.py "C:\Users\x\AppData\Local\CoolMessenger\Memo\a.udb"') == "ask", "쪽지 DB 를 읽는 것은 묻고 한다"
 assert j("Bash", command=r'python -c "open(\"C:\\Users\\x\\AppData\\Local\\CoolMessenger\\Memo\\a.udb\")"') == "ask", "역슬래시를 겹쳐 적어도"
 assert j("Bash", command='ls "/c/Users/x/Documents/CoolMessenger Files/Received Files/2026"') == "ask", "받은 파일 폴더도"
 assert j("Bash", command="sqlite3 'file:C:/Users/x/AppData/Local/CoolMessenger/Memo/a.udb?mode=ro'") == "ask"
-assert j("Bash", command="taskkill /im CoolMessenger.exe") == "block", "쿨메신저 프로그램은 못 건드린다"
-assert j("Bash", command=r'start "" "C:\CoolMessenger\CoolMessenger.exe"') == "block"
+assert j("Bash", command="tasklist | findstr CoolMessenger.exe") == "ask"
+assert j("Bash", command=r'dir "C:\Program Files\Git"') == "ask"
+assert j("Read", file_path=r"C:\Users\x\AppData\Local\CoolMessenger\Memo\a.udb") == "allow"
 assert j("Bash", command="cat ~/.claude/.credentials.json") == "block"
+
+# 에이전트 기록 다시 주기(ag_log): 끝의 n개를 묶음으로, before 로 거슬러 올라가며. n 이 없으면(옛 폰) 하나씩
+import asyncio, tempfile as _tf
+
+
+async def _log_test(base):
+    out = []
+
+    async def say(obj):
+        out.append(wire.open_ag(AE, wire.AG_PC, obj["box"]))
+
+    ag = agent.Agent(K, {}, say, base)
+    with open(ag.file("s1.jsonl"), "w", encoding="utf-8") as f:
+        for i in range(1, 251):
+            e = {"t": "ag_ev", "sid": "s1", "seq": i, "kind": "init" if i == 3 else "text", "text": "가" * (60_000 if i == 240 else 10)}
+            if i == 3:
+                e["cmds"] = ["compact", "clear"]
+            f.write(json.dumps(e, ensure_ascii=False) + "\n")
+        f.write("깨진 줄\n")
+
+    async def log(**req):
+        out.clear()
+        ans = await ag._do_ag_log({"sid": "s1", **req})
+        seqs = [e["seq"] for o in out if o["t"] == "ag_evs" for e in o["evs"]]
+        return ans, seqs, [o["t"] for o in out]
+
+    ans, seqs, kinds = await log(since=0, n=100)                  # 처음 열 때: 끝의 100개
+    assert seqs == list(range(151, 251)) and ans["seq"] == 250 and ans["more"] is True, ans
+    assert len(kinds) == 3 and set(kinds) == {"ag_evs"}, "큰 것(글 한 조각의 한도)이 끼면 그것만 따로 묶는다"
+    assert ans["cmds"] == ["compact", "clear"], "준 것에 init 이 없으면 명령어 목록을 따로 알려 준다"
+    ans, seqs, _ = await log(before=151, n=100)                   # 「이전 대화 더 보기」
+    assert seqs == list(range(51, 151)) and ans["more"] is True and ans["before"] == 151 and "cmds" not in ans, ans
+    ans, seqs, _ = await log(before=51, n=100)
+    assert seqs == list(range(1, 51)) and ans["more"] is False, ans
+    ans, seqs, _ = await log(before=1, n=100)
+    assert seqs == [] and ans["more"] is False, ans
+    ans, seqs, kinds = await log(since=245, n=100)                # 빠진 것만
+    assert seqs == [246, 247, 248, 249, 250] and ans["more"] is True and len(kinds) == 1, ans
+    ans, seqs, _ = await log(since=250, n=100)
+    assert seqs == [] and ans["seq"] == 250, ans
+    ans, seqs, _ = await log(since=0, n=300)                      # 다 들어가면 더 없다
+    assert len(seqs) == 250 and ans["more"] is False and "cmds" not in ans, ans
+    ans, seqs, kinds = await log(since=248)                       # 옛 폰: ag_ev 로 하나씩
+    assert kinds == ["ag_ev", "ag_ev"] and [o["seq"] for o in out] == [249, 250] and ans == {"t": "ag_log", "sid": "s1", "seq": 250}, ans
+    ans, seqs, _ = await log(sid="없는세션", since=0, n=100)
+    assert seqs == [] and ans["more"] is False, ans
+
+with _tf.TemporaryDirectory() as _d:
+    asyncio.run(_log_test(_d))
 print("모두 통과")
 
 # 조직도: 뼈대가 같으면 상태만, 사람이 바뀌면 전부

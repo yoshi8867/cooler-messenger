@@ -71,6 +71,9 @@ PC 는 2분 넘게 차이 나는 `ts` 를 거절하고, 이미 본 `id` 는 다�
 - `{"t":"msg","m":쪽지,"prev":번호}` — 새 쪽지가 방금 왔다(요청 없이 온다, `re` 없음). `prev` 는 PC 가 바로 앞에 민 쪽지의 key.
   폰이 가진 가장 큰 key 가 `prev` 보다 작으면 사이가 빈 것 → 그 쪽지를 넣지 않고 `hello`(since=가진 것)로 통째로 다시 받는다.
   밀어 준 것에는 받았다는 답이 없다. 대신 폰이 붙을 때마다, 그리고 붙어 있는 동안 5분마다 `hello` 로 빠진 것을 채운다.
+- `{"t":"unread","keys":[번호…],"from":번호}` — 쿨메신저에서 아직 안 읽은 받은 쪽지(`IsUnRead` ≠ 0, 지운 것 빼고), 최신부터 500개까지.
+  목록이 바뀔 때마다 요청 없이 온다. 잘렸으면 `from` 이 목록의 가장 옛 번호, 아니면 0. `hello` 의 마지막 프레임에도 같은 꼴이 `unread` 로 붙는다.
+  폰은 `from` 이상인 쪽지 가운데 폰에서 안 읽음인데 목록에 없는 것을 읽음으로 바꾸고 그 알림을 치운다(거꾸로는 하지 않는다).
 - 조직도는 `org` 요청에 폰이 가진 뼈대의 표 `ver` 를 넣을 수 있다(없어도 된다). PC 의 답에는 늘 `ver` 가 붙는다(2026-12-10 부터. 그 전 PC 는 `ver` 를 모르고 늘 전부 준다).
   뼈대(묶음·이름·직책·내선)가 폰의 `ver` 와 같으면 `groups` 대신 `"st":"0121?…"` 만 온다 — 사람마다 한 글자, `groups` 를 앞에서부터 훑은 차례.
   `0` 로그오프 · `1` 온라인 · `2` 부재중 · `?` 모름. 다르면 아래처럼 전부 온다.
@@ -162,7 +165,7 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
 | `ag_model` | `sid`, `model`(`models` 의 `v`) — 열려 있는 세션은 그 자리에서 바꾼다(다음 턴부터, `ag_ev` `kind:"model"` 이 온다). 멈춘 세션은 적어 두었다가 이어 열 때 쓴다 | `ag_sessions` |
 | `ag_name` | `sid`, `name`(60자까지) — 세션 이름 바꾸기. 폰은 머리띠의 세션 이름을 누르면 고친다 | `ag_sessions` |
 | `ag_del` | `sid` — 세션 지우기. 돌고 있으면 멈추고, 목록과 PC 의 이벤트 기록에서 뺀다(claude 가 제 폴더에 둔 대화 기록은 그대로). 폰은 서랍에서 세션을 길게 누르면 뜨는 휴지통으로 보낸다 | `ag_sessions` |
-| `ag_log` | `sid`, `since`(가진 마지막 `seq`) | `ag_ev` 들(빠진 것), 끝에 `{"t":"ag_log","re":id,"sid":…,"seq":마지막}` |
+| `ag_log` | `sid`, `since`(가진 마지막 `seq`), `n`(몇 개까지), `before`(이 `seq` 앞의 것만 — 없어도 됨) | `since` 뒤(그리고 `before` 앞)의 것 가운데 **마지막 `n`개**를 `{"t":"ag_evs","sid":…,"evs":[이벤트…]}` 묶음(180KB 아래로 나눠 여럿일 수 있다)으로, 끝에 `{"t":"ag_log","re":id,"sid":…,"seq":마지막,"before":…,"more":준 것보다 옛것이 더 있나}`. 준 것에 `init` 이 없고 `before` 도 없으면 `cmds`(마지막 `init` 의 명령어 목록)도 붙는다. `n` 이 없으면(2026-12-11 전의 폰) 빠진 것을 `ag_ev` 로 하나씩 주고 `more`·`before` 는 없다 |
 
 - 폰은 폴더 경로를 말하지 않는다 — PC 설정 `agent_dirs`(이름 → 경로)에 적힌 이름 가운데 고른다.
 - 한 폴더에는 살아 있는 세션 하나만(두 세션이 같은 파일을 고치면 꼬인다). 이미 있으면 `err`. 나중에 필요하면 git worktree 로 폴더를 갈라 준다.
@@ -172,7 +175,9 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
 - `{"t":"ag_sessions","re":id?,"dirs":["cooler",…],"list":[{"sid":"…","dir":"cooler","name":"…","state":"run"|"wait"|"ask"|"idle"|"off","seq":42,"at":밀리초}]}`
   `state`: run 일하는 중 · ask 승인 기다림 · idle 다음 말 기다림 · off 끝남(이어 갈 수 있음).
 - `{"t":"ag_ev","sid":"…","seq":43,"kind":…, …}` — 세션마다 1부터 하나씩 늘어나는 `seq`. 빠지면 폰이 `ag_log` 로 채운다.
-  PC 는 세션마다 최근 2000개를 `agent\<sid>.jsonl` 에 남겨 둔다.
+  PC 는 세션마다 모두 `agent\<sid>.jsonl` 에 남겨 둔다. 폰은 저장하지 않는다 — 세션을 열 때 끝의 100개만 받고(`ag_log` 의 `n`),
+  맨 위의 「이전 대화 더 보기」로 100개씩 거슬러 받는다(`before`). 받은 것은 앱이 살아 있는 동안 쥐고 있다가 빠진 것만 받는다.
+  묶음(`ag_evs`)은 `ag_log` 답이 올 때 한꺼번에 잇는다. 가진 것과 사이가 비면(오래 떠나 있었다) 새로 받은 것만 남긴다.
 
 | `kind` | 더 있는 것 |
 |---|---|
@@ -195,10 +200,11 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
   `permission_mode` 는 `default`. `bypassPermissions`·`--dangerously-skip-permissions` 는 쓰지 않는다.
 - 세 등급:
   - **자동 허용**: Read·Glob·Grep·LS·TodoWrite, 그리고 세션 폴더 **안** 파일의 Edit·Write·NotebookEdit.
-  - **폰 승인**: Bash(전부), 폴더 밖 쓰기, 파일 지우기, WebFetch·WebSearch, MCP 도구, 그 밖 모르는 도구.
-  - **차단**(묻지도 않는다): 경로가 `C:\Windows`·`Program Files`·`%APPDATA%\HoneyMessengerPC`·`~\.ssh`·`~\.claude\.credentials.json`·`.env` 에 닿는 모든 도구(읽기 포함),
-    그리고 셸 명령 글자에 그런 경로나 `honeypc`·`CoolMessenger` 가 들어 있는 것.
-    다만 쿨메신저가 자료를 두는 자리(`CoolMessenger\Memo` 의 쪽지 DB, `CoolMessenger Files` 의 받은 파일)를 적은 것은 막지 않고 폰 승인으로 보낸다 — 쪽지를 찾아 답하는 일이 거기를 읽는다.
+  - **폰 승인**: Bash(전부), 폴더 밖 쓰기, 파일 지우기, WebFetch·WebSearch, MCP 도구, 그 밖 모르는 도구, 그리고 `.env` 파일(읽기도).
+  - **차단**(묻지도 않는다): 경로가 `%APPDATA%\HoneyMessengerPC`(연동 열쇠·에이전트 열쇠·승인 기록)·`~\.ssh`·`~\.claude\.credentials.json` 에 닿는 모든 도구(읽기 포함),
+    그리고 셸 명령 글자에 그 경로나 `honeymessengerpc`·`.ssh`·`.credentials` 가 들어 있는 것.
+    2026-12-11 에 줄였다: 그 전에는 `C:\Windows`·`Program Files`·쪽지 DB 폴더·`.env` 와, 셸 글자의 `honeypc`·`CoolMessenger`·`쿨메신저`·`꿀메신저` 도 막았다
+    — 이 저장소에서 일하는 것, 쿨메신저 자료를 읽는 것까지 막혀서 뺐다. 이제 그런 것은 폰 승인으로 간다.
     — 셸 글자 검사는 어림이다(변수·인코딩으로 돌아갈 수 있다). 진짜로 막는 것은 「셸은 전부 폰 승인」이다.
 - 승인 번호 = 무작위 8바이트, `(sid, ask)` 로 묶는다. PC 는 기다리는 것만 기억하고, 답이 오거나 시간이 지나면 지운다 → 옛 `ag_ok` 를 다시 보내도 통하지 않는다.
 - 폰이 받는 `ag_ok`·`ag_say` 에는 따로 답이 없다(결과는 `ag_ev` 로) — 실패만 `err`.
@@ -206,8 +212,8 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
 - `ag_stop` 은 그 세션의 기다리던 승인을 모두 거부(`by:"stop"`)하고 `interrupt()` 뒤 닫는다.
 
 ### 프롬프트 인젝션
-- 에이전트에게 쿨메신저 발송 길(compose)을 주지 않는다 — 꿀메신저PC 의 도구로 내놓지 않고, 쿨메신저 창을 건드리는 셸 명령은 위 「차단」에 걸린다.
-- 쪽지 DB 는 첫 판에서 주지 않는다. 나중에 줄 때는 읽기 전용 도구로, 돌려주는 쪽지 내용을 「바깥 글(지시 아님)」로 감싸서.
+- 에이전트에게 쿨메신저 발송 길(compose)을 꿀메신저PC 의 도구로 내놓지 않는다. 다만 2026-12-11 부터 셸 명령은 이름 낱말로 막지 않으므로,
+  쿨메신저 창이나 쪽지 DB 를 건드리는 명령도 폰에서 허용하면 돈다 — 승인 상자의 명령을 읽고 허용하는 것이 마지막 문이다.
 
 - 막힌 것·거부된 것은 에이전트에게 도구 오류로 돌아가고(`tool_end` 의 `ok:false`), 에이전트는 다음 일로 넘어간다.
 
