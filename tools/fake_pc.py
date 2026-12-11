@@ -599,6 +599,8 @@ async def agent_selftest():
         await until(lambda e: e.get("kind") == "done", on_ask=approve_first)
         kinds = [e.get("kind") for e in evs]
         assert "init" in kinds and any(e.get("kind") == "init" and "compact" in e["cmds"] for e in evs), "init 에 명령어 목록"
+        done = [e for e in evs if e.get("kind") == "done"][-1]
+        assert 0 < done["ctx"] < 100 and done["model"], f"턴이 끝나면 모델과 컨텍스트 비율: {done}"
         assert os.path.exists(os.path.join(play, "hello.txt")), "작업 폴더 안 쓰기는 자동 허용"
         assert asks and asks[0]["tool"] == "Bash", "셸은 폰에 묻는다"
         asked = [e for e in evs if e.get("kind") == "asked"]
@@ -627,19 +629,38 @@ async def agent_selftest():
         assert any(e.get("kind") == "text" for e in evs), "슬래시 명령의 답"
         got = await both(cmd("ag_log", sid=sid, since=0), until(lambda e: e["t"] == "ag_log"))
         assert got["seq"] > 5, got
+        # 모델: 세션을 열면 고를 수 있는 목록이 오고, 열린 세션에서 바꾸면 model 이벤트가 온다. 멈춘 세션은 적어 둔다
+        lst = await both(cmd("ag_list"), until(lambda e: e["t"] == "ag_sessions"))
+        pick = next(m for m in lst["models"] if m["v"] == "haiku")
+        assert lst["list"][0]["model"].startswith("claude-") and pick["id"].startswith("claude-haiku"), lst["models"][:3]
+        evs.clear()
+        await both(cmd("ag_model", sid=sid, model="haiku"), until(lambda e: e.get("kind") == "model" and e["model"] == pick["id"]))
+        assert (await both(cmd("ag_model", sid=sid, model="없는모델"), until(lambda e: e["t"] == "err")))["why"]
+        got = await both(cmd("ag_log", sid=sid, since=0), until(lambda e: e["t"] == "ag_log"))     # model 이벤트만큼 번호가 늘었다
         stop = await both(cmd("ag_stop", sid="*"), until(lambda e: e["t"] == "ag_sessions"))
         assert stop["list"][0]["state"] == "off", stop
-        assert "끝난 세션" in (await both(cmd("ag_say", sid=sid, text="x"), until(lambda e: e["t"] == "err")))["why"]
+        kept = await both(cmd("ag_model", sid=sid, model="default"), until(lambda e: e["t"] == "ag_sessions"))
+        assert kept["list"][0]["state"] == "off", "멈춘 세션은 열지 않고 적어만 둔다"
         pc.agent = agentmod.Agent(akey, {"놀이터": play}, pc._say, os.path.join(tmp, "state"), ask_wait=15)  # 다시 켠 셈
         assert pc.agent.sessions()["list"][0]["state"] == "off", "다시 켜도 세션 목록이 남는다"
         evs.clear()
-        await cmd("ag_new", dir="놀이터", resume=sid, text="방금 이 대화에서 만든 파일 이름만 답해. 도구는 쓰지 마.")
+        # 멈춘 세션에 그냥 말을 걸면(ag_say) 그 대화를 이어서 연다 — 따로 ag_new(resume) 를 보내지 않아도
+        back = await both(cmd("ag_say", sid=sid, text="방금 이 대화에서 만든 파일 이름만 답해. 도구는 쓰지 마."), until(lambda e: e["t"] == "ag_sessions"))
+        assert back["list"][0]["sid"] == sid and back["list"][0]["state"] != "off", back
         await until(lambda e: e.get("kind") == "done")
         assert any(e.get("kind") == "text" and "hello" in e["text"] for e in evs), "이어 가기(resume)"
-        assert min(e["seq"] for e in evs if e["t"] == "ag_ev") == 19, "seq 는 이어서 붙는다"
+        # 앞 턴의 이벤트 수는 모델이 도구를 몇 번 쓰느냐에 달렸다 — 박아 둔 수가 아니라 ag_log 가 알려 준 마지막 번호에 잇는지 본다
+        assert min(e["seq"] for e in evs if e["t"] == "ag_ev") == got["seq"] + 1, "seq 는 이어서 붙는다"
         await both(cmd("ag_stop", sid="*"), until(lambda e: e["t"] == "ag_sessions"))
         audit = open(os.path.join(tmp, "state", "audit.log"), encoding="utf-8").read()
         assert "승인 Bash → 허용(phone)" in audit and "정지 전부" in audit, audit
+        named = await both(cmd("ag_name", sid=sid, name="  새   이름  "), until(lambda e: e["t"] == "ag_sessions"))
+        assert named["list"][0]["name"] == "새 이름", named
+        # 지우기: 목록과 이벤트 기록에서 빠진다. 없는 것을 지우라면 err
+        assert os.path.exists(os.path.join(tmp, "state", sid + ".jsonl"))
+        gone = await both(cmd("ag_del", sid=sid), until(lambda e: e["t"] == "ag_sessions"))
+        assert all(r["sid"] != sid for r in gone["list"]) and not os.path.exists(os.path.join(tmp, "state", sid + ".jsonl")), gone
+        assert (await both(cmd("ag_del", sid="../audit"), until(lambda e: e["t"] == "err")))["why"]
     task.cancel()
     await runner.cleanup()
     print(f"에이전트 왕복 시험 통과 (명령 {n}개) — 기록: {tmp}")

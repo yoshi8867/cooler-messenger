@@ -17,7 +17,7 @@ import pystray
 from PIL import Image, ImageDraw, ImageTk
 from pystray import Menu, MenuItem
 
-from . import agent, autostart, bridge, config
+from . import agent, autostart, bridge, config, timetable
 
 APP = config.APP_NAME
 SLOGAN = "쿨메신저를 폰 앱 「꿀메신저」와 잇습니다."
@@ -174,6 +174,35 @@ class App:
                 db_var.set(os.path.normpath(p))
         tk.Button(row2, text="찾아보기…", command=browse).pack(side="left", padx=(6, 0))
 
+        # 컴시간알리미가 시간표 파일(.Gwa)을 받아 두는 폴더. 자동으로 찾은 자리를 보여 주고, 못 찾았거나 다른 데 깔렸으면 고르게 한다
+        tk.Label(w, text="컴시간알리미 시간표 폴더 (보통 자동으로 찾습니다)").pack(anchor="w", padx=14, pady=(10, 0))
+        row3 = tk.Frame(w)
+        row3.pack(fill="x", **pad)
+        tt_auto = os.path.dirname(timetable.find_file(""))
+        tt_var = tk.StringVar(value=self.cfg.get("tt_dir") or tt_auto)
+        tk.Entry(row3, textvariable=tt_var, width=50).pack(side="left", fill="x", expand=True)
+
+        def browse_tt():
+            p = filedialog.askopenfilename(parent=w, title="컴시간알리미 시간표 파일 고르기 (설치 폴더의 dat 안)",
+                                           initialdir=tt_var.get().strip() or None,
+                                           filetypes=[("컴시간알리미 시간표", "*.Gwa"), ("모든 파일", "*.*")])
+            if p:
+                tt_var.set(os.path.dirname(os.path.normpath(p)))
+        tk.Button(row3, text="찾아보기…", command=browse_tt).pack(side="left", padx=(6, 0))
+        tt_state = tk.Label(w, text="", fg="#555")
+        tt_state.pack(anchor="w", padx=14)
+
+        def tt_show(*_):
+            d = tt_var.get().strip()
+            f = timetable.newest([d]) if d else ""
+            if f:
+                tt_state.config(fg="#555", text=f"읽는 파일: {os.path.basename(f)} (그 폴더에서 가장 최근 것, "
+                                                f"{datetime.fromtimestamp(os.path.getmtime(f)).strftime('%Y/%m/%d %H:%M')} 받음)")
+            else:
+                tt_state.config(fg="#b00020", text="시간표 파일(.Gwa)이 없습니다 — 「찾아보기…」로 알리미 설치 폴더의 dat 안 파일을 골라 주세요.")
+        tt_var.trace_add("write", tt_show)
+        tt_show()
+
         auto_var = tk.BooleanVar(value=autostart.is_on())
         if autostart.available():
             tk.Checkbutton(w, text=f"윈도우를 켤 때 {APP}도 함께 실행", variable=auto_var).pack(
@@ -194,8 +223,14 @@ class App:
             if path and not os.path.exists(path):
                 messagebox.showerror(APP, "고른 DB 파일이 없습니다.", parent=w)
                 return
+            tt_dir = tt_var.get().strip()
+            if tt_dir and not timetable.newest([tt_dir]):
+                messagebox.showerror(APP, "그 폴더에 컴시간알리미 시간표 파일(.Gwa)이 없습니다.", parent=w)
+                return
             self.cfg["cooler_url"] = relay
             self.cfg["db_path"] = path
+            # 자동으로 찾은 자리 그대로면 적어 두지 않는다 — 알리미를 다른 데 다시 깔아도 계속 자동으로 찾게
+            self.cfg["tt_dir"] = "" if os.path.normcase(tt_dir) == os.path.normcase(tt_auto) else tt_dir
             config.save_config(self.cfg)
             if autostart.available():
                 autostart.set_on(auto_var.get())

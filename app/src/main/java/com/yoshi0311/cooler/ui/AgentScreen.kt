@@ -6,7 +6,10 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,10 +27,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -40,6 +47,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,15 +57,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yoshi0311.cooler.R
 import com.yoshi0311.cooler.data.net.AgEv
+import com.yoshi0311.cooler.data.net.AgModel
 import com.yoshi0311.cooler.data.net.AgSession
 import com.yoshi0311.cooler.data.net.ConnState
 import kotlinx.coroutines.delay
@@ -76,14 +94,20 @@ fun unlockAgent(ctx: Context, onOk: () -> Unit, onFail: (String) -> Unit) {
     })
 }
 
-private val TermBg = Color(0xFF1E1E1E)
-private val TermText = Color(0xFFDDDDDD)
+// 명령창 모양의 색 — 윈도우 명령창(검은 바탕, 밝은 회색 글씨)에 터미널 Claude Code 의 주황·연보라
+private val TermBg = Color(0xFF0C0C0C)
+private val TermText = Color(0xFFD4D4D4)
 private val TermDim = Color(0xFF8A8A8A)
-private val TermGreen = Color(0xFF7FC97F)
-private val TermRed = Color(0xFFE57373)
-private val TermYellow = Color(0xFFF2C94C)
+private val TermLine = Color(0xFF4A4A4A)
+private val TermBar = Color(0xFF1F1F1F)      // 명령창의 제목 줄
+private val TermGreen = Color(0xFF4EBA65)
+private val TermRed = Color(0xFFFF6B80)
+private val TermOrange = Color(0xFFD97757)
+private val TermAsk = Color(0xFFB1B9F9)
+private val Mono = FontFamily.Monospace
 private val Danger = Color(0xFFC62828)
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AgentScreen(vm: AppViewModel, conn: ConnState) {
     val ag = vm.agent
@@ -99,7 +123,18 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { ag.notices.collect { vm.notify(it) } }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { ag.checkIdle() }     // 탭을 열 때·앱으로 돌아올 때
+    // 잠겨 있으면 「잠금 풀기」를 누르지 않아도 지문 창을 바로 띄운다 — 탭을 열 때·앱으로 돌아올 때·쓰다가 잠겼을 때 한 번씩.
+    // 취소하면 다시 띄우지 않는다(화면의 「잠금 풀기」로 푼다). 탭이나 앱을 나갔다 오면 다시 띄운다
+    var prompted by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { prompted = false }
+    val autoUnlock = {
+        if (paired && locked && !prompted && Build.VERSION.SDK_INT >= 28) {
+            prompted = true
+            unlockAgent(ctx, { ag.unlocked() }, { vm.notify(it) })
+        }
+    }
+    LaunchedEffect(paired, locked) { if (!locked) prompted = false else autoUnlock() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { ag.checkIdle(); autoUnlock() }     // 탭을 열 때·앱으로 돌아올 때
 
     // 잠금이 걸린 채로 누른 것: 인증하고 나서 한다
     fun guarded(action: () -> Unit) {
@@ -107,49 +142,87 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
     }
 
     val sess = sessions.firstOrNull { it.sid == current }
+    var renaming by remember { mutableStateOf<String?>(null) }      // 세션 이름을 고치는 중이면 그 글
+    renaming?.let { text ->
+        val done = { renaming = null }
+        AlertDialog(
+            onDismissRequest = done,
+            title = { Text("세션 이름") },
+            text = { OutlinedTextField(text, { renaming = it.take(60) }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+            confirmButton = {
+                TextButton(enabled = text.isNotBlank() && sess != null, onClick = { val name = text.trim(); done(); sess?.let { s -> guarded { ag.rename(s.sid, name) } } }) { Text("저장") }
+            },
+            dismissButton = { TextButton(onClick = done) { Text("취소") } },
+        )
+    }
     ModalNavigationDrawer(
         drawerState = drawer, gesturesEnabled = paired && !locked,
         drawerContent = {
             ModalDrawerSheet(Modifier.widthIn(max = 320.dp)) {
                 Column(Modifier.statusBarsPadding().padding(12.dp)) {
-                    Text("새 세션", fontWeight = FontWeight.Bold)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        dirs.forEach { d ->
-                            OutlinedButton(onClick = { ag.open(null); newDir = d; scope.launch { drawer.close() } }) { Text(d) }
-                        }
-                    }
-                    if (dirs.isEmpty()) Text("PC 설정(agent_dirs)에 작업 폴더가 없습니다", color = MaterialTheme.colorScheme.outline, fontSize = 13.sp)
-                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                    Text("세션", fontWeight = FontWeight.Bold)
-                    LazyColumn(Modifier.weight(1f)) {
-                        items(sessions, key = { it.sid }) { s ->
-                            Column(
-                                Modifier.fillMaxWidth().clickable { ag.open(s.sid); scope.launch { drawer.close() } }
-                                    .background(if (s.sid == current) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-                                    .padding(vertical = 8.dp, horizontal = 6.dp),
-                            ) {
-                                Text(s.name.ifEmpty { "(이름 없음)" }, maxLines = 1, fontWeight = FontWeight.SemiBold)
-                                Text("${s.dir} · ${stateLabel(s.state)} · ${ago(s.at)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
+                    // PC 에 등록된 작업 폴더가 하나뿐이면 고를 것이 없다 → 「＋ 새 세션」 하나. 여럿이면 폴더 이름으로 고른다
+                    if (dirs.size == 1) OutlinedButton(onClick = { ag.open(null); newDir = dirs[0]; scope.launch { drawer.close() } }) { Text("＋ 새 세션") }
+                    else {
+                        Text("새 세션", fontWeight = FontWeight.Bold)
+                        if (dirs.isNotEmpty()) Text("에이전트가 일할 PC 폴더를 고릅니다", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            dirs.forEach { d ->
+                                OutlinedButton(onClick = { ag.open(null); newDir = d; scope.launch { drawer.close() } }) { Text(d) }
                             }
                         }
                     }
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    TextButton(onClick = { ag.unpair(); scope.launch { drawer.close() } }) { Text("에이전트 연동 해제", color = Danger) }
+                    if (dirs.isEmpty()) Text("PC 설정(agent_dirs)에 작업 폴더가 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                    Text("세션", fontWeight = FontWeight.Bold)
+                    // 길게 누른 줄에만 휴지통이 뜬다. 휴지통을 누르면 지우고, 다른 데를 누르거나 서랍을 닫으면 사라진다
+                    var held by remember { mutableStateOf<String?>(null) }
+                    LaunchedEffect(drawer.isClosed) { if (drawer.isClosed) held = null }
+                    LazyColumn(Modifier.weight(1f)) {
+                        items(sessions, key = { it.sid }) { s ->
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .combinedClickable(
+                                        onClick = { if (held != null) held = null else { ag.open(s.sid); scope.launch { drawer.close() } } },
+                                        onLongClick = { held = s.sid },
+                                    )
+                                    .background(if (s.sid == current || s.sid == held) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+                                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(s.name.ifEmpty { "(이름 없음)" }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                                    Text("${s.dir} · ${stateLabel(s.state)} · ${ago(s.at)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (s.sid == held) Ic(
+                                    R.drawable.ic_delete, Danger, desc = "세션 지우기", size = 22.dp,
+                                    modifier = Modifier.clickable { held = null; guarded { ag.delete(s.sid) } }.padding(8.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         },
     ) {
         Column(Modifier.fillMaxSize()) {
-            HeaderBar {
+            // 명령창 모양일 때는 머리띠도 명령창의 제목 줄처럼 어둡게
+            val dark = term && paired && !locked
+            HeaderBar(if (dark) TermBar else HeaderBlue) {
                 if (paired && !locked) Text("☰", color = Color.White, fontSize = 22.sp, modifier = Modifier.clickable { scope.launch { drawer.open() } }.padding(end = 12.dp))
-                HeaderTitle(sess?.name?.ifEmpty { null } ?: "에이전트", Modifier.weight(1f))
+                Text(
+                    sess?.name?.ifEmpty { null } ?: if (dark) "claude" else "에이전트", color = if (dark) TermText else Color.White,
+                    fontSize = if (dark) 15.sp else 18.sp, fontWeight = FontWeight.Bold, fontFamily = if (dark) Mono else null,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    // 세션 이름을 누르면 고친다(처음에는 첫 말의 앞머리가 이름이다)
+                    modifier = Modifier.weight(1f).clickable(enabled = sess != null && paired && !locked) { renaming = sess?.name.orEmpty() },
+                )
                 if (paired && !locked) {
                     Text(if (term) "채팅" else "명령창", color = Color.White, fontSize = 13.sp,
                         modifier = Modifier.clickable { term = !term }.padding(horizontal = 8.dp, vertical = 4.dp))
-                    // 긴급 정지: 누르면 곧바로 모든 세션을 끝낸다
-                    Text("정지", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.background(Danger, RoundedCornerShape(4.dp)).clickable { guarded { ag.stopAll() } }.padding(horizontal = 10.dp, vertical = 4.dp))
-                    Spacer(Modifier.size(8.dp))
+                    // 긴급 정지: 누르면 곧바로 모든 세션을 끝낸다. 글자 크기·안쪽 여백은 옆의 연결 표시(StatePill)와 같게 — 높이가 맞는다
+                    Text("정지", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        modifier = Modifier.background(Danger, RoundedCornerShape(4.dp)).clickable { guarded { ag.stopAll() } }.padding(horizontal = 6.dp, vertical = 2.dp))
+                    Spacer(Modifier.size(6.dp))
                 }
                 StatePill(conn)
             }
@@ -161,7 +234,7 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
                 )
                 locked -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("잠겨 있습니다", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text("지문(생체인증)으로 풉니다. 30분 동안 쓰지 않으면 다시 잠깁니다.", color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 12.dp))
+                    Text("지문(생체인증)으로 풉니다. 30분 동안 쓰지 않으면 다시 잠깁니다.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
                     Button(onClick = { unlockAgent(ctx, { ag.unlocked() }, { vm.notify(it) }) }) { Text("잠금 풀기") }
                 }
                 else -> Body(vm, sess, events[current].orEmpty(), cmds[current].orEmpty(), dirs, term, ::guarded)
@@ -172,91 +245,252 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
 
 /** 새 세션을 열 폴더(서랍에서 고른 것). 화면을 돌려도 남게 밖에 둔다 */
 private var newDir by mutableStateOf<String?>(null)
+private var newModel by mutableStateOf("")              // 새 세션에 쓸 모델([AgModel.value]). "" = claude 의 기본
 
 @Composable
 private fun Body(vm: AppViewModel, sess: AgSession?, evs: List<AgEv>, cmds: List<String>, dirs: List<String>, term: Boolean, guarded: (() -> Unit) -> Unit) {
     val ag = vm.agent
-    var input by rememberSaveable { mutableStateOf("") }
+    // 글과 깜박이 자리를 함께 쥔다 — 자동완성으로 글을 갈아 끼울 때 깜박이를 글 끝으로 보내려고
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    val input = field.text
+    val setInput = { t: String -> field = TextFieldValue(t, TextRange(t.length)) }
     val list = rememberLazyListState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
-    LaunchedEffect(evs.size) { if (evs.isNotEmpty()) list.animateScrollToItem(evs.size - 1) }
-    val answered = remember(evs) { evs.filter { it.kind == "asked" }.map { it.ask }.toSet() }
-    val dir = if (sess == null) (newDir ?: dirs.firstOrNull()) else null
+    val asked = remember(evs) { evs.filter { it.kind == "asked" }.associateBy { it.ask } }         // 승인 번호 → 답
+    val ends = remember(evs) { evs.filter { it.kind == "tool_end" }.associateBy { it.tid } }       // 도구 번호 → 결과
+    val dir = if (sess == null) (newDir?.takeIf { it in dirs } ?: dirs.firstOrNull()) else null     // 고른 폴더가 PC 설정에서 빠졌으면 첫 폴더
+    val busy = sess?.state == "run"
+    // 명령창 모양은 맨 위에 환영 상자, 일하는 동안 맨 아래에 도는 표시가 한 줄씩 더 있다
+    val rows = evs.size + (if (term) 1 else 0) + (if (term && busy) 1 else 0)
+    LaunchedEffect(rows) { if (evs.isNotEmpty()) list.animateScrollToItem(rows - 1) }
+    val can = input.isNotBlank() && (sess != null || dir != null)
+    // 입력 줄 아래 작은 글씨: 폴더 · 상태 · 모델(누르면 바꾼다) · 컨텍스트 창을 쓴 비율(PC 가 턴이 끝날 때마다 알려 준다 — 첫 턴이 끝나기 전에는 없다)
+    val models by ag.models.collectAsStateWithLifecycle()
+    val ctx = remember(evs) { evs.lastOrNull { it.ctx >= 0 }?.ctx ?: -1 }
+    // 지금 모델: 세션이 있으면 PC 가 알려 준 진짜 이름, 새 세션이면 고른 것(없으면 기본)
+    val modelId = if (sess != null) sess.model.ifEmpty { evs.lastOrNull { it.model.isNotEmpty() }?.model.orEmpty() }
+    else models.firstOrNull { it.value == newModel }?.let { it.id.ifEmpty { it.value } }.orEmpty()
+    val status: @Composable () -> Unit = {
+        StatusLine(
+            head = listOfNotNull(sess?.dir ?: dir, sess?.let { stateLabel(it.state) } ?: "새 세션").joinToString(" · "),
+            model = modelLabel(modelId).ifEmpty { "기본 모델" }, tail = if (ctx >= 0) "컨텍스트 $ctx%" else "", term = term, models = models,
+            isCurrent = { m -> if (sess == null) m.value == newModel else m.value != "default" && m.id == modelId },
+            onPick = { m -> if (sess == null) newModel = m.value else guarded { ag.setModel(sess.sid, m.value) } },
+        )
+    }
+    val send = {
+        val text = input.trim()
+        guarded {
+            // 멈춘 세션(정지를 눌렀거나 PC 를 다시 켰다)도 말을 보내면 그 대화를 이어서 연다 — 따로 누르는 것이 없다
+            if (sess == null) ag.newSession(dir!!, text, newModel) else if (sess.state == "off") ag.resume(sess, text) else ag.say(sess.sid, text)
+            setInput("")
+        }
+    }
 
     Column(Modifier.fillMaxSize().background(if (term) TermBg else MaterialTheme.colorScheme.background)) {
         if (sess == null) {
-            Notice(
+            if (term) Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp)) {
+                TermWelcome(dir)
+                Text(
+                    if (dirs.isEmpty()) "PC에서 세션 목록을 받는 중입니다…" else "첫 말을 보내면 이 폴더에서 새 세션이 열립니다.\n폴더·지난 세션은 왼쪽 위 ☰ 에서 고릅니다.",
+                    color = TermDim, fontFamily = Mono, fontSize = 12.sp, lineHeight = 18.sp,
+                )
+            } else Notice(
                 if (dirs.isEmpty()) "PC에서 세션 목록을 받는 중입니다…"
                 else "새 세션 — 작업 폴더: ${dir}\n(왼쪽 위 ☰ 에서 폴더나 지난 세션을 고릅니다)",
-                Modifier.weight(1f), color = if (term) TermDim else MaterialTheme.colorScheme.outline,
+                Modifier.weight(1f),
             )
         } else {
             SelectionContainer(Modifier.weight(1f)) {
                 LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(if (term) 2.dp else 8.dp)) {
+                    if (term) item(key = "welcome") { TermWelcome(sess.dir) }
                     items(evs, key = { it.seq }) { e ->
-                        if (e.kind == "ask") AskCard(e, pending = e.ask !in answered && e.until > now, now = now, term = term) { allow -> guarded { ag.answer(sess.sid, e.ask, allow) } }
-                        else if (term) TermLine(e) else ChatLine(e)
+                        if (e.kind == "ask") AskCard(e, asked[e.ask], now = now, term = term) { allow -> guarded { ag.answer(sess.sid, e.ask, allow) } }
+                        else if (term) TermRow(e, ends[e.tid]) else ChatLine(e)
                     }
+                    if (term && busy) item(key = "busy") { TermBusy() }
                 }
             }
         }
-        if (sess?.state == "off") {
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("끝난 세션입니다", Modifier.weight(1f), color = if (term) TermDim else MaterialTheme.colorScheme.outline)
-                Button(onClick = { guarded { ag.resume(sess, input.trim()); input = "" } }) { Text("이어 가기") }
-            }
-        }
-        // 슬래시 명령어 고르기
-        if (input.startsWith("/") && !input.contains(' ')) {
-            val hits = cmds.filter { it.startsWith(input.drop(1)) }.take(12)
-            if (hits.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                hits.forEach { c -> OutlinedButton(onClick = { input = "/$c " }) { Text("/$c", fontSize = 12.sp) } }
-            }
-        }
-        Row(Modifier.fillMaxWidth().keyboardPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                input, { input = it }, Modifier.weight(1f), maxLines = 6,
-                placeholder = { Text(if (sess == null) "무엇을 할까요? (첫 말로 세션을 엽니다)" else "말하기 — / 로 명령어") },
-            )
-            Spacer(Modifier.size(6.dp))
-            val can = input.isNotBlank() && (sess == null && dir != null || sess != null && sess.state != "off")
-            Button(onClick = {
-                val text = input.trim()
-                guarded {
-                    if (sess == null) ag.newSession(dir!!, text) else ag.say(sess.sid, text)
-                    input = ""
+        // 슬래시 명령어 자동완성: 「/」 뒤에 친 글자로 시작하는 명령어들(다 친 것은 뺀다). 없으면 아무것도 보이지 않는다
+        val typed = input.drop(1)
+        val hits = if (input.startsWith("/") && !input.contains(' ')) cmds.filter { it.startsWith(typed) && it != typed }.take(if (term) 6 else 12) else emptyList()
+        if (hits.isNotEmpty()) {
+            // 명령창 모양: 터미널처럼 한 줄에 하나씩, 맨 위 것(「tab」으로 채워지는 것)만 밝게
+            if (term) Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+                hits.forEachIndexed { i, c ->
+                    Text("/$c", color = if (i == 0) TermAsk else TermDim, fontFamily = Mono, fontSize = 13.sp, fontWeight = if (i == 0) FontWeight.Bold else null,
+                        modifier = Modifier.fillMaxWidth().clickable { setInput("/$c ") }.padding(vertical = 5.dp))
                 }
-            }, enabled = can) { Text("보내기") }
+            } else Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                hits.forEach { c -> OutlinedButton(onClick = { setInput("/$c ") }) { Text("/$c", fontSize = 12.sp) } }
+            }
+        }
+        if (term) TermInput(
+            field, { field = it }, ghost = hits.firstOrNull()?.drop(typed.length).orEmpty(), onComplete = { hits.firstOrNull()?.let { setInput("/$it ") } },
+            can = can, status = status, onSend = send,
+        )
+        else Column(Modifier.fillMaxWidth().keyboardPadding()) {
+            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(field, { field = it }, Modifier.weight(1f), maxLines = 6)
+                Spacer(Modifier.size(6.dp))
+                Button(onClick = send, enabled = can) { Text("보내기") }
+            }
+            Box(Modifier.padding(horizontal = 12.dp)) { status() }
         }
     }
 }
 
+/** 입력 줄 아래 작은 글씨 한 줄: 「폴더 · 상태 · 모델 ▾ · 컨텍스트 N%」. 모델을 누르면 고를 수 있는 모델이 펼쳐진다(목록은 PC 의 claude 가 알려 준 것) */
 @Composable
-private fun Notice(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.outline) {
+private fun StatusLine(head: String, model: String, tail: String, term: Boolean, models: List<AgModel>, isCurrent: (AgModel) -> Boolean, onPick: (AgModel) -> Unit) {
+    val dim = if (term) TermDim else MaterialTheme.colorScheme.onSurfaceVariant
+    val font = if (term) Mono else null
+    var open by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("$head · ", color = dim, fontFamily = font, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Box {
+            Text("$model ▾", color = if (term) TermAsk else MaterialTheme.colorScheme.primary, fontFamily = font, fontSize = 11.sp, maxLines = 1,
+                modifier = Modifier.clickable { open = true }.padding(vertical = 6.dp))
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                if (models.isEmpty()) DropdownMenuItem(text = { Text("세션을 한 번 열면 고를 수 있습니다") }, onClick = { open = false }, enabled = false)
+                val item: @Composable (AgModel) -> Unit = { m ->
+                    DropdownMenuItem(text = { Text((if (isCurrent(m)) "✓ " else "") + m.name) }, onClick = { open = false; onPick(m) })
+                }
+                models.filter { !it.more }.forEach { item(it) }
+                if (models.any { it.more } && models.any { !it.more }) HorizontalDivider()
+                models.filter { it.more }.forEach { item(it) }
+            }
+        }
+        if (tail.isNotEmpty()) Text(" · $tail", color = dim, fontFamily = font, fontSize = 11.sp, maxLines = 1)
+    }
+}
+
+/** 모델 이름을 짧게: `claude-fable-5-2` → `Fable 5.2`, `claude-haiku-4-5-20251001` → `Haiku 4.5`. 꼴이 다르면 그대로 */
+internal fun modelLabel(id: String): String {
+    val parts = id.substringBefore('[').removePrefix("claude-").split('-').filter { it.isNotEmpty() }
+    val name = parts.takeWhile { it.toIntOrNull() == null }.joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
+    if (name.isEmpty()) return id
+    val ver = parts.dropWhile { it.toIntOrNull() == null }.takeWhile { it.length <= 2 && it.toIntOrNull() != null }.joinToString(".")
+    return if (ver.isEmpty()) name else "$name $ver"
+}
+
+/**
+ * 명령창 모양의 입력 줄: 테두리 상자 안에 「>」(왼쪽 위 — 첫 줄 옆)와 글, 보내기(⏎)는 오른쪽 아래(글이 여러 줄이어도 끝 줄 옆). 아래에 폴더 · 상태 한 줄.
+ * 빈 칸에는 아무 안내도 적지 않는다. 자동완성(ghost = 맨 위 명령어의 남은 글자)이 있을 때만 그것이 친 글 뒤에 흐리게 이어 보이고 「tab」 단추가 나온다
+ */
+@Composable
+private fun TermInput(field: TextFieldValue, onField: (TextFieldValue) -> Unit, ghost: String, onComplete: () -> Unit, can: Boolean, status: @Composable () -> Unit, onSend: () -> Unit) {
+    val style = TextStyle(color = TermText, fontFamily = Mono, fontSize = 15.sp, lineHeight = 21.sp)
+    Column(Modifier.fillMaxWidth().keyboardPadding().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 4.dp)) {
+        Row(Modifier.fillMaxWidth().border(1.dp, if (can) TermOrange else TermLine, RoundedCornerShape(6.dp))) {
+            Text(">", color = TermDim, fontFamily = Mono, fontSize = 15.sp, lineHeight = 21.sp, modifier = Modifier.align(Alignment.Top).padding(start = 10.dp, end = 8.dp, top = 12.dp))
+            BasicTextField(
+                value = field, onValueChange = onField, modifier = Modifier.weight(1f).padding(vertical = 12.dp), maxLines = 6,
+                textStyle = style, cursorBrush = SolidColor(TermOrange),
+                decorationBox = { inner ->
+                    Box {
+                        // 친 글 자리는 투명하게 깔아 자리만 맞추고, 그 뒤에 남은 글자를 흐리게
+                        if (ghost.isNotEmpty()) Text(buildAnnotatedString {
+                            withStyle(SpanStyle(color = Color.Transparent)) { append(field.text) }
+                            withStyle(SpanStyle(color = TermDim)) { append(ghost) }
+                        }, style = style, maxLines = 1)
+                        inner()
+                    }
+                },
+            )
+            if (ghost.isNotEmpty()) Text("tab", color = TermAsk, fontFamily = Mono, fontSize = 13.sp,
+                modifier = Modifier.align(Alignment.Bottom).padding(vertical = 6.dp).border(1.dp, TermAsk, RoundedCornerShape(4.dp)).clickable(onClick = onComplete).padding(horizontal = 10.dp, vertical = 7.dp))
+            Text("⏎", color = if (can) TermBg else TermDim, fontFamily = Mono, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.Bottom).padding(6.dp).background(if (can) TermOrange else Color.Transparent, RoundedCornerShape(4.dp)).clickable(enabled = can, onClick = onSend).padding(horizontal = 12.dp, vertical = 6.dp))
+        }
+        Box(Modifier.padding(start = 4.dp)) { status() }
+    }
+}
+
+/** 터미널에서 claude 를 켜면 맨 위에 뜨는 환영 상자 */
+@Composable
+private fun TermWelcome(dir: String?) {
+    Column(Modifier.padding(vertical = 10.dp).border(1.dp, TermOrange, RoundedCornerShape(6.dp)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Text(buildAnnotatedString {
+            withStyle(SpanStyle(color = TermOrange)) { append("* ") }
+            append("Welcome to ")
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("Claude Code") }
+            append("!")
+        }, color = TermText, fontFamily = Mono, fontSize = 14.sp)
+        Text("/ 로 명령어 · 셸 명령은 폰에서 승인", color = TermDim, fontFamily = Mono, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+        Text("cwd: " + (dir ?: "—") + " (PC)", color = TermDim, fontFamily = Mono, fontSize = 12.sp)
+    }
+}
+
+/** 일하는 동안 맨 아래에서 도는 한 줄 */
+@Composable
+private fun TermBusy() {
+    var i by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(160); i++ } }
+    Text(BUSY[i % BUSY.size] + " 일하는 중… (멈추려면 위의 「정지」)", color = TermOrange, fontFamily = Mono, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
+}
+
+private val BUSY = listOf("·", "+", "*", "+")
+
+@Composable
+private fun Notice(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Box(modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Text(text, color = color) }
 }
 
-/** 명령창 모양: 터미널의 Claude Code 처럼 */
+/**
+ * 명령창 모양: 터미널의 Claude Code 처럼 — 내 말은 「> 」, 에이전트의 말·도구는 「● 」(도구는 됐으면 초록, 안 됐으면 빨강).
+ * 도구의 결과(end)는 늦게 와도 그 도구 줄 바로 아래 「⎿ 」에 붙인다(도구 여럿이 한꺼번에 돌면 이벤트 차례가 섞인다)
+ */
 @Composable
-private fun TermLine(e: AgEv) {
-    val mono = FontFamily.Monospace
+private fun TermRow(e: AgEv, end: AgEv?) {
     when (e.kind) {
-        "you" -> Text("> " + e.text, color = HeaderBlue, fontFamily = mono, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
-        "text" -> Text("● " + e.text, color = TermText, fontFamily = mono, fontSize = 13.sp)
-        "tool" -> Text("⏺ ${e.tool}(${e.brief})", color = TermGreen, fontFamily = mono, fontSize = 12.sp, maxLines = 3)
-        "tool_end" -> Text("  ⎿ " + e.brief.ifEmpty { if (e.ok) "끝" else "실패" }, color = if (e.ok) TermDim else TermRed, fontFamily = mono, fontSize = 12.sp, maxLines = 4)
-        "asked" -> Text("  ⎿ " + askedLabel(e), color = if (e.allow) TermGreen else TermRed, fontFamily = mono, fontSize = 12.sp)
-        "done" -> Text("─ 끝" + (if (e.turns > 0) " (${e.turns}턴)" else "") + (if (!e.ok) " · 오류" else ""), color = TermDim, fontFamily = mono, fontSize = 11.sp)
-        "err" -> Text("✗ " + e.why, color = TermRed, fontFamily = mono, fontSize = 13.sp)
+        "you" -> Text("> " + e.text, color = TermDim, fontFamily = Mono, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+        "text" -> Dot(TermText) { Text(e.text, color = TermText, fontFamily = Mono, fontSize = 13.sp, lineHeight = 19.sp) }
+        "tool" -> Column {
+            Dot(when (end?.ok) { true -> TermGreen; false -> TermRed; null -> TermDim }) {
+                Text(buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(e.tool) }
+                    withStyle(SpanStyle(color = TermDim)) { append("(" + toolArg(e.brief) + ")") }
+                }, color = TermText, fontFamily = Mono, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            if (end != null) Row(Modifier.padding(start = 16.dp, top = 2.dp)) {
+                Text("⎿  ", color = TermDim, fontFamily = Mono, fontSize = 12.sp, lineHeight = 17.sp)
+                Text(end.brief.ifEmpty { if (end.ok) "끝" else "실패" }, color = if (end.ok) TermDim else TermRed, fontFamily = Mono, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        "done" -> Text(if (e.ok) "* 끝" + (if (e.turns > 0) " · ${e.turns}턴" else "") else "x 오류로 끝났습니다", color = if (e.ok) TermDim else TermRed, fontFamily = Mono, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+        "err" -> Text("x " + e.why, color = TermRed, fontFamily = Mono, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+        "model" -> Text("  ⎿  모델: " + modelLabel(e.model), color = TermDim, fontFamily = Mono, fontSize = 12.sp)
         else -> {}
+    }
+}
+
+private val TOOL_ARG = Regex(""""(?:file_path|notebook_path|path|pattern|url|query|description|prompt|skill)":\s*"((?:[^"\\]|\\.)*)""")
+
+/**
+ * 도구 줄에 적을 인자. PC 는 셸 명령은 글자 그대로, 그 밖의 도구는 입력을 JSON 으로(200자에서 잘라) 준다 —
+ * JSON 이면 파일 경로·찾을 말 같은 으뜸 인자 하나만 꺼낸다(터미널의 `Write(경로)` 처럼). 못 꺼내면 받은 그대로
+ */
+internal fun toolArg(brief: String): String {
+    if (!brief.startsWith("{")) return brief
+    val v = TOOL_ARG.find(brief)?.groupValues?.get(1) ?: return brief
+    return v.replace("\\\\", "\\").replace("\\\"", "\"").replace("\\n", " ")
+}
+
+@Composable
+private fun Dot(color: Color, content: @Composable () -> Unit) {
+    Row(Modifier.padding(top = 6.dp)) {
+        Text("● ", color = color, fontFamily = Mono, fontSize = 13.sp, lineHeight = 19.sp)
+        content()
     }
 }
 
 /** 채팅 모양: 내 말은 오른쪽, 에이전트 말은 왼쪽, 도구는 작은 줄 */
 @Composable
 private fun ChatLine(e: AgEv) {
-    val outline = MaterialTheme.colorScheme.outline
+    val outline = MaterialTheme.colorScheme.onSurfaceVariant
     when (e.kind) {
         "you" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Text(e.text, color = Color.White, modifier = Modifier.widthIn(max = 300.dp).background(HeaderBlueDeep, RoundedCornerShape(12.dp)).padding(10.dp))
@@ -267,22 +501,44 @@ private fun ChatLine(e: AgEv) {
         "asked" -> Text(askedLabel(e), color = if (e.allow) outline else Danger, fontSize = 12.sp)
         "done" -> Text("— 끝" + if (!e.ok) " (오류)" else "", color = outline, fontSize = 11.sp)
         "err" -> Text(e.why, color = Danger)
+        "model" -> Text("모델: " + modelLabel(e.model), color = outline, fontSize = 12.sp)
         else -> {}
     }
 }
 
 /** 승인 요청. 기다리는 동안만 단추가 있다 — 시간이 지나면 PC 가 거부한다 */
 @Composable
-private fun AskCard(e: AgEv, pending: Boolean, now: Long, term: Boolean, onAnswer: (Boolean) -> Unit) {
-    val fg = if (term) TermText else MaterialTheme.colorScheme.onSurface
+private fun AskCard(e: AgEv, answer: AgEv?, now: Long, term: Boolean, onAnswer: (Boolean) -> Unit) {
+    val pending = answer == null && e.until > now
+    val left = "${((e.until - now) / 1000).coerceAtLeast(0)}초 남음 (답이 없으면 거부)"
+    // 명령창 모양: 터미널의 권한 물음처럼 연보라 테두리 상자에 명령 전문, 아래에 고를 것 둘
+    if (term) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).border(1.dp, if (pending) TermAsk else TermLine, RoundedCornerShape(6.dp)).padding(10.dp)) {
+            Text("승인 요청 · ${e.tool}" + (if (e.why.isNotEmpty()) " (${e.why})" else ""), color = if (pending) TermAsk else TermDim, fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text(e.brief, color = TermText, fontFamily = Mono, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(vertical = 8.dp))
+            if (pending) {
+                Text("실행할까요?  $left", color = TermDim, fontFamily = Mono, fontSize = 12.sp)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("1. 허용", color = TermBg, fontFamily = Mono, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.background(TermAsk, RoundedCornerShape(4.dp)).clickable { onAnswer(true) }.padding(horizontal = 18.dp, vertical = 9.dp))
+                    Text("2. 거부", color = TermText, fontFamily = Mono, fontSize = 14.sp,
+                        modifier = Modifier.border(1.dp, TermLine, RoundedCornerShape(4.dp)).clickable { onAnswer(false) }.padding(horizontal = 18.dp, vertical = 9.dp))
+                }
+            } else {
+                // 답이 난 뒤: 허용했는지 거부됐는지 한 줄
+                val ok = answer?.allow == true
+                Text("⎿  " + (answer?.let { askedLabel(it) } ?: "시간이 지나 거부됨"), color = if (ok) TermGreen else TermRed, fontFamily = Mono, fontSize = 12.sp)
+            }
+        }
+        return
+    }
     Column(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp)
-            .background(if (term) Color(0xFF2D2A1E) else Color(0xFFFFF6D6), RoundedCornerShape(8.dp)).padding(10.dp),
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).background(Color(0xFFFFF6D6), RoundedCornerShape(8.dp)).padding(10.dp),
     ) {
-        Text("승인 요청 · ${e.tool}" + (if (e.why.isNotEmpty()) " (${e.why})" else ""), color = if (term) TermYellow else Color(0xFF8A6D00), fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        Text(e.brief, color = fg, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
+        Text("승인 요청 · ${e.tool}" + (if (e.why.isNotEmpty()) " (${e.why})" else ""), color = Color(0xFF8A6D00), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text(e.brief, color = Color(0xFF1B1B1B), fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
         if (pending) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${((e.until - now) / 1000).coerceAtLeast(0)}초 남음 (답이 없으면 거부)", color = if (term) TermDim else MaterialTheme.colorScheme.outline, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text(left, color = Color(0xFF6B6B6B), fontSize = 12.sp, modifier = Modifier.weight(1f))
             OutlinedButton(onClick = { onAnswer(false) }) { Text("거부") }
             Spacer(Modifier.size(6.dp))
             Button(onClick = { onAnswer(true) }, colors = ButtonDefaults.buttonColors(containerColor = HeaderBlueDeep)) { Text("허용") }
@@ -298,7 +554,7 @@ private fun askedLabel(e: AgEv) = when {
 }
 
 private fun stateLabel(s: String) = when (s) {
-    "run" -> "일하는 중"; "ask" -> "승인 기다림"; "idle" -> "기다림"; else -> "끝남"
+    "run" -> "일하는 중"; "ask" -> "승인 기다림"; "idle" -> "기다림"; else -> "멈춤"
 }
 
 private fun ago(at: Long): String {

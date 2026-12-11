@@ -146,10 +146,10 @@ fun StatusIcon(st: String, modifier: Modifier = Modifier, size: Dp = 24.dp) {
     androidx.compose.foundation.Image(painterResource(id), contentDescription = st, modifier = modifier.size(size))
 }
 
-/** 파란 머리띠 한 줄(상태 표시줄 아래까지 파랗게) */
+/** 파란 머리띠 한 줄(상태 표시줄 아래까지 파랗게). color 는 에이전트의 명령창 모양처럼 다른 바탕을 쓸 때만 준다 */
 @Composable
-fun HeaderBar(content: @Composable RowScope.() -> Unit) {
-    Box(Modifier.fillMaxWidth().background(HeaderBlue).statusBarsPadding()) {
+fun HeaderBar(color: Color = HeaderBlue, content: @Composable RowScope.() -> Unit) {
+    Box(Modifier.fillMaxWidth().background(color).statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,

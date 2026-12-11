@@ -167,7 +167,7 @@ def org_groups_whole():
 
 
 class Bridge:
-    def __init__(self, url, key, db_path, allow=None, log=print):
+    def __init__(self, url, key, db_path, allow=None, log=print, tt_dir=""):
         self.url = url.rstrip("/")
         self.key = key
         self.db_path = db_path
@@ -183,6 +183,7 @@ class Bridge:
         self.org_memo = {}                      # 조직도 뼈대의 표 → 뼈대(폰에 바뀐 데만 주려고 기억해 둔다)
         self.files = {}                         # (box, key, i) → (경로, 이름, 크기, sha256)
         self.agent = None                       # agent.Agent — 설정에 에이전트 열쇠·작업 폴더가 있을 때만
+        self.tt_dir = tt_dir or ""              # 컴시간알리미 시간표 폴더(설정 tt_dir). 비면 자동으로 찾는다
 
     # ── 연결 ────────────────────────────────────────────────────────
     def _ws_url(self):
@@ -354,10 +355,10 @@ class Bridge:
         return wire.org_reply(await asyncio.to_thread(org_groups_whole), req.get("ver"), self.org_memo, bool(req.get("patch")))
 
     async def _do_tt(self, req):
-        return await asyncio.to_thread(timetable.reply, req.get("names") or req.get("name") or "", req.get("week"))
+        return await asyncio.to_thread(timetable.reply, req.get("names") or req.get("name") or "", req.get("week"), None, self.tt_dir)
 
     async def _do_tt_all(self, req):
-        return await asyncio.to_thread(timetable.all_reply, str(req.get("hb") or ""), req.get("hw"))
+        return await asyncio.to_thread(timetable.all_reply, str(req.get("hb") or ""), req.get("hw"), self.tt_dir)
 
     def _check_allowed(self, name):
         if self.allow and name not in self.allow:
@@ -533,7 +534,8 @@ class Runner:
         def work():
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
-            b = Bridge(url, key, db_path, allow=cfg.get("cooler_allow"), log=lambda s: self.log("[폰] " + s))
+            b = Bridge(url, key, db_path, allow=cfg.get("cooler_allow"), log=lambda s: self.log("[폰] " + s),
+                       tt_dir=cfg.get("tt_dir"))
             b.agent = agent.from_config(cfg, b._say, os.path.join(config.APP_DIR, "agent"),
                                         log=lambda s: self.log("[에이전트] " + s),
                                         blocked=[os.path.dirname(db_path)])     # 쪽지 DB 폴더도 막는다
@@ -588,7 +590,7 @@ def _main():
         print("연동 링크·QR 은 꿀메신저PC 설정 창의 「폰과 연동」에서 봅니다.")
     db_path = config.resolve_db_path(cfg)
     log = lambda s: print(time.strftime("%H:%M:%S"), s, flush=True)       # noqa: E731
-    b = Bridge(url, wire.key_from_text(key_text), db_path, allow=cfg.get("cooler_allow"), log=log)
+    b = Bridge(url, wire.key_from_text(key_text), db_path, allow=cfg.get("cooler_allow"), log=log, tt_dir=cfg.get("tt_dir"))
     b.agent = agent.from_config(cfg, b._say, os.path.join(config.APP_DIR, "agent"), log=log,
                                 blocked=[os.path.dirname(db_path)])
     try:

@@ -47,6 +47,8 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
     var link by remember { mutableStateOf("") }
     var askClear by remember { mutableStateOf(false) }
     var askUnpair by remember { mutableStateOf(false) }
+    var askAgUnpair by remember { mutableStateOf(false) }
+    val agPaired by vm.agent.paired.collectAsStateWithLifecycle()
     val phones by vm.contactInfo.collectAsStateWithLifecycle()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val pending by vm.contactPending.collectAsStateWithLifecycle()
@@ -121,6 +123,7 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
             )
             Button(onClick = { if (vm.pairWith(link)) link = "" }, enabled = link.isNotBlank()) { Text("연동") }
             OutlinedButton(onClick = { askUnpair = true }, enabled = url != null) { Text("연동 해제") }
+            if (agPaired) OutlinedButton(onClick = { askAgUnpair = true }) { Text("에이전트 연동 해제") }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Section("교사 연락처")
@@ -232,6 +235,15 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
             text = { Text("지금 폰에 있는 메시지·설정·연락처를 zip의 것으로 바꾸고 앱을 다시 켭니다. 연동(열쇠)은 그대로입니다.") },
             confirmButton = { TextButton(onClick = { importUri = null; vm.importData(uri) }) { Text("들여오기") } },
             dismissButton = { TextButton(onClick = { importUri = null }) { Text("취소") } },
+        )
+    }
+    if (askAgUnpair) {
+        AlertDialog(
+            onDismissRequest = { askAgUnpair = false },
+            title = { Text("에이전트 연동을 해제할까요?") },
+            text = { Text("이 폰에서 에이전트 열쇠를 지웁니다. 쪽지 연동과 PC의 세션은 그대로 남습니다. 다시 쓰려면 PC의 「에이전트 연동…」 QR로 다시 연동해야 합니다.") },
+            confirmButton = { TextButton(onClick = { askAgUnpair = false; vm.agent.unpair() }) { Text("에이전트 연동 해제") } },
+            dismissButton = { TextButton(onClick = { askAgUnpair = false }) { Text("취소") } },
         )
     }
     if (askUnpair) {

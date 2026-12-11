@@ -34,6 +34,10 @@ PATH_KEYS = ("file_path", "notebook_path", "path")
 # 셸 글자에 이것이 들면 묻지도 않고 막는다. ponytail: 글자 어림 — 변수·인코딩으로 돌아갈 수 있다. 진짜로 막는 것은 「셸은 전부 폰 승인」
 BAD_WORDS = ("honeypc", "honeymessenger", "coolmessenger", "쿨메신저", "꿀메신저",
              ".credentials", ".ssh", "cooler_key", "agent_key")
+# 쿨메신저가 자료를 두는 자리(쪽지 DB 가 든 CoolMessenger/Memo, 받은 파일이 든 「CoolMessenger Files」)는 낱말 검사에서 뺀다 —
+# Read 로는 원래 읽히는 곳이고, 쪽지를 찾아 답하는 일(업무비서 따위)이 셸로 여기를 읽는다. 폰 승인은 그대로 거친다.
+# 쿨메신저 프로그램 자체(실행 파일·창·설치 폴더)를 적은 명령은 여전히 막힌다
+DATA_OK = re.compile(r"coolmessenger(?:[\\/]+memo\b| files\b)")
 ENV_FILE = re.compile(r"(^|[\\/\s\"'=])\.env(\.[\w.-]+)?($|[\s\"';|&)])", re.I)
 
 
@@ -70,7 +74,7 @@ def judge(tool, inp, folder, blocked):
             return "block", f"막아 둔 곳입니다: {hit or os.path.basename(p)}"
     cmd = inp.get("command")
     if isinstance(cmd, str):                            # Bash·PowerShell 따위
-        low = cmd.lower()
+        low = DATA_OK.sub("", cmd.lower())
         bad = next((w for w in BAD_WORDS if w in low), None) or next(
             (b for b in blocked if b in low or b.replace("\\", "/") in low), None)
         if bad or ENV_FILE.search(cmd):
@@ -117,8 +121,10 @@ class AgentError(Exception):
 
 
 class Session:
-    def __init__(self, ag, sid, dir_name, name, seq, resume):
+    def __init__(self, ag, sid, dir_name, name, seq, resume, model=None):
         self.ag, self.sid, self.dir, self.name, self.seq, self.resume = ag, sid, dir_name, name, seq, resume
+        self.model = model or None                      # 폰에서 고른 모델(ag.models 의 v). None = claude 의 기본
+        self.model_id = ag.model_id(self.model)         # 지금 쓰는 모델의 진짜 이름(claude-…) — init·done 이 알려 주면 그것
         self.path = ag.dirs[dir_name]
         self.state = "run"
         self.client = self.task = None
@@ -146,6 +152,7 @@ class Session:
         from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, HookMatcher
         opts = ClaudeAgentOptions(
             cwd=self.path, cli_path=self.ag.cli, permission_mode="default",
+            model=None if self.model in (None, "default") else self.model,
             resume=self.sid if self.resume else None, session_id=None if self.resume else self.sid,
             can_use_tool=self._can_use,
             hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[self._pre], timeout=self.ag.ask_wait + 30)]},
@@ -153,6 +160,7 @@ class Session:
         try:
             async with ClaudeSDKClient(opts) as c:
                 self.client = c
+                await self.ag.learn_models(c)
                 if first:
                     await self.ev("you", text=first)
                     await c.query(first)
@@ -173,6 +181,7 @@ class Session:
     async def _on_msg(self, m):
         k = type(m).__name__
         if k == "SystemMessage" and m.subtype == "init":
+            self.model_id = m.data.get("model") or self.model_id
             await self.ev("init", cmds=m.data.get("slash_commands") or [], model=m.data.get("model") or "")
         elif k == "AssistantMessage":
             for b in m.content:
@@ -190,13 +199,23 @@ class Session:
             if not self.said and m.result:
                 await self.text(m.result)
             self.said, self.state = False, "idle"
-            await self.ev("done", ok=not m.is_error, turns=m.num_turns, cost=m.total_cost_usd)
+            await self.ev("done", ok=not m.is_error, turns=m.num_turns, cost=m.total_cost_usd, **await self._ctx())
             self.ag.audit(f"{self.sid[:8]} 턴 끝 ok={not m.is_error} turns={m.num_turns}")
             self.ag.save_book()
 
+    async def _ctx(self):
+        """지금 모델과 컨텍스트 창을 쓴 비율(%) — 턴이 끝날 때 `done` 에 실어 폰의 입력 줄 아래에 보인다.
+        `/context` 가 보여 주는 것과 같은 값이다. 못 얻으면 싣지 않는다(턴은 그대로 끝낸다)."""
+        try:
+            u = await asyncio.wait_for(self.client.get_context_usage(), 5)
+            self.model_id = str(u.get("model") or "") or self.model_id
+            return {"ctx": round(float(u["percentage"]), 1), "model": self.model_id}
+        except Exception:
+            return {}
+
     async def say(self, text):
         if self.client is None:
-            raise AgentError("끝난 세션입니다 — 목록에서 이어 가기로 다시 여세요.")
+            raise AgentError("세션을 여는 중입니다 — 잠시 뒤에 다시 보내 주세요.")
         self.state = "run"
         await self.ev("you", text=text)
         await self.client.query(text)
@@ -275,7 +294,8 @@ class Agent:
         os.makedirs(base, exist_ok=True)
         self.live = {}                                  # sid → Session
         self.asks = {}                                  # (sid, ask) → Future
-        self.book = self._load("sessions.json", {})     # sid → {"dir","name","seq","at"}
+        self.book = self._load("sessions.json", {})     # sid → {"dir","name","seq","at","model"}
+        self.models = self._load("models.json", [])     # 고를 수 있는 모델 [{"v","n","id","more"}] — claude 가 알려 준 것
         self.seen = self._load("seen.json", {})         # 속 id → ts
 
     # ── 파일 ────────────────────────────────────────────────────────
@@ -297,7 +317,7 @@ class Agent:
 
     def save_book(self):
         for sid, s in self.live.items():
-            self.book[sid] = {"dir": s.dir, "name": s.name, "seq": s.seq, "at": int(time.time() * 1000)}
+            self.book[sid] = {"dir": s.dir, "name": s.name, "seq": s.seq, "at": int(time.time() * 1000), "model": s.model}
         self._save("sessions.json", self.book)
 
     def audit(self, line):
@@ -311,11 +331,32 @@ class Agent:
     def sessions(self):
         rows = []
         for sid, b in self.book.items():
+            if b["dir"] not in self.dirs:               # 설정에서 뺀 폴더의 세션 — 이어 열 수 없으니 보이지 않는다(기록은 남는다)
+                continue
             s = self.live.get(sid)
             rows.append({"sid": sid, "dir": b["dir"], "name": b["name"], "state": s.state if s else "off",
-                         "seq": s.seq if s else b["seq"], "at": b["at"]})
+                         "seq": s.seq if s else b["seq"], "at": b["at"],
+                         "model": s.model_id if s else self.model_id(b.get("model"))})
         rows.sort(key=lambda r: -r["at"])
-        return {"t": "ag_sessions", "dirs": list(self.dirs), "list": rows[:50]}
+        return {"t": "ag_sessions", "dirs": list(self.dirs), "list": rows[:50], "models": self.models}
+
+    # ── 모델 ────────────────────────────────────────────────────────
+    def model_id(self, v):
+        """고른 값(v) → 진짜 모델 이름. 모르면 그대로, 고르지 않았으면 ''."""
+        return next((m["id"] for m in self.models if m["v"] == v and m["id"]), "" if v in (None, "default") else v)
+
+    async def learn_models(self, client):
+        """claude 가 알려 주는 「고를 수 있는 모델」을 받아 둔다(세션을 열 때마다). 바뀌었으면 폰에도 알린다."""
+        try:
+            info = await asyncio.wait_for(client.get_server_info(), 5) or {}
+            rows = [{"v": str(m["value"]), "n": str(m.get("displayName") or m["value"]), "id": str(m.get("resolvedModel") or ""),
+                     "more": bool(m.get("overflow"))} for m in info.get("models") or [] if m.get("value")]
+        except Exception:
+            return
+        if rows and rows != self.models:
+            self.models = rows
+            self._save("models.json", rows)
+            await self.send(self.sessions())
 
     # ── 받기 ────────────────────────────────────────────────────────
     async def take(self, box):
@@ -358,32 +399,74 @@ class Agent:
 
     async def _do_ag_new(self, req):
         d, text, old = str(req.get("dir", "")), str(req.get("text") or ""), req.get("resume")
+        model = self._model_ok(req.get("model"))
         if d not in self.dirs:
             raise AgentError("PC 에 없는 작업 폴더입니다.")
         if not self.cli:
             raise AgentError("이 PC 에서 claude 를 찾지 못했습니다(Claude Code 설치 확인).")
-        if any(s.dir == d and s.state != "off" for s in self.live.values()):
-            raise AgentError("그 폴더에는 이미 돌고 있는 세션이 있습니다.")
+        # 한 폴더에서는 한 세션만 돈다. 일하는 중인 것이 있으면 못 열고, 쉬고 있는 것(답을 기다리는 것)은 닫아 자리를 낸다
+        # — 닫힌 세션도 말을 걸면 다시 이어지니 잃는 것이 없다
+        others = [s for s in self.live.values() if s.dir == d and s.state != "off" and s.sid != old]
+        if any(s.state != "idle" for s in others):
+            raise AgentError("그 폴더에서 다른 세션이 일하는 중입니다 — 끝나거나 멈춘 뒤에 보내 주세요.")
+        if old and (cur := self.live.get(old)) is not None and cur.state != "off":
+            raise AgentError("이미 열려 있는 세션입니다.")
+        for s in others:
+            await s.stop()
         if old:
             b = self.book.get(old)
             if b is None or b["dir"] != d:
                 raise AgentError("이어 갈 세션을 찾지 못했습니다.")
-            s = Session(self, old, d, b["name"], b["seq"], resume=True)
+            s = Session(self, old, d, b["name"], b["seq"], resume=True, model=model or b.get("model"))
         else:
             if not text.strip():
                 raise AgentError("첫 말을 적어 주세요.")
-            s = Session(self, str(uuid.uuid4()), d, text.strip().splitlines()[0][:30], 0, resume=False)
+            s = Session(self, str(uuid.uuid4()), d, text.strip().splitlines()[0][:30], 0, resume=False, model=model)
         self.live[s.sid] = s
         self.save_book()
         s.start(text)
         return self.sessions()
 
     async def _do_ag_say(self, req):
-        s = self.live.get(str(req.get("sid", "")))
-        if s is None:
-            raise AgentError("끝난 세션입니다 — 목록에서 이어 가기로 다시 여세요.")
-        await s.say(str(req.get("text") or ""))
+        sid, text = str(req.get("sid", "")), str(req.get("text") or "")
+        s = self.live.get(sid)
+        if s is None or s.state == "off":
+            # 멈춘 세션(정지를 눌렀거나 꿀메신저PC 를 다시 켰다)에 말을 걸면 그 대화를 이어서 연다 — 폰에서 따로 「이어 가기」를 누르지 않는다
+            b = self.book.get(sid)
+            if b is None:
+                raise AgentError("그 세션을 찾지 못했습니다.")
+            return await self._do_ag_new({"dir": b["dir"], "resume": sid, "text": text})
+        await s.say(text)
         return None                                     # 답은 ag_ev 로
+
+    def _model_ok(self, v):
+        v = str(v or "")
+        if v and self.models and v not in [m["v"] for m in self.models]:
+            raise AgentError("고를 수 없는 모델입니다.")
+        return v or None
+
+    async def _do_ag_model(self, req):
+        """모델 바꾸기. 열려 있는 세션은 그 자리에서 바꾸고(다음 턴부터), 멈춘 세션은 적어 두었다가 이어 열 때 쓴다."""
+        sid, v = str(req.get("sid", "")), self._model_ok(req.get("model"))
+        if v is None:
+            raise AgentError("모델을 골라 주세요.")
+        s = self.live.get(sid)
+        if s is not None and s.state != "off":
+            if s.client is None:
+                raise AgentError("세션을 여는 중입니다 — 잠시 뒤에 다시 골라 주세요.")
+            await s.client.set_model(None if v == "default" else v)
+            s.model, s.model_id = v, self.model_id(v) or s.model_id
+            await s.ev("model", model=s.model_id)
+        else:
+            b = self.book.get(sid)
+            if b is None:
+                raise AgentError("그 세션을 찾지 못했습니다.")
+            b["model"] = v
+            if s is not None:
+                s.model, s.model_id = v, self.model_id(v)
+        self.audit(f"{sid[:8]} 모델 → {v}")
+        self.save_book()
+        return self.sessions()
 
     async def _do_ag_ok(self, req):
         f = self.asks.get((str(req.get("sid", "")), str(req.get("ask", ""))))
@@ -398,6 +481,36 @@ class Agent:
         for s in targets:
             await s.stop()
         self.audit(f"정지 {'전부' if sid == '*' else sid[:8]} ({len(targets)}개)")
+        self.save_book()
+        return self.sessions()
+
+    async def _do_ag_name(self, req):
+        """세션 이름 바꾸기(폰의 머리띠·목록에 보이는 이름일 뿐이다)."""
+        sid, name = str(req.get("sid", "")), " ".join(str(req.get("name") or "").split())[:60]
+        if sid not in self.book:
+            raise AgentError("그 세션을 찾지 못했습니다.")
+        if not name:
+            raise AgentError("이름을 적어 주세요.")
+        self.book[sid]["name"] = name
+        if sid in self.live:
+            self.live[sid].name = name
+        self._save("sessions.json", self.book)          # save_book 은 「마지막으로 쓴 때」도 고친다 — 이름만 바꾼 것으로 순서가 바뀌면 안 된다
+        return self.sessions()
+
+    async def _do_ag_del(self, req):
+        """세션 지우기: 돌고 있으면 멈추고, 목록과 이벤트 기록에서 뺀다. claude 가 제 폴더에 둔 대화 기록은 건드리지 않는다."""
+        sid = str(req.get("sid", ""))
+        if sid not in self.book:                        # 목록에 있는 것만 — 받은 글자를 파일 이름으로 쓰지 않는다
+            raise AgentError("그 세션을 찾지 못했습니다.")
+        s = self.live.pop(sid, None)
+        if s is not None:
+            await s.stop()
+        del self.book[sid]
+        try:
+            os.remove(self.file(sid + ".jsonl"))
+        except OSError:
+            pass
+        self.audit(f"지움 {sid[:8]}")
         self.save_book()
         return self.sessions()
 

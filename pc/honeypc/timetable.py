@@ -22,10 +22,17 @@ SLOT, TEACHERS, WEEK_REC = 126, 200, 1452
 DIRS = [os.path.join(os.environ.get(k, ""), "알림이", "dat") for k in ("ProgramFiles(x86)", "ProgramFiles")]
 
 
-def find_file(folder=""):
-    """가장 최근에 쓰인 .Gwa. 없으면 ''."""
-    found = [f for d in ([folder] if folder else DIRS) for f in glob.glob(os.path.join(d, "*.Gwa"))]
+def newest(folders):
+    found = [f for d in folders if d for f in glob.glob(os.path.join(d, "*.Gwa"))]
     return max(found, key=os.path.getmtime) if found else ""
+
+
+def find_file(folder=""):
+    """읽을 .Gwa — 가장 최근에 쓰인 것. folder 는 설정(tt_dir)에 적은 폴더(.Gwa 파일을 적었으면 그것이 든 폴더).
+    비었거나 거기에 파일이 없으면 알리미가 보통 깔리는 자리(DIRS)에서 찾는다. 없으면 ''."""
+    if folder and not os.path.isdir(folder):
+        folder = os.path.dirname(folder)
+    return (newest([folder]) if folder else "") or newest(DIRS)
 
 
 def _ints(b):
@@ -92,7 +99,7 @@ def load(folder=""):
     global _cache
     path = find_file(folder)
     if not path:
-        raise ValueError("이 PC에서 컴시간알리미 시간표 파일을 찾지 못했습니다.")
+        raise ValueError("이 PC에서 컴시간알리미 시간표 파일을 찾지 못했습니다. 꿀메신저PC 설정에서 시간표 폴더를 골라 주세요.")
     stamp = os.path.getmtime(path)
     if _cache[:2] != (path, stamp):
         try:

@@ -155,10 +155,13 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
 | `t` | 넣는 것 | 답(속) |
 |---|---|---|
 | `ag_list` | – | `ag_sessions` |
-| `ag_new` | `dir`(PC 가 알려 준 작업 폴더 이름), `text`(첫 프롬프트), `resume`(이어 갈 옛 세션 id, 없어도 됨) | `ag_sessions` 다음 `ag_ev` 들 |
-| `ag_say` | `sid`, `text` — `/compact` 처럼 `/` 로 시작하면 명령어로 그대로 넘긴다 | `ag_ev` 들 |
+| `ag_new` | `dir`(PC 가 알려 준 작업 폴더 이름), `text`(첫 프롬프트), `resume`(이어 갈 옛 세션 id, 없어도 됨), `model`(쓸 모델 — `ag_sessions` 의 `models` 에 있는 `v`. 없으면 claude 의 기본, 이어 갈 때는 그 세션에 적어 둔 것) | `ag_sessions` 다음 `ag_ev` 들 |
+| `ag_say` | `sid`, `text` — `/compact` 처럼 `/` 로 시작하면 명령어로 그대로 넘긴다. 멈춘 세션(`state:"off"`)이면 그 대화를 이어서 연다(`ag_new` 에 `resume` 을 준 것과 같다 — 이때는 `ag_sessions` 가 먼저 온다) | `ag_ev` 들 |
 | `ag_ok` | `sid`, `ask`(승인 번호), `allow`: true/false, `why`(거부 사유, 없어도 됨) | `ag_ev` (`kind:"asked"`) |
 | `ag_stop` | `sid`, 또는 `"sid":"*"` = **모두 끝내기(긴급 정지)** | `ag_sessions` |
+| `ag_model` | `sid`, `model`(`models` 의 `v`) — 열려 있는 세션은 그 자리에서 바꾼다(다음 턴부터, `ag_ev` `kind:"model"` 이 온다). 멈춘 세션은 적어 두었다가 이어 열 때 쓴다 | `ag_sessions` |
+| `ag_name` | `sid`, `name`(60자까지) — 세션 이름 바꾸기. 폰은 머리띠의 세션 이름을 누르면 고친다 | `ag_sessions` |
+| `ag_del` | `sid` — 세션 지우기. 돌고 있으면 멈추고, 목록과 PC 의 이벤트 기록에서 뺀다(claude 가 제 폴더에 둔 대화 기록은 그대로). 폰은 서랍에서 세션을 길게 누르면 뜨는 휴지통으로 보낸다 | `ag_sessions` |
 | `ag_log` | `sid`, `since`(가진 마지막 `seq`) | `ag_ev` 들(빠진 것), 끝에 `{"t":"ag_log","re":id,"sid":…,"seq":마지막}` |
 
 - 폰은 폴더 경로를 말하지 않는다 — PC 설정 `agent_dirs`(이름 → 경로)에 적힌 이름 가운데 고른다.
@@ -175,12 +178,13 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
 |---|---|
 | `you` | `text`: 폰이 보낸 말(`ag_new` 의 첫 말·`ag_say`) — 다시 받아도 대화가 이어 보이게 |
 | `init` | `cmds`: 이 세션에서 먹히는 슬래시 명령어 목록(폰의 자동완성), `model` — 턴마다 다시 온다 |
+| `model` | `model`: 바꾼 뒤의 모델 이름(`claude-…`) — `ag_model` 로 바꿨을 때. `ag_sessions` 에는 세션마다 `model`(지금 모델 이름, 모르면 빈 글자)과, 고를 수 있는 모델 `models`: `[{"v":보낼 값,"n":보일 이름,"id":진짜 이름,"more":예전 모델}]` 이 실린다(claude 가 알려 준 목록 — 세션을 한 번 열어야 생긴다). 폰은 `claude-fable-5-2` 를 `Fable 5.2` 로 줄여 입력 줄 아래에 보이고, 누르면 `models` 를 펼친다 |
 | `text` | `text`: 중간 답·마지막 답 글. 길면 6만 자씩 `part`·`end` 로 나눈다 |
 | `tool` | `tool`(이름), `brief`(입력 요약 200자), `tid` |
 | `tool_end` | `tid`, `ok`, `brief`(결과 요약 200자) |
 | `ask` | `ask`(승인 번호), `tool`, `brief`(입력 요약 — 셸 명령은 전문, 2000자까지), `why`(어느 등급 규칙에 걸렸나), `until`(이 시각까지 답이 없으면 거부) |
 | `asked` | `ask`, `allow`, `by`: `"phone"`/`"timeout"`/`"stop"` |
-| `done` | `ok`, `turns`, `cost`(SDK 가 주는 달러 값 — 구독이라 청구액은 아니다, 세션 누계) — 한 턴 끝. 상태는 idle. 슬래시 명령의 답(`/context` 따위)은 그 앞 `text` 로 온다 |
+| `done` | `ok`, `turns`, `cost`(SDK 가 주는 달러 값 — 구독이라 청구액은 아니다, 세션 누계), `model`(지금 모델), `ctx`(컨텍스트 창을 쓴 비율 %, `/context` 와 같은 값 — 못 얻으면 둘 다 없다. 폰이 입력 줄 아래에 작게 보인다) — 한 턴 끝. 상태는 idle. 슬래시 명령의 답(`/context` 따위)은 그 앞 `text` 로 온다 |
 | `err` | `why` (사용자에게 보여 줄 한국어 문장) |
 
 - 한 봉투 알맹이 200KB 아래(프레임 512KB 한도 — 두 겹 base64 로 약 1.8×1.4배 붓는다).
@@ -194,6 +198,7 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
   - **폰 승인**: Bash(전부), 폴더 밖 쓰기, 파일 지우기, WebFetch·WebSearch, MCP 도구, 그 밖 모르는 도구.
   - **차단**(묻지도 않는다): 경로가 `C:\Windows`·`Program Files`·`%APPDATA%\HoneyMessengerPC`·`~\.ssh`·`~\.claude\.credentials.json`·`.env` 에 닿는 모든 도구(읽기 포함),
     그리고 셸 명령 글자에 그런 경로나 `honeypc`·`CoolMessenger` 가 들어 있는 것.
+    다만 쿨메신저가 자료를 두는 자리(`CoolMessenger\Memo` 의 쪽지 DB, `CoolMessenger Files` 의 받은 파일)를 적은 것은 막지 않고 폰 승인으로 보낸다 — 쪽지를 찾아 답하는 일이 거기를 읽는다.
     — 셸 글자 검사는 어림이다(변수·인코딩으로 돌아갈 수 있다). 진짜로 막는 것은 「셸은 전부 폰 승인」이다.
 - 승인 번호 = 무작위 8바이트, `(sid, ask)` 로 묶는다. PC 는 기다리는 것만 기억하고, 답이 오거나 시간이 지나면 지운다 → 옛 `ag_ok` 를 다시 보내도 통하지 않는다.
 - 폰이 받는 `ag_ok`·`ag_say` 에는 따로 답이 없다(결과는 `ag_ev` 로) — 실패만 `err`.

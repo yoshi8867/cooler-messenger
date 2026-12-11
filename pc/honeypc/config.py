@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """설정 파일. 사용자마다 다른 것은 전부 여기로 모은다.
 
-  %APPDATA%\\HoneyMessengerPC\\config.json — 중계 서버 주소(cooler_url)·열쇠(cooler_key)·발송 잠금(cooler_allow)·DB 경로
+  %APPDATA%\\HoneyMessengerPC\\config.json — 중계 서버 주소(cooler_url)·열쇠(cooler_key)·발송 잠금(cooler_allow)·DB 경로(db_path)·시간표 폴더(tt_dir)
   %APPDATA%\\HoneyMessengerPC\\honeypc.log — 로그 (쪽지 내용·열쇠는 찍지 않는다)
 """
 import glob
@@ -18,6 +18,7 @@ DEFAULTS = {
     "cooler_key": "",        # 폰과 나눠 가진 열쇠. 설정 창의 「폰과 연동」이 만든다
     "cooler_allow": [],      # 이름이 적혀 있으면 그 사람들에게만 발송한다(비어 있으면 누구에게나)
     "db_path": "",           # 쿨메신저 쪽지 DB. 비워 두면 자동으로 찾는다
+    "tt_dir": "",            # 컴시간알리미가 시간표(.Gwa)를 받아 두는 폴더. 비워 두면 자동으로 찾는다
     "agent_key": "",         # 에이전트 열쇠(두 번째). 설정 창의 「에이전트 연동」이 만든다
     "agent_dirs": {},        # 폰이 고를 수 있는 작업 폴더 {"이름": "경로"}. 비어 있으면 에이전트를 켜지 않는다
     "agent_cli": "",         # claude 실행 파일. 비워 두면 PATH 에서 찾는다

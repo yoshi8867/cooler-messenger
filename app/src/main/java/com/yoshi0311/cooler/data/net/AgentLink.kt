@@ -19,13 +19,18 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /** PC 에이전트 세션 하나(docs/protocol.md 의 ag_sessions 한 줄). state: run·ask·idle·off */
-data class AgSession(val sid: String, val dir: String, val name: String, val state: String, val seq: Int, val at: Long)
+data class AgSession(val sid: String, val dir: String, val name: String, val state: String, val seq: Int, val at: Long, val model: String = "")
+
+/** 고를 수 있는 모델 하나(ag_sessions 의 models). value = PC 에 보내는 값, id = 진짜 모델 이름(claude-…), more = 예전 모델 */
+data class AgModel(val value: String, val name: String, val id: String, val more: Boolean)
 
 /** 세션의 이벤트 하나(ag_ev). kind 마다 쓰는 칸만 찬다 */
 data class AgEv(
     val seq: Int, val kind: String, val text: String = "", val tool: String = "", val brief: String = "", val tid: String = "",
     val ok: Boolean = true, val ask: String = "", val until: Long = 0, val why: String = "", val allow: Boolean = false,
     val by: String = "", val turns: Int = 0,
+    /** init·done 에 실려 오는 모델 이름, done 에 실려 오는 컨텍스트 창을 쓴 비율(%). 없으면 ""·-1 */
+    val model: String = "", val ctx: Int = -1,
 )
 
 /**
@@ -54,6 +59,8 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     private val _cmds = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     /** 세션마다 먹히는 슬래시 명령어(init 이벤트) */
     val cmds: StateFlow<Map<String, List<String>>> = _cmds
+    private val _models = MutableStateFlow<List<AgModel>>(emptyList())
+    val models: StateFlow<List<AgModel>> = _models
     /** 보고 있는 세션. null 이면 새 세션 쓰기 */
     val current = MutableStateFlow<String?>(null)
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 16)
@@ -62,6 +69,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     private val waiting = ArrayDeque<String>()          // 잠긴 동안 온 속봉투
     private val logging = HashSet<String>()             // ag_log 를 기다리는 세션
     private val newReq = HashMap<String, String>()      // ag_new 요청 id → 폴더(답이 오면 그 세션으로 옮긴다)
+    private var picked = false                          // 볼 세션(또는 새 세션)이 정해졌나 — 아니면 목록이 올 때 마지막에 쓴 세션을 연다
     private var usedAt = 0L                             // 마지막으로 사용자가 쓴 때(elapsedRealtime — 폰이 자는 동안도 간다)
 
     /** 안 쓴 지 [IDLE_MS] 가 넘었으면 잠근다. PC 가 보내 오는 것은 쓴 것으로 치지 않는다(일하는 에이전트가 잠금을 미루지 못하게) */
@@ -92,6 +100,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     private fun reset() = scope.launch {
         _locked.value = true
         waiting.clear(); logging.clear(); newReq.clear()
+        picked = false
         _dirs.value = emptyList(); _sessions.value = emptyList(); _events.value = emptyMap(); _cmds.value = emptyMap()
         current.value = null
     }
@@ -109,7 +118,8 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     // ── 받기 ────────────────────────────────────────────────────────
     private fun onOuter(f: JSONObject) {
         when (f.optString("hint")) {
-            "ask" -> notifier.agentNotice("에이전트가 승인을 기다립니다", "꿀메신저를 열어 허용·거부를 골라 주세요")
+            // 앱을 보고 있는 동안에는 알림을 띄우지 않는다(승인 상자가 화면에 뜬다)
+            "ask" -> if (!notifier.appVisible) notifier.agentNotice("에이전트가 승인을 기다립니다", "꿀메신저를 열어 허용·거부를 골라 주세요")
             "done" -> if (!notifier.appVisible) notifier.agentNotice("에이전트가 일을 마쳤습니다", "꿀메신저에서 결과를 보세요")
         }
         val box = f.optString("box")
@@ -142,10 +152,20 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
                 _dirs.value = o.optJSONArray("dirs")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
                 val rows = o.optJSONArray("list")?.let { a ->
                     (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {
-                        AgSession(it.optString("sid"), it.optString("dir"), it.optString("name"), it.optString("state"), it.optInt("seq"), it.optLong("at"))
+                        AgSession(it.optString("sid"), it.optString("dir"), it.optString("name"), it.optString("state"), it.optInt("seq"), it.optLong("at"), it.optString("model"))
                     }
                 }.orEmpty()
                 _sessions.value = rows
+                o.optJSONArray("models")?.let { a ->
+                    val ms = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { AgModel(it.optString("v"), it.optString("n"), it.optString("id"), it.optBoolean("more")) }
+                    if (ms.isNotEmpty()) _models.value = ms
+                }
+                // 앱을 켜고 처음 받은 목록: 고른 것이 없으면 마지막에 쓴 세션(목록 맨 위 — PC 가 최근 순으로 준다)을 띄운다
+                if (!picked && current.value == null) rows.firstOrNull()?.let { s ->
+                    picked = true
+                    current.value = s.sid
+                    scope.launch { catchUp(s.sid) }
+                }
                 newReq.remove(o.optString("re"))?.let { d -> rows.firstOrNull { it.dir == d && it.state != "off" }?.let { current.value = it.sid } }
             }
             "ag_ev" -> onEv(o)
@@ -168,6 +188,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
             seq, o.optString("kind"), o.optString("text"), o.optString("tool"), o.optString("brief"), o.optString("tid"),
             o.optBoolean("ok", true), o.optString("ask"), o.optLong("until"), o.optString("why"), o.optBoolean("allow"),
             o.optString("by"), o.optInt("turns"),
+            model = o.optString("model"), ctx = o.optDouble("ctx", -1.0).let { if (it.isNaN() || it < 0) -1 else Math.round(it).toInt() },
         )
         _events.value = _events.value + (sid to list + ev)
         if (ev.kind == "init") {
@@ -176,24 +197,28 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
         }
         val st = when (ev.kind) { "ask" -> "ask"; "asked", "you" -> "run"; "done" -> "idle"; else -> null }
         if (st != null) _sessions.value = _sessions.value.map { if (it.sid == sid) it.copy(state = st, seq = seq) else it }
+        if (ev.model.isNotEmpty()) _sessions.value = _sessions.value.map { if (it.sid == sid && it.model != ev.model) it.copy(model = ev.model) else it }
     }
 
     // ── 보내기 ──────────────────────────────────────────────────────
     /** 보고 있는 세션을 바꾼다(빠진 이벤트를 받는다) */
     fun open(sid: String?) {
         current.value = sid
-        if (sid != null) scope.launch { catchUp(sid) }
+        scope.launch { picked = true; if (sid != null) catchUp(sid) }
     }
 
     private suspend fun catchUp(sid: String) {
         if (logging.add(sid)) act("ag_log", "sid" to sid, "since" to (_events.value[sid]?.lastOrNull()?.seq ?: 0))
     }
 
-    fun newSession(dir: String, text: String) = scope.launch {
+    fun newSession(dir: String, text: String, model: String = "") = scope.launch {
         val id = UUID.randomUUID().toString()
         newReq[id] = dir
-        act("ag_new", "dir" to dir, "text" to text, id = id)
+        act("ag_new", "dir" to dir, "text" to text, "model" to model, id = id)
     }
+
+    /** 모델 바꾸기(value = [AgModel.value]). 열려 있는 세션은 다음 턴부터, 멈춘 세션은 이어 열 때부터 */
+    fun setModel(sid: String, value: String) = scope.launch { act("ag_model", "sid" to sid, "model" to value) }
 
     fun resume(s: AgSession, text: String) = scope.launch {
         val id = UUID.randomUUID().toString()
@@ -206,6 +231,20 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     /** 긴급 정지: 모든 세션을 끝낸다 */
     fun stopAll() = scope.launch { act("ag_stop", "sid" to "*") }
     fun stop(sid: String) = scope.launch { act("ag_stop", "sid" to sid) }
+
+    /** 세션 이름 바꾸기 — 화면에는 바로 고쳐 보이고, PC 가 답으로 주는 목록이 그것을 굳힌다 */
+    fun rename(sid: String, name: String) = scope.launch {
+        _sessions.value = _sessions.value.map { if (it.sid == sid) it.copy(name = name) else it }
+        act("ag_name", "sid" to sid, "name" to name)
+    }
+
+    /** 세션 지우기(돌고 있으면 PC 가 멈추고 지운다). 보고 있던 것이면 새 세션 화면으로 간다 */
+    fun delete(sid: String) = scope.launch {
+        if (current.value == sid) { picked = true; current.value = null }
+        _events.value = _events.value - sid
+        _cmds.value = _cmds.value - sid
+        act("ag_del", "sid" to sid)
+    }
     fun refresh() = scope.launch { act("ag_list") }
 
     /** 속봉투로 싸서 보낸다. 잠겨 있으면 잠금 표시만 하고 말한다(누른 것은 다시 눌러야 한다) */
@@ -235,6 +274,6 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
 
     companion object {
         const val IDLE_MS = 30 * 60_000L
-        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop")
+        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop", "ag_model", "ag_del", "ag_name")
     }
 }

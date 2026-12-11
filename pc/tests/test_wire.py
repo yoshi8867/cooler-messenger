@@ -68,6 +68,12 @@ assert j("Grep", path=os.path.join(os.path.expanduser("~"), ".ssh")) == "block"
 assert j("Bash", command="type %APPDATA%\\HoneyMessengerPC\\config.json") == "block"
 assert j("Bash", command="python -m honeypc.compose") == "block", "발송 길"
 assert j("Bash", command="cat .env") == "block"
+assert j("Bash", command=r'python q.py "C:\Users\x\AppData\Local\CoolMessenger\Memo\a.udb"') == "ask", "쪽지 DB 를 읽는 것은 묻고 한다"
+assert j("Bash", command=r'python -c "open(\"C:\\Users\\x\\AppData\\Local\\CoolMessenger\\Memo\\a.udb\")"') == "ask", "역슬래시를 겹쳐 적어도"
+assert j("Bash", command='ls "/c/Users/x/Documents/CoolMessenger Files/Received Files/2026"') == "ask", "받은 파일 폴더도"
+assert j("Bash", command="sqlite3 'file:C:/Users/x/AppData/Local/CoolMessenger/Memo/a.udb?mode=ro'") == "ask"
+assert j("Bash", command="taskkill /im CoolMessenger.exe") == "block", "쿨메신저 프로그램은 못 건드린다"
+assert j("Bash", command=r'start "" "C:\CoolMessenger\CoolMessenger.exe"') == "block"
 assert j("Bash", command="cat ~/.claude/.credentials.json") == "block"
 print("모두 통과")
 
@@ -139,3 +145,17 @@ assert db.with_stickers("안녕하세요 " + chr(13) + chr(10), comp("<div>안�
 assert db.with_stickers("글만", comp("<b>글만</b>")) == "글만" and db.with_stickers("글만", None) == "글만" and db.with_stickers(None, "") == ""
 assert db.with_stickers("x", "{COMP}깨진것") == "x"
 print("이모티콘 표시 통과")
+
+# 시간표 폴더: 설정에 적은 폴더(파일을 적었으면 그것이 든 폴더)의 가장 최근 .Gwa, 거기 없으면 기본 자리
+import tempfile
+from honeypc import timetable
+_d = tempfile.mkdtemp()
+_old, _new = os.path.join(_d, "2026_1_x.Gwa"), os.path.join(_d, "2026_2_x.Gwa")
+for _i, _p in enumerate((_old, _new)):
+    open(_p, "wb").close()
+    os.utime(_p, (1_700_000_000 + _i, 1_700_000_000 + _i))
+assert timetable.find_file(_d) == _new, "폴더에서 가장 최근 것"
+assert timetable.find_file(_old) == _new, "파일을 적어도 그 폴더의 가장 최근 것"
+assert timetable.find_file(os.path.join(_d, "없는폴더", "더없는폴더")) == timetable.find_file(""), "없으면 기본 자리"
+assert timetable.newest([tempfile.mkdtemp()]) == ""
+print("시간표 폴더 통과")
