@@ -180,7 +180,7 @@ def _chips(box):
 
 
 def chips(w):
-    """(받는 사람 칩들, 참조 칩들). 예: (['테스트장기호(테스트장기호)'], [])"""
+    """(받는 사람 칩들, 참조 칩들). 예: (['홍길동(홍길동)'], [])"""
     bs = _boxes(w)
     return (_chips(bs[0]) if bs else []), (_chips(bs[1]) if len(bs) > 1 else [])
 
