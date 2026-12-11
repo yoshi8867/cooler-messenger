@@ -241,21 +241,23 @@ private fun MessageBody(
                 if (m.toLine.isNotBlank()) Text("받는사람 " + if ("전체 발송" in m.toLine) "전체 발송" else m.toLine, color = sub, fontSize = 13.sp)
             }
             if (m.ccLine.isNotBlank()) Text("참조 " + m.ccLine, color = sub, fontSize = 13.sp)
-            Text(m.at, color = sub, fontSize = 13.sp)
+            // 날짜 줄 오른쪽 끝에 본문 보기 버튼 셋 — 본문 위에 떠 있으면 글을 가려서 가로줄 위(머리 칸)로 옮겼다
+            // 보기 바꾸기 · 글씨 작게 · 크게(마지막 상태가 남는다)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(m.at, color = sub, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    BodyButton(if (html) "HTML" else "PLAIN") { onHtml(!html) }      // 지금 보기 방식을 적는다 — 누르면 다른 쪽으로
+                    BodyButton("−") { onScale(false) }
+                    BodyButton("+") { onScale(true) }
+                }
+            }
         }
     }
     HorizontalDivider(color = line)
-    // 본문: 일반 글 또는 서식(HTML) 보기. 오른쪽 위에 본문 위로 떠 있는 반투명 버튼 셋(자리를 따로 비우지 않는다) — 보기 바꾸기 · 글씨 작게 · 크게(마지막 상태가 남는다)
-    Box(Modifier.fillMaxWidth()) {
-        if (html && page != null && page.isNotBlank()) HtmlBody(page, scale)
-        else SelectionContainer {
-            Text(m.text, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp * scale, lineHeight = 23.sp * scale, modifier = Modifier.fillMaxWidth().padding(14.dp))
-        }
-        Row(Modifier.align(Alignment.TopEnd).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            BodyButton(if (html) "HTML" else "PLAIN") { onHtml(!html) }      // 지금 보기 방식을 적는다 — 누르면 다른 쪽으로
-            BodyButton("−") { onScale(false) }
-            BodyButton("+") { onScale(true) }
-        }
+    // 본문: 일반 글 또는 서식(HTML) 보기
+    if (html && page != null && page.isNotBlank()) HtmlBody(page, scale)
+    else SelectionContainer {
+        Text(m.text, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp * scale, lineHeight = 23.sp * scale, modifier = Modifier.fillMaxWidth().padding(14.dp))
     }
     if (html && note.isNotEmpty()) Text(note, color = sub, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
     if (m.cut) {

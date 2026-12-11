@@ -5,7 +5,11 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -80,11 +84,15 @@ fun MainNavigation(vm: AppViewModel) {
         backStack.add(Inbox)
         vm.replyFromNotice(key) { openCompose() }
     }
+    val showTabs = current is OrgChart || current is Inbox || current is AgentTab || current is Settings
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),   // 머리띠·아래 띠는 각 화면이 스스로 비킨다
-        snackbarHost = { SnackbarHost(snackbar) },
+        // 아래 띠가 있으면 Scaffold가 그 위에 올려 준다. 없을 때(쓰기·쪽지 화면)는 안드로이드의 뒤로·홈 단추 자리와 자판에 가리지 않게 스스로 비킨다
+        snackbarHost = {
+            SnackbarHost(snackbar, if (showTabs) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)))
+        },
         bottomBar = {
-            if (current is OrgChart || current is Inbox || current is AgentTab || current is Settings) {
+            if (showTabs) {
                 // 아래 띠는 바탕색 그대로(안드로이드의 뒤로·홈 단추 자리와 이어 보이게), 위쪽에 경계선 하나
                 androidx.compose.foundation.layout.Column {
                 androidx.compose.material3.HorizontalDivider(color = androidx.compose.material3.MaterialTheme.colorScheme.outline)
