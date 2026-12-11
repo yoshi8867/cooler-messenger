@@ -219,6 +219,22 @@ def acks(conn, key):
     return {"list": out, "recall": any(not x["at"] for x in out)}
 
 
+def unread_sent(conn, keys):
+    """보낸 쪽지들 가운데 아직 안 연 사람(받는 사람·참조)이 있는 것의 번호. 없는 쪽지는 빠진다."""
+    keys = [int(k) for k in keys][:500]
+    if not keys:
+        return []
+    rows = conn.execute(
+        f"SELECT MessageKey, ReferenceList, CCList, AnswerBack FROM tbl_send WHERE MessageKey IN ({','.join('?' * len(keys))})",
+        keys).fetchall()
+    out = []
+    for key, to, cc, ab in rows:
+        read = parse_answers(ab)
+        if any(i not in read for i in parse_people(to) + parse_people(cc)):
+            out.append(key)
+    return out
+
+
 def fetch_html(conn, box, key):
     """쪽지의 서식 원문(HTML 조각). 없으면 ''."""
     table = "tbl_send" if box == "sent" else "tbl_recv"

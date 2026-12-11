@@ -436,6 +436,11 @@ class FakePc:
                 "at": at if m["key"] % 2 == 0 or i % 2 == 0 else ""} for i, n in enumerate(names)]
         return {"t": "acks", "key": m["key"], "list": lst, "recall": any(not x["at"] for x in lst)}
 
+    async def _do_unread_sent(self, req):
+        have = {x["key"] for x in self.sent}
+        keys = [k for k in req.get("keys") or [] if k in have]
+        return {"t": "unread_sent", "keys": [k for k in keys if (await self._do_acks({"key": k}))["recall"]]}
+
     async def _do_recall(self, req):
         m = self._sent_one(req)
         if not (await self._do_acks(req))["recall"]:

@@ -119,12 +119,24 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
                 Modifier.clickable { vm.toggleStar(box, key) }.padding(10.dp), size = 26.dp, desc = "별표",
             )
         }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            m?.let {
-                MessageBody(
-                    it, fetches, html, scale, page, note, onHtml = vm::setBodyHtml, onScale = vm::stepBodyScale,
-                    onFile = { i, f -> if (vm.tapFile(box, key, i, f.size)) askFile = i to f },
-                ) { who = vm.personOf(it.sender) }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                m?.let {
+                    MessageBody(
+                        it, fetches, html, scale, page, note, onHtml = vm::setBodyHtml, onScale = vm::stepBodyScale,
+                        onFile = { i, f -> if (vm.tapFile(box, key, i, f.size)) askFile = i to f },
+                    ) { who = vm.personOf(it.sender) }
+                }
+                if (box == MessageSync.SENT) Spacer(Modifier.height(64.dp))     // 떠 있는 버튼에 끝 글이 가리지 않게
+            }
+            // 보낸 쪽지: 오른쪽 아래에 「수신 확인」(모두 열었다) 또는 「미확인」, 미확인이면 그 왼쪽에 「발송 취소」
+            val a = acks
+            if (box == MessageSync.SENT && m != null && a != null) Row(
+                Modifier.align(Alignment.BottomEnd).padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (a.recall) FloatPill("발송 취소", MaterialTheme.colorScheme.error, enabled = !recalling) { askRecall = true }
+                FloatPill(if (a.recall) "미확인" else "수신 확인", if (a.recall) Color(0xFF8A6D00) else HeaderBlueDeep) { showAcks = true }
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -134,12 +146,9 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
             val cur = m
             val sent = box == MessageSync.SENT
             val other = cur?.let { c -> if (!sent) vm.personOf(c.sender) else c.sender.split(';').filter { it.isNotBlank() }.singleOrNull()?.let { vm.personOf(it) } }
-            // 보낸 쪽지는 회신 자리에 「수신확인」·「회수」 — 회수는 안 연 사람이 있을 때만(모르면 눌러 보게 둔다)
+            // 보낸 쪽지의 수신 확인·발송 취소는 본문 위에 떠 있는 버튼으로
             val acts = buildList {
-                if (sent) {
-                    add(Act.ACKS to (cur != null))
-                    add(Act.RECALL to (cur != null && acks?.recall != false && !recalling))
-                } else add(Act.REPLY to (cur != null))
+                if (!sent) add(Act.REPLY to (cur != null))
                 add(Act.FORWARD to (cur != null))
                 add(Act.COPY to (cur != null))
                 add(Act.CALL to (other != null))
@@ -151,8 +160,6 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
                         val c = cur ?: return@clickable
                         when (act) {
                             Act.REPLY -> onCompose(Draft.REPLY, c)
-                            Act.ACKS -> showAcks = true
-                            Act.RECALL -> askRecall = true
                             Act.FORWARD -> onCompose(Draft.FORWARD, c)
                             Act.COPY -> {
                                 ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("메시지", c.text))
@@ -173,25 +180,9 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
         }
     }
     if (showAcks) AcksDialog(acks, acksNote, onReload = { reloadAcks++ }, onDismiss = { showAcks = false })
-    if (askRecall) {
-        AlertDialog(
-            onDismissRequest = { askRecall = false },
-            title = { Text("보낸 메시지를 회수할까요?") },
-            text = {
-                Text(
-                    "아직 열어 보지 않은 사람에게서 사라지고, PC 쿨메신저의 보낸 메시지함과 이 폰에서도 지워집니다. " +
-                        "이미 열어 본 사람에게서는 회수되지 않습니다." +
-                        (acks?.let { "\n\n${it.list.size}명 중 ${it.read}명이 열어 보았습니다." } ?: ""),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    askRecall = false
-                    vm.recall(key) { err -> if (err == null) onBack() else vm.notify(err) }
-                }) { Text("회수") }
-            },
-            dismissButton = { TextButton(onClick = { askRecall = false }) { Text("취소") } },
-        )
+    if (askRecall) RecallDialog(acks, onDismiss = { askRecall = false }) {
+        askRecall = false
+        vm.recall(key) { err -> if (err == null) onBack() else vm.notify(err) }
     }
     askFile?.let { (i, f) ->
         AlertDialog(
@@ -210,8 +201,6 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
 /** 읽기 화면 아래 줄의 버튼들 */
 private enum class Act(val icon: Int, val label: String) {
     REPLY(R.drawable.ic_reply, "회신"),
-    ACKS(R.drawable.ic_done_all, "수신확인"),
-    RECALL(R.drawable.ic_undo, "회수"),
     FORWARD(R.drawable.ic_forward, "전달"),
     COPY(R.drawable.ic_copy, "복사"),
     CALL(R.drawable.ic_call, "내선"),
@@ -240,6 +229,35 @@ private fun AcksDialog(acks: Acks?, note: String, onReload: () -> Unit, onDismis
         confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
         dismissButton = { TextButton(onClick = onReload) { Text("새로고침") } },
     )
+}
+
+/** 보낸 쪽지 발송 취소(쿨메신저의 「회수」)를 묻는 창 — 읽기 화면과 보낸메시지 목록이 함께 쓴다 */
+@Composable
+internal fun RecallDialog(acks: Acks?, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("발송을 취소할까요?") },
+        text = {
+            Text(
+                "아직 열어 보지 않은 사람에게서 사라지고, PC 쿨메신저의 보낸 메시지함과 이 폰에서도 지워집니다. " +
+                    "이미 열어 본 사람에게서는 취소되지 않습니다." +
+                    (acks?.let { "\n\n${it.list.size}명 중 ${it.read}명이 열어 보았습니다." } ?: ""),
+            )
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("발송 취소") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
+    )
+}
+
+/** 본문 위에 떠 있는 둥근 글자 버튼 */
+@Composable
+private fun FloatPill(label: String, color: Color, enabled: Boolean = true, onClick: () -> Unit) {
+    androidx.compose.material3.Surface(
+        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(50), color = if (enabled) color else MaterialTheme.colorScheme.outline,
+        shadowElevation = 4.dp,
+    ) {
+        Text(label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp))
+    }
 }
 
 /** '2026/12/11 12:42:06' → '12/11 12:42' */

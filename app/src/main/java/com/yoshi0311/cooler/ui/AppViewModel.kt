@@ -472,7 +472,27 @@ class AppViewModel @Inject constructor(
         val f = conn.request("acks", mapOf("key" to key)).first()
         val arr = f.optJSONArray("list") ?: JSONArray()
         val list = (0 until arr.length()).map { i -> arr.getJSONObject(i).let { Ack(it.optString("name"), it.optBoolean("cc"), it.optString("at")) } }
-        return Acks(list, f.optBoolean("recall", list.any { it.at.isEmpty() }))
+        return Acks(list, f.optBoolean("recall", list.any { it.at.isEmpty() })).also { markUnread(key, it.recall) }
+    }
+
+    /** 보낸 쪽지 가운데 아직 안 연 사람이 있는 것 — 목록의 「미확인」. PC 에 물어 본 것만 안다(폰에 남지 않는다) */
+    val unreadSent = MutableStateFlow<Set<Long>>(emptySet())
+
+    private fun markUnread(key: Long, unread: Boolean) {
+        unreadSent.value = if (unread) unreadSent.value + key else unreadSent.value - key
+    }
+
+    /** 보낸메시지 목록에 보이는 쪽지들의 수신 확인을 PC 에 묻는다. PC 가 없으면 그대로 둔다 */
+    suspend fun checkSent(keys: List<Long>) {
+        if (keys.isEmpty()) return
+        val f = try {
+            conn.request("unread_sent", mapOf("keys" to JSONArray(keys))).first()
+        } catch (e: RequestError) {
+            return
+        }
+        val arr = f.optJSONArray("keys") ?: JSONArray()
+        val unread = (0 until arr.length()).map { arr.getLong(it) }.toSet()
+        unreadSent.value = unreadSent.value - keys.toSet() + unread
     }
 
     val recalling = MutableStateFlow(false)
@@ -485,10 +505,11 @@ class AppViewModel @Inject constructor(
             try {
                 val f = conn.request("recall", mapOf("key" to key)).first()
                 dao.hide(MessageSync.SENT, key)
-                notify(f.optString("note").ifBlank { "회수했습니다" })
+                markUnread(key, false)
+                notify(f.optString("note").ifBlank { "발송을 취소했습니다" })
                 done(null)
             } catch (e: RequestError) {
-                done(e.message ?: "회수하지 못했습니다")
+                done(e.message ?: "발송을 취소하지 못했습니다")
             } finally {
                 recalling.value = false
             }

@@ -102,6 +102,15 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
     // 보낸메시지 탭을 처음 열 때(또는 그 뒤 PC 가 붙었을 때) 최신 50통
     LaunchedEffect(q.box, state) { vm.selectBox(q.box) }
 
+    // 보낸메시지: 보이는 목록(앞 200통)의 수신 확인을 PC 에 물어 「미확인」을 단다. 목록이 바뀌거나 PC 가 붙을 때마다
+    val unreadSent by vm.unreadSent.collectAsStateWithLifecycle()
+    var recallKey by remember { mutableStateOf<Long?>(null) }
+    val recalling by vm.recalling.collectAsStateWithLifecycle()
+    val sentKeys = remember(rows, q.box) { if (q.box == MessageSync.SENT) rows.orEmpty().take(200).map { it.key } else emptyList() }
+    LaunchedEffect(sentKeys, state, refreshing) {
+        if (state == ConnState.Ready && !refreshing) vm.checkSent(sentKeys)
+    }
+
     // 맨 아래에 닿으면 옛 쪽지 더 불러오기. 닿은 상태나 통 수가 바뀔 때만 부르므로 실패해도 되풀이하지 않는다
     LaunchedEffect(q.box, plain, state) {
         if (!plain || state != ConnState.Ready) return@LaunchedEffect
@@ -144,6 +153,8 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
                     items(list, key = { it.key }) { row ->
                         MessageRowItem(
                             row, today, q, body = { vm.bodyOf(row.box, row.key) },
+                            unconfirmed = row.box == MessageSync.SENT && row.key in unreadSent,
+                            onRecall = { if (!recalling) recallKey = row.key },
                             onReply = { vm.startReply(row.key, onCompose) },
                             onForward = { vm.startForward(row.box, row.key, onCompose) },
                             onStar = { vm.toggleStar(row.box, row.key) },
@@ -176,6 +187,12 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
             if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp))
         }
         SearchBar(q, onScope = { vm.query.value = q.copy(scope = it) }, onText = { if (it.isEmpty() && q.text.isNotEmpty()) clears++; vm.query.value = q.copy(text = it) }, onWrite = onWrite)
+    }
+    recallKey?.let { k ->
+        RecallDialog(null, onDismiss = { recallKey = null }) {
+            recallKey = null
+            vm.recall(k) { err -> if (err != null) vm.notify(err) }
+        }
     }
 }
 
@@ -244,14 +261,14 @@ private fun marked(text: String, hit: String): AnnotatedString = buildAnnotatedS
 /** 왼쪽으로 밀면 회신(받은 쪽지만), 오른쪽으로 밀면 전달 — 줄은 제자리로 돌아온다. 길게 누르면 별표·폰에서 지우기 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageRowItem(row: MessageRow, today: LocalDate, q: InboxQuery, body: suspend () -> String, onReply: () -> Unit, onForward: () -> Unit, onStar: () -> Unit, onDelete: () -> Unit, onClick: () -> Unit) {
+private fun MessageRowItem(row: MessageRow, today: LocalDate, q: InboxQuery, body: suspend () -> String, unconfirmed: Boolean, onRecall: () -> Unit, onReply: () -> Unit, onForward: () -> Unit, onStar: () -> Unit, onDelete: () -> Unit, onClick: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     SwipeRow(
         start = R.drawable.ic_forward to "전달", end = if (row.box == MessageSync.RECV) R.drawable.ic_reply to "회신" else null,
         onSwipe = { toLeft -> if (toLeft) onReply() else onForward() },
     ) {
         Box(Modifier.background(MaterialTheme.colorScheme.background)) {
-            MessageRowCard(row, today, q, body, Modifier.combinedClickable(onClick = onClick, onLongClick = { menu = true }))
+            MessageRowCard(row, today, q, body, unconfirmed, onRecall, Modifier.combinedClickable(onClick = onClick, onLongClick = { menu = true }))
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text(if (row.starred) "별표 풀기" else "별표") }, onClick = { menu = false; onStar() })
                 DropdownMenuItem(text = { Text("폰에서 지우기") }, onClick = { menu = false; onDelete() })
@@ -262,7 +279,7 @@ private fun MessageRowItem(row: MessageRow, today: LocalDate, q: InboxQuery, bod
 
 /** 두 줄 카드: 이름(+받는 사람 요약)·날짜 / 제목·첨부 수. 안 읽은 것은 굵게 */
 @Composable
-private fun MessageRowCard(row: MessageRow, today: LocalDate, q: InboxQuery, body: suspend () -> String, modifier: Modifier) {
+private fun MessageRowCard(row: MessageRow, today: LocalDate, q: InboxQuery, body: suspend () -> String, unconfirmed: Boolean, onRecall: () -> Unit, modifier: Modifier) {
     // 찾는 중이면 맞은 글자를 칠한다: 내용 → 본문 조각, 제목 → 제목, 보낸사람 → 이름
     val hit = if (q.scope == MEANING) "" else q.text.trim()
     var open by remember(row.box, row.key) { mutableStateOf(false) }
@@ -285,6 +302,20 @@ private fun MessageRowCard(row: MessageRow, today: LocalDate, q: InboxQuery, bod
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(8.dp))
+                // 보낸 쪽지를 아직 안 연 사람이 있으면 「미확인」(모두 열었으면 아무것도 없다). 누르면 그 왼쪽에 「발송 취소」
+                if (unconfirmed) {
+                    var armed by remember(row.key) { mutableStateOf(false) }
+                    if (armed) Text(
+                        "발송 취소", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(end = 6.dp).background(MaterialTheme.colorScheme.error, RoundedCornerShape(4.dp))
+                            .clickable { armed = false; onRecall() }.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                    Text(
+                        "미확인", color = Color(0xFF8A6D00), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(end = 8.dp).border(1.dp, Color(0xFF8A6D00), RoundedCornerShape(4.dp))
+                            .clickable { armed = !armed }.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
                 Text(dateLabel(row.at, today), color = ink, fontSize = 12.sp, fontWeight = weight)
             }
             Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -61,6 +61,7 @@ PC 는 2분 넘게 차이 나는 `ts` 를 거절하고, 이미 본 `id` 는 다�
 | `t` | 넣는 것 | 답 |
 |---|---|---|
 | `acks` | `key`(보낸 쪽지) | `{"t":"acks","re":id,"key":번호,"list":[{"name":"이름","cc":참조인가,"at":"2026/12/11 12:42:06"}],"recall":true\|false}` |
+| `unread_sent` | `keys`(보낸 쪽지 번호들, 500개까지) | `{"t":"unread_sent","re":id,"keys":[아직 안 연 사람이 있는 것]}` — 보낸메시지 목록의 「미확인」(2026-12-11) |
 | `recall` | `key`(보낸 쪽지) | `{"t":"recalled","re":id,"key":번호,"note":"쿨메신저가 띄운 안내 글(없으면 빈 글자)"}` |
 
 - `acks`: PC 는 쪽지 DB 의 `tbl_send` 에서 받는 사람(`ReferenceList`)·참조(`CCList`) 번호와 `AnswerBack`(`|연 사람 수|번호|시각|번호|시각|…|`,

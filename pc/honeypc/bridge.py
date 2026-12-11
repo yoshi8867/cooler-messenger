@@ -476,6 +476,12 @@ class Bridge:
             raise ValueError("그 보낸 쪽지를 찾지 못했습니다(PC에서 지웠거나 회수했을 수 있습니다).")
         return {"t": "acks", "key": key, **got}
 
+    async def _do_unread_sent(self, req):
+        """보낸 쪽지 목록의 「미확인」 표시 — 준 번호들 가운데 아직 안 연 사람이 있는 것."""
+        keys = [k for k in (req.get("keys") or []) if isinstance(k, int)]
+        got = await asyncio.to_thread(db.unread_sent, self.conn, keys)
+        return {"t": "unread_sent", "keys": got}
+
     async def _do_recall(self, req):
         """보낸 쪽지 회수. 쿨메신저가 보낸함에서 지우면 성공."""
         key = int(req["key"])

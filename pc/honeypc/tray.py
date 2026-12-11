@@ -375,6 +375,11 @@ class App:
 
     def run(self):
         self.log(f"{APP} 시작")
+        if getattr(sys, "frozen", False):
+            # exe 는 Tk 가 제 꾸러미를 찾게 TCL_LIBRARY·TK_LIBRARY 를 임시 폴더로 잡아 둔다. 창을 만든 뒤에는
+            # 필요 없고, 남겨 두면 에이전트가 돌리는 빌드가 물려받아 Tk 데이터 빠진 exe 를 만든다(2026-12-11).
+            os.environ.pop("TCL_LIBRARY", None)
+            os.environ.pop("TK_LIBRARY", None)
         started = self.phone.start(self.cfg)
         self.icon.run_detached()
         self.root.after(500, self.refresh_icon)
