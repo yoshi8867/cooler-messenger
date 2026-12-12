@@ -197,6 +197,7 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
 | `ag_model` | `sid`, `model`(`models` 의 `v`) — 열려 있는 세션은 그 자리에서 바꾼다(다음 턴부터, `ag_ev` `kind:"model"` 이 온다). 멈춘 세션은 적어 두었다가 이어 열 때 쓴다 | `ag_sessions` |
 | `ag_name` | `sid`, `name`(60자까지) — 세션 이름 바꾸기. 폰은 머리띠의 세션 이름을 누르면 고친다 | `ag_sessions` |
 | `ag_del` | `sid` — 세션 지우기. 돌고 있으면 멈추고, 목록과 PC 의 이벤트 기록에서 뺀다(claude 가 제 폴더에 둔 대화 기록은 그대로). 폰은 서랍에서 세션을 길게 누르면 뜨는 휴지통으로 보낸다 | `ag_sessions` |
+| `ag_rewind` | `sid`, `seq`(되돌릴 내 말 — `you` 이벤트의 `seq`) — 그 말 바로 앞으로 대화를 되돌린다(2026-12-12). 쉬는 세션(`idle`·`off`)만. PC 는 claude 대화 기록(`get_session_messages`)에서 그 말을 찾아 바로 앞 기록의 uuid 를 세션에 `cut` 으로 적고, 열려 있으면 닫는다. 다음에 말을 보내 이어 열 때 `resume_session_at=cut` 으로 거기까지만 불러온다 — 세션 번호는 그대로, 첫 턴이 끝나면 `cut` 을 지운다. 첫 말·압축 전의 말은 거절. 파일은 되돌리지 않는다 | `ag_ev`(`kind:"rewind"`), `ag_sessions`, 끝에 `{"t":"ag_rewound","text":그 말}` — 폰이 입력 줄에 다시 넣는다 |
 | `ag_log` | `sid`, `since`(가진 마지막 `seq`), `n`(몇 개까지), `before`(이 `seq` 앞의 것만 — 없어도 됨) | `since` 뒤(그리고 `before` 앞)의 것 가운데 **마지막 `n`개**를 `{"t":"ag_evs","sid":…,"evs":[이벤트…]}` 묶음(180KB 아래로 나눠 여럿일 수 있다)으로, 끝에 `{"t":"ag_log","re":id,"sid":…,"seq":마지막,"before":…,"more":준 것보다 옛것이 더 있나}`. 준 것에 `init` 이 없고 `before` 도 없으면 `cmds`(마지막 `init` 의 명령어 목록)도 붙는다. `n` 이 없으면(2026-12-11 전의 폰) 빠진 것을 `ag_ev` 로 하나씩 주고 `more`·`before` 는 없다 |
 
 ### 파일 올리기 (2026-12-12)
@@ -237,6 +238,7 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
 | `asked` | `ask`, `allow`, `by`: `"phone"`/`"timeout"`/`"stop"`, `keep`(계속 허용으로 답했으면 그 규칙, 아니면 빈 글자) |
 | `done` | `ok`, `turns`, `cost`(SDK 가 주는 달러 값 — 구독이라 청구액은 아니다, 세션 누계), `model`(지금 모델), `ctx`(컨텍스트 창을 쓴 비율 %, `/context` 와 같은 값 — 못 얻으면 둘 다 없다. 폰이 입력 줄 아래에 작게 보인다) — 한 턴 끝. 상태는 idle. 슬래시 명령의 답(`/context` 따위)은 그 앞 `text` 로 온다 |
 | `err` | `why` (사용자에게 보여 줄 한국어 문장) |
+| `rewind` | `to`(되돌린 말의 `seq`), `text`(그 말) — 기록은 지우지 않는다. 폰은 `to` ≤ seq < 이 rewind 의 seq 인 것과 rewind 자신을 감춰, 같은 세션에서 그 자리부터 이어 가는 것처럼 보인다. 상태는 off(다음 말이 `cut` 에서 다시 연다) |
 
 - 한 봉투 알맹이 200KB 아래(프레임 512KB 한도 — 두 겹 base64 로 약 1.8×1.4배 붓는다).
 

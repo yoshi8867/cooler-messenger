@@ -18,8 +18,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.yoshi0311.cooler.data.net.AgUpload
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.draw.clip
+import com.yoshi0311.cooler.data.net.RequestError
+import com.yoshi0311.cooler.data.net.visibleEvs
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -403,10 +412,11 @@ private fun FolderPicker(vm: AppViewModel, root: String, onDismiss: () -> Unit, 
 
 @Composable
 private fun Body(
-    vm: AppViewModel, sess: AgSession?, evs: List<AgEv>, cmds: List<String>, root: String?, term: Boolean,
+    vm: AppViewModel, sess: AgSession?, raw: List<AgEv>, cmds: List<String>, root: String?, term: Boolean,
     older: Boolean, fetching: Boolean, guarded: (() -> Unit) -> Unit,
 ) {
     val ag = vm.agent
+    val evs = remember(raw) { visibleEvs(raw) }                     // 되돌리기로 감춘 것은 뺀다 — 같은 세션에서 그 자리부터 다시 이어 가는 것처럼 보인다
     // 글과 깜박이 자리를 함께 쥔다 — 자동완성으로 글을 갈아 끼울 때 깜박이를 글 끝으로 보내려고
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     val input = field.text
@@ -466,7 +476,7 @@ private fun Body(
     val status: @Composable () -> Unit = {
         StatusLine(
             head = listOfNotNull((sess?.dir ?: dir)?.let { dirLabel(it, root) }, sess?.let { stateLabel(it.state) } ?: "새 세션").joinToString(" · "),
-            model = modelLabel(modelId).ifEmpty { "기본 모델" }, tail = if (ctx >= 0) "컨텍스트 $ctx%" else "", term = term, models = models,
+            model = modelLabel(modelId).ifEmpty { "기본 모델" }, tail = if (ctx >= 0) "ctx $ctx%" else "", term = term, models = models,
             isCurrent = { m -> if (sess == null) m.value == newModel else m.value != "default" && m.id == modelId },
             onPick = { m -> if (sess == null) newModel = m.value else guarded { ag.setModel(sess.sid, m.value) } },
         )
@@ -486,6 +496,27 @@ private fun Body(
             if ((up.position - down.position).getDistance() < viewConfiguration.touchSlop) { focus.clearFocus(); keyboard?.hide() }
         }
     }
+    // ＋ 메뉴: 첨부 · 대화 압축(/compact) · 되돌리기. 압축·되돌리기는 세션이 쉬고 있을 때만(일하는 중이면 흐리게)
+    val calm = sess != null && (sess.state == "idle" || sess.state == "off")
+    var squeezing by remember(sid) { mutableStateOf(false) }        // 압축할까요?
+    var rewinding by remember(sid) { mutableStateOf(false) }        // 되돌릴 질문 고르기
+    val plus: @Composable () -> Unit = {
+        PlusMenu(term, calm, onAttach = attach, onCompact = { squeezing = true }, onRewind = { rewinding = true })
+    }
+    if (squeezing && sess != null) AlertDialog(
+        onDismissRequest = { squeezing = false },
+        icon = { Ic(R.drawable.ic_compress, MaterialTheme.colorScheme.primary, size = 26.dp) },
+        title = { Text("대화를 압축할까요?", fontSize = 17.sp) },
+        text = {
+            Text("지금까지의 대화를 요약해 컨텍스트를 비웁니다" + (if (ctx >= 0) " (지금 ctx $ctx%)" else "") + ".\n압축하기 전의 질문으로는 되돌릴 수 없게 됩니다.", fontSize = 14.sp)
+        },
+        confirmButton = { TextButton(onClick = { squeezing = false; guarded { ag.compact(sess) } }) { Text("압축") } },
+        dismissButton = { TextButton(onClick = { squeezing = false }) { Text("취소") } },
+    )
+    if (rewinding && sess != null) RewindSheet(
+        evs = evs, older = older, term = term, onDismiss = { rewinding = false },
+        onRewind = { e -> ag.rewind(sess.sid, e.seq).also { t -> setInput(t); rewinding = false } },
+    )
     val send = {
         val text = input.trim()
         guarded {
@@ -557,11 +588,12 @@ private fun Body(
         uploading?.let { UploadChip(it, term) { ag.cancelUpload() } }
         if (term) TermInput(
             field, { field = it }, ghost = hits.firstOrNull()?.drop(typed.length).orEmpty(), onComplete = { hits.firstOrNull()?.let { setInput("/$it ") } },
-            can = can, status = status, onSend = send, onAttach = attach,
+            can = can, status = status, onSend = send, plus = plus,
         )
         else Column(Modifier.fillMaxWidth().keyboardPadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = 2.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = attach) { Ic(R.drawable.ic_attach, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.rotate(45f), size = 22.dp, desc = "파일 첨부") }
+            Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                plus()
+                Spacer(Modifier.size(4.dp))
                 OutlinedTextField(field, { field = it }, Modifier.weight(1f), maxLines = 6)
                 Spacer(Modifier.size(6.dp))
                 Button(onClick = send, enabled = can) { Text("보내기") }
@@ -571,7 +603,7 @@ private fun Body(
     }
 }
 
-/** 입력 줄 아래 작은 글씨 한 줄: 「폴더 · 상태 · 모델 ▾ · 컨텍스트 N%」. 모델을 누르면 고를 수 있는 모델이 펼쳐진다(목록은 PC 의 claude 가 알려 준 것) */
+/** 입력 줄 아래 작은 글씨 한 줄: 「폴더 · 상태 · 모델 ▾ · ctx N%」. 모델을 누르면 고를 수 있는 모델이 펼쳐진다(목록은 PC 의 claude 가 알려 준 것) */
 @Composable
 private fun StatusLine(head: String, model: String, tail: String, term: Boolean, models: List<AgModel>, isCurrent: (AgModel) -> Boolean, onPick: (AgModel) -> Unit) {
     val dim = if (term) TermDim else MaterialTheme.colorScheme.onSurfaceVariant
@@ -610,7 +642,7 @@ internal fun modelLabel(id: String): String {
  * 빈 칸에는 아무 안내도 적지 않는다. 자동완성(ghost = 맨 위 명령어의 남은 글자)이 있을 때만 그것이 친 글 뒤에 흐리게 이어 보이고 「tab」 단추가 나온다
  */
 @Composable
-private fun TermInput(field: TextFieldValue, onField: (TextFieldValue) -> Unit, ghost: String, onComplete: () -> Unit, can: Boolean, status: @Composable () -> Unit, onSend: () -> Unit, onAttach: () -> Unit) {
+private fun TermInput(field: TextFieldValue, onField: (TextFieldValue) -> Unit, ghost: String, onComplete: () -> Unit, can: Boolean, status: @Composable () -> Unit, onSend: () -> Unit, plus: @Composable () -> Unit) {
     val style = TextStyle(color = TermText, fontFamily = Mono, fontSize = 15.sp, lineHeight = 21.sp)
     Column(Modifier.fillMaxWidth().keyboardPadding().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 4.dp)) {
         Row(Modifier.fillMaxWidth().border(1.dp, if (can) TermOrange else TermLine, RoundedCornerShape(6.dp))) {
@@ -631,16 +663,140 @@ private fun TermInput(field: TextFieldValue, onField: (TextFieldValue) -> Unit, 
             )
             if (ghost.isNotEmpty()) Text("tab", color = TermAsk, fontFamily = Mono, fontSize = 13.sp,
                 modifier = Modifier.align(Alignment.Bottom).padding(vertical = 6.dp).border(1.dp, TermAsk, RoundedCornerShape(4.dp)).clickable(onClick = onComplete).padding(horizontal = 10.dp, vertical = 7.dp))
-            // 클립과 ⏎ 를 한 줄로 묶어 위아래 가운데를 맞춘다
-            Row(Modifier.align(Alignment.Bottom), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.padding(start = 4.dp).size(36.dp).clickable(onClickLabel = "파일 첨부", onClick = onAttach), contentAlignment = Alignment.Center) {
-                    Ic(R.drawable.ic_attach, TermDim, Modifier.rotate(45f), size = 20.dp, desc = "파일 첨부")
-                }
+            // ＋ 와 ⏎ 를 한 줄로 묶어 위아래 가운데를 맞춘다
+            Row(Modifier.align(Alignment.Bottom).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                plus()
                 Text("⏎", color = if (can) TermBg else TermDim, fontFamily = Mono, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(6.dp).background(if (can) TermOrange else Color.Transparent, RoundedCornerShape(4.dp)).clickable(enabled = can, onClick = onSend).padding(horizontal = 12.dp, vertical = 6.dp))
             }
         }
         Box(Modifier.padding(start = 4.dp)) { status() }
+    }
+}
+
+/** 입력 줄 왼쪽(명령창 모양은 ⏎ 왼쪽)의 ＋: 누르면 첨부 · 대화 압축 · 되돌리기가 펼쳐진다. 열려 있는 동안 ＋ 가 ×(45°)로 돈다 */
+@Composable
+private fun PlusMenu(term: Boolean, calm: Boolean, onAttach: () -> Unit, onCompact: () -> Unit, onRewind: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val accent = if (term) TermOrange else MaterialTheme.colorScheme.primary
+    val turn by animateFloatAsState(if (open) 45f else 0f, label = "plus")
+    Box {
+        Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClickLabel = "첨부·압축·되돌리기") { open = true }, contentAlignment = Alignment.Center) {
+            Ic(R.drawable.ic_add, if (open) accent else if (term) TermDim else MaterialTheme.colorScheme.onSurfaceVariant, Modifier.rotate(turn), size = 24.dp, desc = "더 보기")
+        }
+        DropdownMenu(
+            expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(14.dp),
+            containerColor = if (term) TermBar else MaterialTheme.colorScheme.surfaceContainer,
+            border = if (term) BorderStroke(1.dp, TermLine) else null,
+        ) {
+            val why = if (calm) null else "일하는 중에는 쓸 수 없어요"
+            PlusItem(R.drawable.ic_attach, 45f, "파일 첨부", "PC로 올리고 경로를 넣어요", term, true) { open = false; onAttach() }
+            PlusItem(R.drawable.ic_compress, 0f, "대화 압축", why ?: "/compact · 요약해서 컨텍스트 비우기", term, calm) { open = false; onCompact() }
+            PlusItem(R.drawable.ic_history, 0f, "되돌리기", why ?: "이전 질문 시점으로 돌아가기", term, calm) { open = false; onRewind() }
+        }
+    }
+}
+
+/** ＋ 메뉴 한 줄: 둥근 네모 안의 아이콘(강조색), 제목과 작은 설명 */
+@Composable
+private fun PlusItem(icon: Int, turn: Float, title: String, sub: String, term: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val accent = if (term) TermOrange else MaterialTheme.colorScheme.primary
+    val fg = if (term) TermText else MaterialTheme.colorScheme.onSurface
+    val dim = if (term) TermDim else MaterialTheme.colorScheme.onSurfaceVariant
+    val a = if (enabled) 1f else 0.4f
+    DropdownMenuItem(
+        enabled = enabled, onClick = onClick, modifier = Modifier.widthIn(min = 248.dp),
+        leadingIcon = {
+            Box(Modifier.size(34.dp).background(accent.copy(alpha = 0.14f * a), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                Ic(icon, accent.copy(alpha = a), Modifier.rotate(turn), size = 19.dp)
+            }
+        },
+        text = {
+            Column(Modifier.padding(vertical = 4.dp)) {
+                Text(title, color = fg.copy(alpha = a), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(sub, color = dim.copy(alpha = a), fontSize = 11.sp)
+            }
+        },
+    )
+}
+
+/**
+ * 되돌리기: 내가 보낸 질문들(최근 것이 위)을 카드로 보이고, 하나를 누르면 확인을 받는다. 되면 그 질문 바로 앞으로 돌아가(같은 세션)
+ * 그 질문을 입력 줄에 다시 넣는다 — 고쳐서 다시 보내면 된다. 슬래시 명령은 고를 수 없고, 세션의 첫 질문도(그 앞이 없다) 고를 수 없다 —
+ * 더 옛 이벤트가 PC 에 남아 있으면(older) 받아 둔 첫 질문은 세션의 첫 질문이 아니다
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RewindSheet(evs: List<AgEv>, older: Boolean, term: Boolean, onDismiss: () -> Unit, onRewind: suspend (AgEv) -> Unit) {
+    class Turn(val you: AgEv, val tools: Int, val reply: String)
+    val turns = remember(evs) {
+        val starts = evs.indices.filter { evs[it].kind == "you" }
+        starts.mapIndexed { k, i ->
+            val part = evs.subList(i + 1, starts.getOrNull(k + 1) ?: evs.size)
+            Turn(evs[i], part.count { it.kind == "tool" }, part.firstOrNull { it.kind == "text" }?.text.orEmpty().replace('\n', ' '))
+        }.let { if (older) it else it.drop(1) }.filter { !it.you.text.trimStart().startsWith("/") }.reversed()
+    }
+    var pick by remember { mutableStateOf<Turn?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var why by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val fg = if (term) TermText else MaterialTheme.colorScheme.onSurface
+    val dim = if (term) TermDim else MaterialTheme.colorScheme.onSurfaceVariant
+    val accent = if (term) TermOrange else MaterialTheme.colorScheme.primary
+    val card = if (term) Color(0xFF2A2A2A) else MaterialTheme.colorScheme.surfaceContainerHigh
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = if (term) TermBar else MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(34.dp).background(accent.copy(alpha = 0.14f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                    Ic(R.drawable.ic_history, accent, size = 20.dp)
+                }
+                Text("되돌리기", color = fg, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp))
+            }
+            Text("고른 질문 바로 앞으로 돌아갑니다. 질문은 입력창에 다시 넣어 드려요.", color = dim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp, bottom = 14.dp))
+            if (turns.isEmpty()) Text("되돌릴 질문이 없습니다. (첫 질문으로는 되돌릴 수 없어요 — 새 세션을 여세요)", color = dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 20.dp))
+            LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(turns, key = { _, t -> t.you.seq }) { k, t ->
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(card)
+                            .clickable { pick = t; why = null }.padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (k == 0) "마지막 질문" else "${k}개 전", color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            if (t.tools > 0) Text("도구 ${t.tools}번", color = dim, fontSize = 11.sp)
+                        }
+                        Text(t.you.text, color = fg, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                        if (t.reply.isNotEmpty()) Text("↳ " + t.reply, color = dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+            }
+        }
+    }
+    pick?.let { t ->
+        val k = turns.indexOf(t)
+        AlertDialog(
+            onDismissRequest = { if (!busy) pick = null },
+            title = { Text("여기로 되돌릴까요?", fontSize = 17.sp) },
+            text = {
+                Column {
+                    Text(t.you.text, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)).padding(10.dp))
+                    Text(
+                        (if (k > 0) "이 질문과 그 뒤 질문 ${k}개, 그 답들이" else "이 질문과 그 답이") + " 대화에서 빠지고, 질문은 입력창에 다시 들어갑니다.\nPC에서 이미 바뀐 파일은 그대로 남습니다.",
+                        fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp),
+                    )
+                    why?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp)) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    busy = true; why = null
+                    scope.launch {
+                        try { onRewind(t.you); pick = null } catch (e: RequestError) { why = e.message } finally { busy = false }
+                    }
+                }) { Text(if (busy) "되돌리는 중…" else "되돌리기") }
+            },
+            dismissButton = { TextButton(onClick = { pick = null }, enabled = !busy) { Text("취소") } },
+        )
     }
 }
 

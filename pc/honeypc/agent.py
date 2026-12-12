@@ -202,6 +202,26 @@ def _result_text(content):
     return content or ""
 
 
+def visible(evs):
+    """되돌리기로 감춰진 것을 뺀 이벤트들. rewind 이벤트(seq R, to T)는 T ≤ seq < R 을 감추고, 자신도 보이지 않는다."""
+    cuts = [(e.get("to") or 0, e["seq"]) for e in evs if e.get("kind") == "rewind"]
+    return [e for e in evs if e.get("kind") != "rewind" and not any(t <= e["seq"] < r for t, r in cuts)]
+
+
+def prompt_text(m):
+    """claude 대화 기록(SessionMessage)이 사람이 친 말이면 그 글(앞뒤 공백 없이), 아니면 None —
+    도구 결과·슬래시 명령(<command-…>)·끼워 넣은 알림(<…>)·「[Request interrupted…]」는 말이 아니다."""
+    if m.type != "user":
+        return None
+    c = (m.message or {}).get("content")
+    if isinstance(c, list):
+        if any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c):
+            return None
+        c = "".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
+    t = str(c or "").strip()
+    return None if not t or t.startswith(("<", "[Request interrupted")) else t
+
+
 def pair_link(akey):
     return f"cooler://agent?k={wire.key_to_text(akey)}"
 
@@ -218,8 +238,9 @@ class AgentError(Exception):
 
 
 class Session:
-    def __init__(self, ag, sid, dir_name, name, seq, resume, model=None):
+    def __init__(self, ag, sid, dir_name, name, seq, resume, model=None, cut=None):
         self.ag, self.sid, self.dir, self.name, self.seq, self.resume = ag, sid, dir_name, name, seq, resume
+        self.cut = cut                                  # 되돌리기: 이을 때 대화를 이 기록(uuid)까지만 불러온다. 첫 턴이 끝나면 지운다(그 뒤로는 새 갈래가 끝이다)
         self.model = model or None                      # 폰에서 고른 모델(ag.models 의 v). None = claude 의 기본
         self.model_id = ag.model_id(self.model)         # 지금 쓰는 모델의 진짜 이름(claude-…) — init·done 이 알려 주면 그것
         self.path = ag.where(dir_name)
@@ -253,6 +274,7 @@ class Session:
             add_dirs=[self.ag.updir],                   # 폰이 올린 파일(다운로드\꿀메신저)을 묻지 않고 읽게
             model=None if self.model in (None, "default") else self.model,
             resume=self.sid if self.resume else None, session_id=None if self.resume else self.sid,
+            resume_session_at=self.cut if self.resume and self.cut else None,
             can_use_tool=self._can_use,
             hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[self._pre], timeout=self.ag.ask_wait + 30)]},
             stderr=lambda s: None)
@@ -297,7 +319,7 @@ class Session:
         elif k == "ResultMessage":
             if not self.said and m.result:
                 await self.text(m.result)
-            self.said, self.state = False, "idle"
+            self.said, self.state, self.cut = False, "idle", None
             await self.ev("done", ok=not m.is_error, turns=m.num_turns, cost=m.total_cost_usd, **await self._ctx())
             self.ag.audit(f"{self.sid[:8]} 턴 끝 ok={not m.is_error} turns={m.num_turns}")
             self.ag.save_book()
@@ -449,6 +471,8 @@ class Agent:
     def save_book(self):
         for sid, s in self.live.items():
             self.book[sid] = {"dir": s.dir, "name": s.name, "seq": s.seq, "at": int(time.time() * 1000), "model": s.model}
+            if s.cut:
+                self.book[sid]["cut"] = s.cut
         self._save("sessions.json", self.book)
 
     def audit(self, line):
@@ -719,7 +743,7 @@ class Agent:
             if b is None or _rel(b["dir"]) != d:
                 raise AgentError("이어 갈 세션을 찾지 못했습니다.")
             # 꿀메신저PC 가 턴 도중에 꺼지면 sessions.json 의 seq 가 낡는다 — 그대로 이으면 폰이 가진 번호를 다시 써서 폰이 버린다
-            s = Session(self, old, d, b["name"], max(b["seq"], self.last_seq(old)), resume=True, model=model or b.get("model"))
+            s = Session(self, old, d, b["name"], max(b["seq"], self.last_seq(old)), resume=True, model=model or b.get("model"), cut=b.get("cut"))
         else:
             if not text.strip():
                 raise AgentError("첫 말을 적어 주세요.")
@@ -833,15 +857,12 @@ class Agent:
         self.save_book()
         return self.sessions()
 
-    async def _do_ag_log(self, req):
-        """지난 이벤트 다시 주기. `n` 이 있으면 `since` 보다 뒤(그리고 `before` 가 있으면 그 앞)의 것 가운데 **마지막 n개**를
-        ag_evs 묶음으로 준다 — 폰은 열 때 끝의 얼마만 받고, 더 옛것은 `before` 로 거슬러 받는다. `n` 이 없으면(옛 폰) 하나씩 ag_ev 로."""
-        sid, since = str(req.get("sid", "")), int(req.get("since") or 0)
-        n, before = int(req.get("n") or 0), int(req.get("before") or 0)
+    def _events(self, sid):
+        """세션의 이벤트 기록 전부(seq 순). ponytail: 파일은 자르지 않고 통째로 읽는다. 커지면 돌려 쓰기"""
         evs = []
         try:
             with open(self.file(sid + ".jsonl"), encoding="utf-8") as f:
-                for line in f:                          # ponytail: 파일은 자르지 않고 통째로 읽는다. 커지면 돌려 쓰기
+                for line in f:
                     try:
                         e = json.loads(line)
                     except ValueError:
@@ -850,6 +871,57 @@ class Agent:
                         evs.append(e)
         except (OSError, ValueError):
             pass
+        return evs
+
+    async def _do_ag_rewind(self, req):
+        """되돌리기: 폰이 고른 내 말(you 이벤트의 seq) 바로 앞까지만 남기고 같은 세션을 잇는다.
+        claude 의 대화 기록에서 그 말을 찾아 그 앞 기록의 uuid 를 cut 으로 적어 두면, 다음에 말을 보내 이어 열 때 거기까지만 불러온다
+        (resume_session_at — 세션 번호는 그대로다). 이벤트 기록은 지우지 않고 rewind 이벤트(to = 고른 말의 seq)를 붙인다 —
+        폰은 to 부터 그 rewind 까지를 감춘다. 고른 말의 글은 답에 실어 폰이 입력 줄에 다시 넣는다. 파일은 되돌리지 않는다."""
+        sid, seq = str(req.get("sid", "")), int(req.get("seq") or 0)
+        b = self.book.get(sid)
+        if b is None:
+            raise AgentError("그 세션을 찾지 못했습니다.")
+        s = self.live.get(sid)
+        if s is not None and s.state not in ("idle", "off"):
+            raise AgentError("일하는 중에는 되돌릴 수 없습니다 — 끝나거나 정지한 뒤에 해 주세요.")
+        evs = self._events(sid)
+        you = [e for e in visible(evs) if e.get("kind") == "you"]
+        i = next((k for k, e in enumerate(you) if e["seq"] == seq), None)
+        if i is None:
+            raise AgentError("되돌릴 말을 찾지 못했습니다.")
+        text = str(you[i].get("text") or "").strip()
+        later = sum(1 for e in you[i + 1:] if str(e.get("text") or "").strip() == text)    # 같은 글을 뒤에 또 보냈으면 그만큼 끝에서 건너뛴다
+        from claude_agent_sdk import get_session_messages
+        msgs = await asyncio.to_thread(get_session_messages, sid, self.where(b["dir"]))
+        hits = [k for k, m in enumerate(msgs) if prompt_text(m) == text]
+        if len(hits) <= later:
+            raise AgentError("그 시점의 대화를 찾지 못했습니다 (압축하기 전의 말은 되돌릴 수 없습니다).")
+        k = hits[-1 - later]
+        if k == 0:
+            raise AgentError("첫 말로는 되돌릴 수 없습니다 — 새 세션을 열어 주세요.")
+        if s is not None:                               # 쉬고 있는 세션은 닫는다 — 다음 말이 cut 에서 다시 연다
+            await s.stop()
+            self.save_book()                            # save_book 은 book 의 줄을 새 dict 로 갈아 끼운다 — 다시 잡는다
+            self.live.pop(sid, None)
+            b = self.book[sid]
+        n = max(b["seq"], self.last_seq(sid)) + 1
+        e = {"t": "ag_ev", "sid": sid, "seq": n, "kind": "rewind", "to": seq, "text": text}
+        with open(self.file(sid + ".jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(e, ensure_ascii=False) + "\n")
+        b.update(seq=n, cut=msgs[k - 1].uuid)
+        self._save("sessions.json", self.book)
+        self.audit(f"{sid[:8]} 되돌림 → seq {seq} 앞 ({brief(text, 80)!r})")
+        await self.send(e)
+        await self.send(self.sessions())
+        return {"t": "ag_rewound", "sid": sid, "text": text}
+
+    async def _do_ag_log(self, req):
+        """지난 이벤트 다시 주기. `n` 이 있으면 `since` 보다 뒤(그리고 `before` 가 있으면 그 앞)의 것 가운데 **마지막 n개**를
+        ag_evs 묶음으로 준다 — 폰은 열 때 끝의 얼마만 받고, 더 옛것은 `before` 로 거슬러 받는다. `n` 이 없으면(옛 폰) 하나씩 ag_ev 로."""
+        sid, since = str(req.get("sid", "")), int(req.get("since") or 0)
+        n, before = int(req.get("n") or 0), int(req.get("before") or 0)
+        evs = self._events(sid) if sid in self.book else []
         if n <= 0:                                      # 옛 폰: 빠진 것을 하나씩
             last = since
             for e in evs[-KEEP_EV:]:
