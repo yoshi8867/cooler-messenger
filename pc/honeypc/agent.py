@@ -599,7 +599,7 @@ class Agent:
     async def _do_ag_ok(self, req):
         f = self.asks.get((str(req.get("sid", "")), str(req.get("ask", ""))))
         if f is None or f.done():
-            raise AgentError("이미 끝난 승인 요청입니다.")
+            raise AgentError("이미 끝난 권한 요청입니다.")
         sid, ask, allow = str(req.get("sid", "")), str(req.get("ask", "")), bool(req.get("allow"))
         keep = self.keeps.get((sid, ask))
         f.set_result((allow, "phone", str(req.get("why") or "")))
@@ -614,7 +614,7 @@ class Agent:
         """승인 방식 바꾸기(PERMS). PC 에 하나 — 모든 세션에 곧바로 먹는다."""
         mode = str(req.get("mode") or "")
         if mode not in PERMS:
-            raise AgentError("모르는 승인 방식입니다.")
+            raise AgentError("모르는 권한 모드입니다.")
         self.perm = mode
         self._save("perm.json", {"mode": mode})
         self.audit(f"승인 방식 → {mode}")

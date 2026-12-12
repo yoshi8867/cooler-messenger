@@ -77,7 +77,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     private val _models = MutableStateFlow<List<AgModel>>(emptyList())
     val models: StateFlow<List<AgModel>> = _models
     private val _perm = MutableStateFlow("")
-    /** PC 의 승인 방식: ask(매번 묻기) · edits(파일 고치기는 묻지 않기) · auto(묻지 않기). "" 은 아직 모름(옛 PC) */
+    /** PC 의 권한 모드: ask(Default) · edits(Accept edits) · auto(Bypass permissions). "" 은 아직 모름(옛 PC) */
     val perm: StateFlow<String> = _perm
     /** 보고 있는 세션. null 이면 새 세션 쓰기 */
     val current = MutableStateFlow<String?>(null)
@@ -146,7 +146,7 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
             if (!idleLock()) drain()
         }
         // 승인 요청: 잠금이 풀려 있으면 방금 연 속봉투에서 [onEv] 가 내용과 단추가 든 알림을 띄웠다. 잠겨 있으면 내용을 모르니 알리기만 한다
-        if (hint == "ask" && !notifier.appVisible && _locked.value) notifier.agentNotice("에이전트가 승인을 기다립니다", "꿀메신저를 열어 허용·거부를 골라 주세요")
+        if (hint == "ask" && !notifier.appVisible && _locked.value) notifier.agentNotice("에이전트가 권한을 요청합니다","꿀메신저를 열어 허용·거부를 골라 주세요")
     }
 
     private fun drain() {

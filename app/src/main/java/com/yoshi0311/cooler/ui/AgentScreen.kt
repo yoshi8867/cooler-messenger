@@ -137,7 +137,7 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { ag.notices.collect { vm.notify(it) } }
     // 잠겨 있으면 「잠금 풀기」를 누르지 않아도 지문 창을 바로 띄운다 — 탭을 열 때·앱으로 돌아올 때·쓰다가 잠겼을 때 한 번씩.
-    // 취소하면 다시 띄우지 않는다(화면의 「잠금 풀기」로 푼다). 탭이나 앱을 나갔다 오면 다시 띄운다
+    // 취소하면 다시 띄우지 않는다(빈 화면을 누르면 다시 뜬다). 탭이나 앱을 나갔다 오면 다시 띄운다
     var prompted by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { prompted = false }
     val autoUnlock = {
@@ -173,24 +173,35 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
         drawerContent = {
             ModalDrawerSheet(Modifier.widthIn(max = 320.dp)) {
                 Column(Modifier.statusBarsPadding().padding(12.dp)) {
-                    // 새 세션: 누르면 곧장 PC 의 기본 폴더(바탕화면)에서. 다른 폴더는 「다른 폴더…」에서 타고 내려가 고르고, 최근에 쓴 폴더는 아래 줄에
+                    // 새 세션: 누르면 곧장 PC 의 기본 폴더(Desktop/)에서. 다른 곳은 「경로…」에서 타고 내려가 고르고, 최근에 쓴 경로는 아래 줄에
                     val pick = { d: String -> ag.open(null); newDir = d; scope.launch { drawer.close() } }
                     if (root == null) Text("PC에서 폴더 정보를 받는 중입니다…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
                             OutlinedButton(onClick = { pick("") }) { Text("＋ 새 세션") }
-                            OutlinedButton(onClick = { picking = true }) { Text("다른 폴더…") }
+                            OutlinedButton(onClick = { picking = true }) { Text("경로…") }
                         }
                         val others = recent.filter { it.isNotEmpty() }.take(6)
                         if (others.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            others.forEach { d -> TextButton(onClick = { pick(d) }) { Text(d.substringAfterLast('/'), maxLines = 1) } }
+                            others.forEach { d -> TextButton(onClick = { pick(d) }) { Text(dirLabel(d, root), maxLines = 1) } }
                         }
                     }
                     if (picking) FolderPicker(vm, root.orEmpty(), onDismiss = { picking = false }) { d -> picking = false; pick(d) }
                     HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                    // 승인 방식: PC 에 하나 — 모든 세션에 곧바로 먹는다. 옛 PC(모름)는 고르지 못한다
-                    Text("승인 방식", fontWeight = FontWeight.Bold)
-                    if (perm.isEmpty()) Text("PC의 꿀메신저PC를 새 판으로 바꾸면 고를 수 있습니다", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // 권한 모드(Claude Code 의 permission mode): PC 에 하나 — 모든 세션에 곧바로 먹는다. 옛 PC(모름)는 고르지 못한다.
+                    // 접고 펼 수 있다 — 접으면 제목 줄에 지금 모드만 보인다(처음엔 접혀 있다)
+                    var permOpen by rememberSaveable { mutableStateOf(false) }
+                    Row(Modifier.fillMaxWidth().clickable { permOpen = !permOpen }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("권한 모드", fontWeight = FontWeight.Bold)
+                        val curName = PERM_MODES.firstOrNull { it.first == perm }?.second
+                        if (curName != null) Text(
+                            " · $curName", fontSize = 14.sp, color = if (perm == "auto") Danger else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, modifier = Modifier.weight(1f),
+                        ) else Spacer(Modifier.weight(1f))
+                        Chevron(permOpen, { permOpen = !permOpen }, MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (!permOpen) Unit
+                    else if (perm.isEmpty()) Text("PC의 꿀메신저PC를 새 판으로 바꾸면 고를 수 있습니다", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else PERM_MODES.forEach { (v, name, note) ->
                         Row(
                             Modifier.fillMaxWidth().clickable { if (perm != v) guarded { ag.setPerm(v) } }.padding(vertical = 2.dp),
@@ -263,11 +274,8 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
                         "교무실 PC 꿀메신저PC의 설정 → 「에이전트 연동…」 QR을 폰 카메라로 찍어 주세요. " +
                         "열쇠는 이 폰의 지문(생체인증)에 묶여, 30분 동안 쓰지 않으면 다시 잠깁니다.",
                 )
-                locked -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("잠겨 있습니다", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text("지문(생체인증)으로 풉니다. 30분 동안 쓰지 않으면 다시 잠깁니다.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
-                    Button(onClick = { unlockAgent(ctx, { ag.unlocked() }, { vm.notify(it) }) }) { Text("잠금 풀기") }
-                }
+                // 잠겨 있으면 빈 화면 — 지문 창은 저절로 뜬다. 취소했으면 빈 곳을 눌러 다시 띄운다
+                locked -> Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) { unlockAgent(ctx, { ag.unlocked() }, { vm.notify(it) }) })
                 else -> Body(vm, sess, events[current].orEmpty(), cmds[current].orEmpty(), root, term, older = current in older, fetching = current in fetching, ::guarded)
             }
         }
@@ -278,10 +286,16 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
 private var newDir by mutableStateOf<String?>(null)
 private var newModel by mutableStateOf("")              // 새 세션에 쓸 모델([AgModel.value]). "" = claude 의 기본
 
-/** 세션 폴더(기본 폴더에서 본 상대 경로)를 보이는 글로. "" 은 기본 폴더 이름 */
-private fun dirLabel(d: String, root: String?) = d.ifEmpty { root ?: "기본 폴더" }
+/**
+ * 세션 폴더(기본 폴더에서 본 상대 경로)를 경로 글로 — 기본 폴더 이름부터, 끝에 「/」: "" → `Desktop/`, "dev" → `Desktop/dev/`.
+ * 기본 폴더는 바탕화면이다(한글 윈도우의 OneDrive 「바탕 화면」도 Desktop 으로 적는다)
+ */
+private fun dirLabel(d: String, root: String?): String {
+    val top = (root ?: "Desktop").let { if (it == "바탕 화면") "Desktop" else it }
+    return if (d.isEmpty()) "$top/" else "$top/$d/"
+}
 
-/** 「다른 폴더…」: PC 의 기본 폴더에서 시작해 하위 폴더를 눌러 들어가고, 「여기서 열기」로 고른다 */
+/** 「경로…」: PC 의 기본 폴더에서 시작해 하위 폴더를 눌러 들어가고, 「여기서 열기」로 고른다 */
 @Composable
 private fun FolderPicker(vm: AppViewModel, root: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val ag = vm.agent
@@ -291,7 +305,7 @@ private fun FolderPicker(vm: AppViewModel, root: String, onDismiss: () -> Unit, 
     val subs = listing?.takeIf { it.first == at }?.second
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (at.isEmpty()) root else "$root/$at", maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 16.sp) },
+        title = { Text(dirLabel(at, root), maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 16.sp) },
         text = {
             LazyColumn(Modifier.heightIn(max = 380.dp)) {
                 if (at.isNotEmpty()) item(key = "..") {
@@ -543,7 +557,7 @@ private fun TermWelcome(dir: String?) {
             withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("Claude Code") }
             append("!")
         }, color = TermText, fontFamily = Mono, fontSize = 14.sp)
-        Text("/ 로 명령어 · 셸 명령은 폰에서 승인", color = TermDim, fontFamily = Mono, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+        Text("/ 로 명령어 · 셸 명령은 폰에서 허락", color = TermDim, fontFamily = Mono, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         Text("cwd: " + (dir ?: "—") + " (PC)", color = TermDim, fontFamily = Mono, fontSize = 12.sp)
     }
 }
@@ -640,7 +654,7 @@ private fun AskCard(e: AgEv, answer: AgEv?, now: Long, term: Boolean, onAnswer: 
     // 명령창 모양: 터미널의 권한 물음처럼 연보라 테두리 상자에 명령 전문, 아래에 고를 것(허용 · 계속 허용 · 거부)
     if (term) {
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).border(1.dp, if (pending) TermAsk else TermLine, RoundedCornerShape(6.dp)).padding(10.dp)) {
-            Text("승인 요청 · ${e.tool}" + (if (e.why.isNotEmpty()) " (${e.why})" else ""), color = if (pending) TermAsk else TermDim, fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("권한 요청 · ${e.tool}" + (if (e.why.isNotEmpty()) " (${e.why})" else ""), color = if (pending) TermAsk else TermDim, fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             Text(e.brief, color = TermText, fontFamily = Mono, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(vertical = 8.dp))
             if (pending) {
                 Text("실행할까요?  $left", color = TermDim, fontFamily = Mono, fontSize = 12.sp)
@@ -663,7 +677,7 @@ private fun AskCard(e: AgEv, answer: AgEv?, now: Long, term: Boolean, onAnswer: 
     Column(
         Modifier.fillMaxWidth().padding(vertical = 4.dp).background(Color(0xFFFFF6D6), RoundedCornerShape(8.dp)).padding(10.dp),
     ) {
-        Text("승인 요청 · ${e.tool}" + (if (e.why.isNotEmpty()) " (${e.why})" else ""), color = Color(0xFF8A6D00), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text("권한 요청 · ${e.tool}" + (if (e.why.isNotEmpty()) " (${e.why})" else ""), color = Color(0xFF8A6D00), fontWeight = FontWeight.Bold, fontSize = 13.sp)
         Text(e.brief, color = Color(0xFF1B1B1B), fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
         if (pending) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(left, color = Color(0xFF6B6B6B), fontSize = 12.sp, modifier = Modifier.weight(1f))
@@ -676,11 +690,14 @@ private fun AskCard(e: AgEv, answer: AgEv?, now: Long, term: Boolean, onAnswer: 
     }
 }
 
-/** 승인 방식(값 · 이름 · 설명) — pc/honeypc/agent.py 의 PERMS 와 같다. 막아 둔 곳(꿀메신저PC 열쇠·로그인 정보)은 어느 것이든 막는다 */
+/**
+ * 권한 모드(값 · 이름 · 설명) — 이름은 Claude Code 의 permission mode(default · acceptEdits · bypassPermissions)를 따른다.
+ * 값은 pc/honeypc/agent.py 의 PERMS 와 같다. 막아 둔 곳(꿀메신저PC 열쇠·로그인 정보)은 어느 것이든 막는다
+ */
 private val PERM_MODES = listOf(
-    Triple("ask", "매번 묻기", "셸 명령, 작업 폴더 밖에 쓰기, 그 밖의 도구를 매번 묻습니다"),
-    Triple("edits", "파일 고치기는 묻지 않기", "파일 고치기는 어디든 묻지 않고, 셸 명령은 묻습니다"),
-    Triple("auto", "묻지 않기", "모두 허용합니다(.env 파일만 묻습니다). 폰을 잃으면 위험하니 잠깐만 쓰세요"),
+    Triple("ask", "Default", "도구를 쓸 때마다 허락을 요청합니다"),
+    Triple("edits", "Accept edits", "파일 편집은 바로 하고, 셸 명령은 허락을 요청합니다"),
+    Triple("auto", "Bypass permissions", "허락을 요청하지 않습니다(.env 파일만 요청합니다). 폰을 잃으면 위험하니 잠깐만 쓰세요"),
 )
 
 private fun askedLabel(e: AgEv) = when {
@@ -692,7 +709,7 @@ private fun askedLabel(e: AgEv) = when {
 }
 
 private fun stateLabel(s: String) = when (s) {
-    "run" -> "일하는 중"; "ask" -> "승인 기다림"; "idle" -> "기다림"; else -> "멈춤"
+    "run" -> "일하는 중"; "ask" -> "권한 요청 중"; "idle" -> "기다림"; else -> "멈춤"
 }
 
 private fun ago(at: Long): String {

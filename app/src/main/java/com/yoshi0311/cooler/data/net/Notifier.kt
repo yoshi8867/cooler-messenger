@@ -166,10 +166,10 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
                 .putExtra(NoticeActions.SID, sid).putExtra(NoticeActions.ASK, ask).putExtra(NoticeActions.ALLOW, allow),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val n = agentBuilder("승인 요청 · $tool", brief.replace(Regex("\\s+"), " "))
+        val n = agentBuilder("권한 요청 · $tool", brief.replace(Regex("\\s+"), " "))
             .setStyle(NotificationCompat.BigTextStyle().bigText(brief.take(BODY_MAX)))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setPublicVersion(agentBuilder("에이전트가 승인을 기다립니다", "꿀메신저를 열어 허용·거부를 골라 주세요").build())
+            .setPublicVersion(agentBuilder("에이전트가 권한을 요청합니다","꿀메신저를 열어 허용·거부를 골라 주세요").build())
             .setTimeoutAfter((until - System.currentTimeMillis()).coerceAtLeast(1000))
             .addAction(NotificationCompat.Action.Builder(0, "허용", answer(true)).setAuthenticationRequired(true).build())
             .addAction(NotificationCompat.Action.Builder(0, "거부", answer(false)).build())
