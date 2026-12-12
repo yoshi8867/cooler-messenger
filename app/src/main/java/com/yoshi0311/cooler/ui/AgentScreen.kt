@@ -137,8 +137,7 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
     val locked by ag.locked.collectAsStateWithLifecycle()
     val sessions by ag.sessions.collectAsStateWithLifecycle()
     val root by ag.root.collectAsStateWithLifecycle()
-    val recent by ag.recent.collectAsStateWithLifecycle()
-    var picking by remember { mutableStateOf(false) }               // 「다른 폴더…」 창
+    var picking by remember { mutableStateOf(false) }               // 「새 세션」의 폴더 창
     val events by ag.events.collectAsStateWithLifecycle()
     val cmds by ag.cmds.collectAsStateWithLifecycle()
     val older by ag.older.collectAsStateWithLifecycle()
@@ -174,7 +173,15 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
         AlertDialog(
             onDismissRequest = done,
             title = { Text("세션 이름") },
-            text = { OutlinedTextField(text, { renaming = it.take(60) }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+            text = {
+                OutlinedTextField(
+                    text, { renaming = it.take(60) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    // 오른쪽 ×: 글을 한 번에 비운다(글이 있을 때만)
+                    trailingIcon = if (text.isEmpty()) null else {
+                        { IconButton(onClick = { renaming = "" }) { Ic(R.drawable.ic_close, MaterialTheme.colorScheme.onSurfaceVariant, size = 18.dp, desc = "지우기") } }
+                    },
+                )
+            },
             confirmButton = {
                 TextButton(enabled = text.isNotBlank() && sess != null, onClick = { val name = text.trim(); done(); sess?.let { s -> guarded { ag.rename(s.sid, name) } } }) { Text("저장") }
             },
@@ -186,18 +193,11 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
         drawerContent = {
             ModalDrawerSheet(Modifier.widthIn(max = 320.dp)) {
                 Column(Modifier.statusBarsPadding().padding(12.dp)) {
-                    // 새 세션: 누르면 곧장 PC 의 기본 폴더(Desktop/)에서. 다른 곳은 「경로…」에서 타고 내려가 고르고, 최근에 쓴 경로는 아래 줄에
+                    // 새 세션: 누르면 폴더 창이 뜬다 — 타고 내려가(또는 새 폴더를 만들어) 「세션 시작」
                     val pick = { d: String -> ag.open(null); newDir = d; scope.launch { drawer.close() } }
                     if (root == null) Text("PC에서 폴더 정보를 받는 중입니다…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                    else {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-                            OutlinedButton(onClick = { pick("") }) { Text("＋ 새 세션") }
-                            OutlinedButton(onClick = { picking = true }) { Text("경로…") }
-                        }
-                        val others = recent.filter { it.isNotEmpty() }.take(6)
-                        if (others.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            others.forEach { d -> TextButton(onClick = { pick(d) }) { Text(dirLabel(d, root), maxLines = 1) } }
-                        }
+                    else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        OutlinedButton(onClick = { picking = true }) { Text("＋ 새 세션") }
                     }
                     if (picking) FolderPicker(vm, root.orEmpty(), onDismiss = { picking = false }) { d -> picking = false; pick(d) }
                     HorizontalDivider(Modifier.padding(vertical = 10.dp))
@@ -310,36 +310,95 @@ private fun dirLabel(d: String, root: String?): String {
     return if (d.isEmpty()) "$top/" else "$top/$d/"
 }
 
-/** 「경로…」: PC 의 기본 폴더에서 시작해 하위 폴더를 눌러 들어가고, 「여기서 열기」로 고른다 */
+/**
+ * 「새 세션」의 폴더 창: PC 의 기본 폴더에서 시작해 하위 폴더를 눌러 들어가고, 「세션 시작」으로 그 폴더에서 연다.
+ * 「새 폴더」로 지금 폴더 아래에 만들고 곧장 그 안으로 들어간다(그대로 「세션 시작」이면 새 폴더에서). 폴더 옆 연필로 이름을 바꾼다.
+ * 한 번 받은 폴더 목록은 폰에 받아 둔 것을 쓴다(AgentLink.listDir) — PC 에서 바뀐 것은 「새로 고침」
+ */
 @Composable
 private fun FolderPicker(vm: AppViewModel, root: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val ag = vm.agent
+    val scope = rememberCoroutineScope()
     var at by remember { mutableStateOf("") }
-    val listing by ag.listing.collectAsStateWithLifecycle()
+    val dirs by ag.dirs.collectAsStateWithLifecycle()
     LaunchedEffect(at) { ag.listDir(at) }
-    val subs = listing?.takeIf { it.first == at }?.second
+    val subs = dirs[at]
+    // 이름 적는 창: null = 닫힘, first = 바꿀 폴더의 지금 이름(null 이면 새 폴더)
+    var naming by remember { mutableStateOf<Pair<String?, String>?>(null) }
+    var why by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(dirLabel(at, root), maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 16.sp) },
         text = {
-            LazyColumn(Modifier.heightIn(max = 380.dp)) {
-                if (at.isNotEmpty()) item(key = "..") {
-                    Text("↑ 위로", color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.fillMaxWidth().clickable { at = at.substringBeforeLast('/', "") }.padding(vertical = 10.dp))
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { why = null; naming = null to "" }) {
+                        Ic(R.drawable.ic_add, MaterialTheme.colorScheme.primary, size = 18.dp); Spacer(Modifier.size(4.dp)); Text("새 폴더")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { ag.listDir(at, force = true) }) { Ic(R.drawable.ic_sync, dim, size = 20.dp, desc = "새로 고침") }
                 }
-                when {
-                    subs == null -> item(key = "wait") { Text("받는 중…", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 10.dp)) }
-                    subs.isEmpty() -> item(key = "none") { Text("아래 폴더가 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 10.dp)) }
-                    else -> items(subs, key = { it }) { name ->
-                        Text("📁  $name", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().clickable { at = if (at.isEmpty()) name else "$at/$name" }.padding(vertical = 10.dp))
+                LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                    if (at.isNotEmpty()) item(key = "..") {
+                        Text("↑ 위로", color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.fillMaxWidth().clickable { at = at.substringBeforeLast('/', "") }.padding(vertical = 10.dp))
+                    }
+                    when {
+                        subs == null -> item(key = "wait") { Text("받는 중…", color = dim, modifier = Modifier.padding(vertical = 10.dp)) }
+                        subs.isEmpty() -> item(key = "none") { Text("아래 폴더가 없습니다", color = dim, modifier = Modifier.padding(vertical = 10.dp)) }
+                        else -> items(subs, key = { it }) { name ->
+                            Row(Modifier.fillMaxWidth().clickable { at = if (at.isEmpty()) name else "$at/$name" }, verticalAlignment = Alignment.CenterVertically) {
+                                Text("📁  $name", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
+                                IconButton(onClick = { why = null; naming = name to name }, modifier = Modifier.size(36.dp)) {
+                                    Ic(R.drawable.ic_edit, dim, size = 18.dp, desc = "이름 바꾸기")
+                                }
+                            }
+                        }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onPick(at) }) { Text("여기서 열기") } },
+        confirmButton = { TextButton(onClick = { onPick(at) }) { Text("세션 시작") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
     )
+    naming?.let { (old, text) ->
+        val ok = text.isNotBlank() && text.trim() != old && !busy
+        val submit = {
+            busy = true; why = null
+            scope.launch {
+                try {
+                    val name = text.trim()
+                    if (old == null) {
+                        val made = ag.makeDir(at, name)
+                        at = if (at.isEmpty()) made else "$at/$made"     // 만든 폴더 안으로 — 그대로 「세션 시작」이면 거기서
+                    } else ag.renameDir(at, old, name)
+                    naming = null
+                } catch (e: com.yoshi0311.cooler.data.net.RequestError) {
+                    why = e.message
+                } finally { busy = false }
+            }
+            Unit
+        }
+        AlertDialog(
+            onDismissRequest = { if (!busy) naming = null },
+            title = { Text(if (old == null) "새 폴더" else "폴더 이름 바꾸기", fontSize = 16.sp) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        text, { naming = old to it }, singleLine = true, enabled = !busy,
+                        placeholder = { Text("폴더 이름") }, isError = why != null,
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (ok) submit() }),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                    )
+                    why?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+                }
+            },
+            confirmButton = { TextButton(onClick = submit, enabled = ok) { Text(if (busy) "보내는 중…" else if (old == null) "만들기" else "바꾸기") } },
+            dismissButton = { TextButton(onClick = { naming = null }, enabled = !busy) { Text("취소") } },
+        )
+    }
 }
 
 @Composable

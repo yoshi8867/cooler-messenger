@@ -187,6 +187,8 @@ PC 에 깔린 Claude Code(`cli_path`)를 띄운다. 인증은 이 PC 의 `claude
 |---|---|---|
 | `ag_list` | – | `ag_sessions` |
 | `ag_ls` | `dir`(기본 폴더에서 본 상대 경로, `""` = 기본 폴더) — 폴더 고르기. 그 바로 아래 폴더 이름들을 준다(숨김·시스템·막아 둔 폴더는 뺀다) | `{"t":"ag_ls","dir":…,"subs":[이름…]}` |
+| `ag_mkdir` | `dir`, `name`(새 폴더 이름 — 못 쓰는 글자·예약어·점/$ 로 시작하면 고치지 않고 거절) — `dir` 바로 아래에 만든다 | `ag_ls`(그 `dir` 의 새 목록, `made` = 만든 이름) |
+| `ag_mvdir` | `dir`, `from`, `to` — `dir` 아래 폴더 이름 바꾸기. 세션이 쓰는 폴더(그 안쪽 포함)는 거절 | `ag_ls`(`made` = 새 이름) |
 | `ag_new` | `dir`(기본 폴더에서 본 상대 경로, `/` 로 잇는다. `""` = 기본 폴더), `text`(첫 프롬프트), `resume`(이어 갈 옛 세션 id, 없어도 됨), `model`(쓸 모델 — `ag_sessions` 의 `models` 에 있는 `v`. 없으면 claude 의 기본, 이어 갈 때는 그 세션에 적어 둔 것) | `ag_sessions`(방금 연 세션 id 를 `made` 에 싣는다) 다음 `ag_ev` 들 |
 | `ag_say` | `sid`, `text` — `/compact` 처럼 `/` 로 시작하면 명령어로 그대로 넘긴다. 멈춘 세션(`state:"off"`)이면 그 대화를 이어서 연다(`ag_new` 에 `resume` 을 준 것과 같다 — 이때는 `ag_sessions` 가 먼저 온다) | `ag_ev` 들 |
 | `ag_ok` | `sid`, `ask`(승인 번호), `allow`: true/false, `why`(거부 사유, 없어도 됨), `always`(true 면 「이 세션에서 계속 허용」 — 그 요청의 `keep` 규칙을 세션이 끝날 때까지 묻지 않는다. 같은 규칙으로 기다리던 다른 요청도 허용된다) | `ag_ev` (`kind:"asked"`) |

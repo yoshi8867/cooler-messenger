@@ -75,9 +75,10 @@ class AgentLink @Inject constructor(
     private val _recent = MutableStateFlow<List<String>>(emptyList())
     /** 최근에 쓴 폴더(상대 경로, 최근 순) */
     val recent: StateFlow<List<String>> = _recent
-    private val _listing = MutableStateFlow<Pair<String, List<String>>?>(null)
-    /** 폴더 고르기: 마지막으로 받은 (폴더, 그 바로 아래 폴더 이름들) */
-    val listing: StateFlow<Pair<String, List<String>>?> = _listing
+    private val _dirs = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    /** 폴더 고르기: 받아 둔 (폴더 → 그 바로 아래 폴더 이름들). 한 번 받은 폴더는 DIR_TTL 동안 다시 묻지 않는다 */
+    val dirs: StateFlow<Map<String, List<String>>> = _dirs
+    private val dirAt = HashMap<String, Long>()
     private val _sessions = MutableStateFlow<List<AgSession>>(emptyList())
     val sessions: StateFlow<List<AgSession>> = _sessions
     private val _events = MutableStateFlow<Map<String, List<AgEv>>>(emptyMap())
@@ -146,7 +147,7 @@ class AgentLink @Inject constructor(
         _locked.value = true
         waiting.clear(); logEnd(null); newReq.clear(); unseenDone.clear()
         picked = false
-        _root.value = null; _recent.value = emptyList(); _listing.value = null; _sessions.value = emptyList(); _events.value = emptyMap(); _cmds.value = emptyMap(); _older.value = emptySet()
+        _root.value = null; _recent.value = emptyList(); _dirs.value = emptyMap(); dirAt.clear(); _sessions.value = emptyList(); _events.value = emptyMap(); _cmds.value = emptyMap(); _older.value = emptySet()
         current.value = null
     }
 
@@ -219,7 +220,7 @@ class AgentLink @Inject constructor(
                 // 방금 연 세션으로 옮겨 간다(PC 가 made 로 알려 준다 — 한 폴더에 세션이 여럿일 수 있다)
                 if (newReq.remove(o.optString("re")) != null) o.optString("made").ifEmpty { null }?.let { current.value = it }
             }
-            "ag_ls" -> _listing.value = o.optString("dir") to (o.optJSONArray("subs")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty())
+            "ag_ls" -> putDir(o)
             "ag_ev" -> onEv(o)
             "ag_evs" -> o.optJSONArray("evs")?.let { a ->
                 val sid = o.optString("sid")
@@ -388,7 +389,36 @@ class AgentLink @Inject constructor(
     }
     fun refresh() = scope.launch { act("ag_list") }
     /** 폴더 고르기: 그 폴더(상대 경로) 바로 아래 폴더들을 받는다 → [listing] */
-    fun listDir(dir: String) = scope.launch { act("ag_ls", "dir" to dir) }
+    /** 폴더 목록을 묻는다. 받아 둔 지 DIR_TTL 이 안 됐으면 묻지 않는다(force = 「새로 고침」) */
+    fun listDir(dir: String, force: Boolean = false) {
+        val at = dirAt[dir]
+        if (!force && at != null && SystemClock.elapsedRealtime() - at < DIR_TTL && dir in _dirs.value) return
+        scope.launch { act("ag_ls", "dir" to dir) }
+    }
+
+    /** 새 폴더(dir 바로 아래 name). 되면 만든 이름, 막히면 RequestError(까닭) */
+    suspend fun makeDir(dir: String, name: String): String {
+        val o = ask("ag_mkdir", "dir" to dir, "name" to name)
+        putDir(o)
+        return o.optString("made")
+    }
+
+    /** 폴더 이름 바꾸기(dir 아래 from → to). 되면 새 이름. 옛 이름 아래로 받아 둔 목록은 버린다 */
+    suspend fun renameDir(dir: String, from: String, to: String): String {
+        val o = ask("ag_mvdir", "dir" to dir, "from" to from, "to" to to)
+        val old = if (dir.isEmpty()) from else "$dir/$from"
+        val gone = _dirs.value.keys.filter { it == old || it.startsWith("$old/") }
+        gone.forEach { dirAt.remove(it) }
+        _dirs.value = _dirs.value - gone.toSet()
+        putDir(o)
+        return o.optString("made")
+    }
+
+    private fun putDir(o: JSONObject) {
+        val dir = o.optString("dir")
+        dirAt[dir] = SystemClock.elapsedRealtime()
+        _dirs.value = _dirs.value + (dir to (o.optJSONArray("subs")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()))
+    }
 
     // ── 파일 올리기 ─────────────────────────────────────────────────
     /**
@@ -513,6 +543,8 @@ class AgentLink @Inject constructor(
         const val PAGE = 100
         /** 올릴 수 있는 파일 크기 한도(PC 의 UP_MAX 와 같다) */
         const val UP_MAX = 20 * 1024 * 1024
-        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop", "ag_model", "ag_del", "ag_name", "ag_perm", "ag_ls", "ag_up")
+        /** 받아 둔 폴더 목록을 다시 묻지 않는 동안(10분). 그 사이 PC 에서 바뀐 것은 「새로 고침」으로 */
+        private const val DIR_TTL = 10 * 60_000L
+        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop", "ag_model", "ag_del", "ag_name", "ag_perm", "ag_ls", "ag_up", "ag_mkdir", "ag_mvdir")
     }
 }

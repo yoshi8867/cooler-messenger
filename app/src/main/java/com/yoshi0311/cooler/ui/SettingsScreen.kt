@@ -223,7 +223,7 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
         AlertDialog(
             onDismissRequest = { vm.newRelease.value = null },
             title = { Text("새 판 ${r.name}") },
-            text = { Text(r.notes.ifBlank { "고친 것 설명이 없습니다." } + "\n\n받아서 서명을 확인한 뒤 설치 화면을 띄웁니다.") },
+            text = { Text(r.notes.ifBlank { "고친 것 설명이 없습니다." } + (r.sizeText?.let { "\n\n받을 크기: $it" } ?: "") + "\n\n받아서 서명을 확인한 뒤 설치 화면을 띄웁니다.") },
             confirmButton = { TextButton(onClick = { vm.installUpdate(r) }) { Text("받아서 설치") } },
             dismissButton = { TextButton(onClick = { vm.newRelease.value = null }) { Text("나중에") } },
         )

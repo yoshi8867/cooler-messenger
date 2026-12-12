@@ -19,7 +19,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /** GitHub Releases 의 최신 판 */
-data class Release(val code: Int, val name: String, val apk: String, val sha256: String, val notes: String)
+data class Release(val code: Int, val name: String, val apk: String, val sha256: String, val notes: String, val size: Long = 0) {
+    /** 받을 크기를 「12.3MB」 꼴로. 모르면 null */
+    val sizeText: String? get() = when {
+        size <= 0 -> null
+        size < 1024 * 1024 -> "%.0fKB".format(size / 1024.0)
+        else -> "%.1fMB".format(size / (1024.0 * 1024))
+    }
+}
 
 /**
  * 앱 안 업데이트. 설정의 「앱 업데이트」를 눌렀을 때만 움직인다(저절로 찾지 않는다).
@@ -40,7 +47,13 @@ class Updater @Inject constructor(@ApplicationContext private val ctx: Context, 
         val j = JSONObject(get("$BASE/latest/download/update.json").use { it.body!!.string() })
         val r = Release(j.getInt("versionCode"), j.getString("versionName"), j.getString("apk"), j.getString("sha256").lowercase(), j.optString("notes"))
         require(APK_NAME.matches(r.apk) && SHA.matches(r.sha256)) { "update.json 모양이 이상합니다" }
-        return r.takeIf { it.code > BuildConfig.VERSION_CODE }
+        if (r.code <= BuildConfig.VERSION_CODE) return null
+        // 받을 크기: update.json 에 적혀 있으면 그것, 없으면(옛 릴리스) APK 의 머리만 물어본다. 못 알아내도 업데이트는 된다
+        val size = j.optLong("size", 0).takeIf { it > 0 } ?: runCatching {
+            http.newCall(Request.Builder().url("$BASE/download/v${r.code}/${r.apk}").head().build()).execute()
+                .use { if (it.isSuccessful) it.header("Content-Length")?.toLongOrNull() else null }
+        }.getOrNull() ?: 0
+        return r.copy(size = size)
     }
 
     /** 받아서 확인하고 설치 화면을 띄운다. 막히면 까닭(한국어)을, 설치로 넘어가면 null */

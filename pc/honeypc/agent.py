@@ -487,17 +487,77 @@ class Agent:
         try:
             with os.scandir(p) as it:
                 for e in it:
+                    # 윈도에서는 scandir 가 속성을 함께 주므로 stat(follow_symlinks=False) 는 디스크를 다시 읽지 않는다
                     try:
-                        if not e.is_dir() or e.name.startswith((".", "$")) or getattr(e.stat(), "st_file_attributes", 0) & 6:
+                        if e.name.startswith((".", "$")) or not e.is_dir():
                             continue
+                        attr = getattr(e.stat(follow_symlinks=False), "st_file_attributes", 0)
                     except OSError:
                         continue
-                    if not self._blocked(e.path):
-                        subs.append(e.name)
+                    if attr & 6:                        # 숨김·시스템
+                        continue
+                    # 링크·정션(0x400)만 실제 자리를 따라가 본다 — 폴더마다 realpath 를 부르면 느리다(OneDrive 바탕화면)
+                    if attr & 0x400 or e.is_symlink():
+                        if self._blocked(e.path):
+                            continue
+                    elif any(_inside(os.path.normcase(e.path), b) for b in self.blocked):
+                        continue
+                    subs.append(e.name)
         except OSError:
             raise AgentError("폴더를 읽지 못했습니다.")
         subs.sort(key=str.lower)
         return {"t": "ag_ls", "dir": rel, "subs": subs[:500]}
+
+    @staticmethod
+    def _dir_name(x):
+        """폰이 보낸 새 폴더 이름. 못 쓰는 이름이면 고치지 않고 거절한다(폰에서 고쳐 다시 보내게)."""
+        name = str(x or "").strip()
+        if not name or name in (".", "..") or UP_BAD.search(name) or name.rstrip(". ") != name:
+            raise AgentError('폴더 이름에 쓸 수 없는 글자가 있습니다( \\ / : * ? " < > | 와 끝의 점·빈칸).')
+        if name.split(".")[0].upper() in UP_RESERVED:
+            raise AgentError("윈도에서 쓸 수 없는 이름입니다.")
+        if name.startswith((".", "$")):
+            raise AgentError("점·$ 로 시작하는 폴더는 목록에 보이지 않아 만들지 않습니다.")
+        if len(name) > 100:
+            raise AgentError("폴더 이름이 너무 깁니다.")
+        return name
+
+    async def _do_ag_mkdir(self, req):
+        """새 폴더: dir(기본 폴더에서 본 상대 경로) 바로 아래에 name 을 만들고, 그 폴더의 목록을 다시 준다."""
+        rel = _rel(req.get("dir"))
+        name = self._dir_name(req.get("name"))
+        p = os.path.join(self.where(rel), name)
+        if os.path.exists(p):
+            raise AgentError("같은 이름이 이미 있습니다.")
+        try:
+            os.mkdir(p)
+        except OSError:
+            raise AgentError("폴더를 만들지 못했습니다.")
+        out = await self._do_ag_ls({"dir": rel})
+        out["made"] = name
+        return out
+
+    async def _do_ag_mvdir(self, req):
+        """폴더 이름 바꾸기: dir 아래의 from → to. 세션이 쓰는 폴더(그 안쪽 포함)는 바꾸지 않는다 — 이어 열 자리가 없어진다."""
+        rel = _rel(req.get("dir"))
+        old = self._dir_name(req.get("from"))
+        new = self._dir_name(req.get("to"))
+        base = self.where(rel)
+        src = self.where(f"{rel}/{old}" if rel else old)
+        moved = _rel(f"{rel}/{old}" if rel else old).lower()
+        used = [_rel(b.get("dir")).lower() for b in self.book.values()] + [_rel(s.dir).lower() for s in self.live.values()]
+        if any(d == moved or d.startswith(moved + "/") for d in used):
+            raise AgentError("세션이 쓰고 있는 폴더라 이름을 바꿀 수 없습니다. 그 세션을 지운 뒤 바꿔 주세요.")
+        dst = os.path.join(base, new)
+        if os.path.exists(dst) and os.path.normcase(dst) != os.path.normcase(src):
+            raise AgentError("같은 이름이 이미 있습니다.")
+        try:
+            os.rename(src, dst)
+        except OSError:
+            raise AgentError("이름을 바꾸지 못했습니다(다른 프로그램이 그 폴더를 쓰고 있을 수 있습니다).")
+        out = await self._do_ag_ls({"dir": rel})
+        out["made"] = new
+        return out
 
     # ── 파일 올리기(폰 → 다운로드\꿀메신저) ─────────────────────────
     def _drop_stale(self):
@@ -622,7 +682,10 @@ class Agent:
         asyncio.create_task(self._run(rid, kind, req))
 
     async def _run(self, rid, kind, req):
-        if kind != "ag_put":                            # 조각마다 적으면 기록이 넘친다 — 올리기는 시작과 끝만(_do_ag_up·_do_ag_put)
+        if kind in ("ag_mkdir", "ag_mvdir"):
+            self.audit(f"요청 {kind} dir={_rel(req.get('dir'))!r} {brief(str(req.get('name') or req.get('from') or ''), 100)!r}"
+                       f"{' → ' + repr(brief(str(req.get('to') or ''), 100)) if kind == 'ag_mvdir' else ''}")
+        elif kind != "ag_put":                          # 조각마다 적으면 기록이 넘친다 — 올리기는 시작과 끝만(_do_ag_up·_do_ag_put)
             self.audit(f"요청 {kind} sid={str(req.get('sid', ''))[:8]} {brief(str(req.get('text', '')), 200)!r}"
                        if kind in ("ag_new", "ag_say") else f"요청 {kind} sid={str(req.get('sid', ''))[:8]}")
         try:
