@@ -22,11 +22,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,9 +59,9 @@ private const val QUOTE_SHOWN = 600
 /** 빈 칸의 안내 글(받는사람·참조의 「이름 · 초성」, 본문의 「내용」) 색 — 보조 글자색을 이만큼 흐리게 */
 private const val HINT_ALPHA = 0.6f
 
-/** 쿨메신저의 메시지 전송 창. 새 메시지·회신·전달을 한 화면으로 — 쓰던 글은 [AppViewModel.draft] 에 있다 */
+/** 쿨메신저의 메시지 전송 창. 새 메시지·회신·전달을 한 화면으로 — 쓰던 글은 [ComposeViewModel.draft] 에 있다 */
 @Composable
-fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> Unit, onBack: () -> Unit) {
+fun ComposeScreen(vm: ComposeViewModel, orgVm: OrgViewModel, state: ConnState, onPick: (cc: Boolean) -> Unit, onBack: () -> Unit) {
     val draft by vm.draft.collectAsStateWithLifecycle()
     val sending by vm.sending.collectAsStateWithLifecycle()
     // 쓰던 글이 없으면(보내기에 성공했거나, 이 화면이 두 번 쌓였거나) 빈 화면으로 남지 않고 닫는다
@@ -81,9 +79,9 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
     val toFocus = remember { FocusRequester() }
     val titleFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { (if (!reply && d.tos.isEmpty()) toFocus else bodyFocus).requestFocus() } }
-    val groups by vm.orgGroups.collectAsStateWithLifecycle()
+    val groups by orgVm.orgGroups.collectAsStateWithLifecycle()
     val everyone = remember(groups) { groups.flatMap { it.people }.distinctBy { it.id } }
-    val tags by vm.tags.collectAsStateWithLifecycle()
+    val tags by orgVm.tags.collectAsStateWithLifecycle()
     val tagNames = remember(tags) { tags.map { it.name } }
     val toLabel = when {
         reply -> d.orig?.let { o -> nameOf(o.sender) + roleOf(o.sender).let { if (it.isEmpty()) "" else " ($it)" } }.orEmpty()
@@ -113,8 +111,8 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
             if (reply) {
                 LabeledRow("받는사람") { Text(toLabel, color = ink, fontSize = 15.sp, modifier = Modifier.weight(1f)) }
             } else {
-                PeopleRow("받는사람", d.tos, everyone, tagNames, toFocus, onAdd = { vm.addPerson(it, cc = false) }, onTag = { vm.addPeople(vm.tagPeople(it), cc = false) }, tagSize = { vm.tagPeople(it).size }, onOrg = { onPick(false) }, onRemove = vm::removePerson)
-                PeopleRow("참 조", d.ccs, everyone, tagNames, null, onAdd = { vm.addPerson(it, cc = true) }, onTag = { vm.addPeople(vm.tagPeople(it), cc = true) }, tagSize = { vm.tagPeople(it).size }, onOrg = { onPick(true) }, onRemove = vm::removePerson)
+                PeopleRow("받는사람", d.tos, everyone, tagNames, toFocus, onAdd = { vm.addPerson(it, cc = false) }, onTag = { vm.addPeople(orgVm.tagPeople(it), cc = false) }, tagSize = { orgVm.tagPeople(it).size }, onOrg = { onPick(false) }, onRemove = vm::removePerson)
+                PeopleRow("참 조", d.ccs, everyone, tagNames, null, onAdd = { vm.addPerson(it, cc = true) }, onTag = { vm.addPeople(orgVm.tagPeople(it), cc = true) }, tagSize = { orgVm.tagPeople(it).size }, onOrg = { onPick(true) }, onRemove = vm::removePerson)
             }
             Box(Modifier.fillMaxWidth().heightIn(min = 160.dp).padding(14.dp)) {
                 if (d.body.isEmpty()) Text("내용", color = sub.copy(alpha = HINT_ALPHA), fontSize = 15.sp)     // 받는사람·참조 칸의 안내 글과 같은 색
@@ -151,11 +149,11 @@ fun ComposeScreen(vm: AppViewModel, state: ConnState, onPick: (cc: Boolean) -> U
     }
 
     failure?.let { why ->
-        AlertDialog(
-            onDismissRequest = { failure = null },
-            title = { Text("보내지 못했습니다") },
-            text = { Text("$why\n\n쓰신 글은 그대로 있습니다. 자동으로 다시 보내지 않습니다.") },
-            confirmButton = { TextButton(onClick = { failure = null }) { Text("확인") } },
+        ConfirmDialog(
+            title = "보내지 못했습니다",
+            text = "$why\n\n쓰신 글은 그대로 있습니다. 자동으로 다시 보내지 않습니다.",
+            confirm = "확인", onConfirm = { failure = null },
+            onDismiss = { failure = null }, dismiss = null,
         )
     }
 }

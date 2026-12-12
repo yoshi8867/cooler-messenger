@@ -244,3 +244,18 @@ fun SwipeRow(start: Pair<Int, String>?, end: Pair<Int, String>?, onSwipe: (toLef
         ) { content() }
     }
 }
+
+/**
+ * 「제목 · 설명 · 확인 · 취소」 꼴의 확인 창. 창을 닫는 것은 부르는 쪽이 한다(onConfirm 안에서도) — 바깥을 누르거나 취소를 누르면 onDismiss.
+ * dismiss 가 null 이면 단추는 확인 하나뿐이다
+ */
+@Composable
+fun ConfirmDialog(title: String, text: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit, dismiss: String? = "취소") {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onConfirm) { Text(confirm) } },
+        dismissButton = dismiss?.let { label -> { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(label) } } },
+    )
+}

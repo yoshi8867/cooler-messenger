@@ -84,11 +84,11 @@ private val LEGEND = 30.dp        // 범례의 이름 칸과 조직도 버튼의
 
 /**
  * 주간 시간표 화면. 한 명이면 그 사람의 표, 여럿이면 한 표에 겹쳐 본다(함께 빈 시간 찾기).
- * 사람들은 [AppViewModel.ttPeople]. [onPick] 은 조직도에서 사람을 더 고르러 가기
+ * 사람들은 [TimetableViewModel.ttPeople]. [onPick] 은 조직도에서 사람을 더 고르러 가기
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TimetableScreen(vm: AppViewModel, onBack: () -> Unit, onPick: () -> Unit) {
+fun TimetableScreen(vm: TimetableViewModel, onBack: () -> Unit, onPick: () -> Unit) {
     val people by vm.ttPeople.collectAsStateWithLifecycle()
     val chosen by vm.ttNames.collectAsStateWithLifecycle()
     var week by rememberSaveable { mutableStateOf<Int?>(null) }

@@ -153,12 +153,11 @@ fun TagNameDialog(title: String, init: String = "", onDismiss: () -> Unit, onSav
     val fr = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
     if (asking && onDelete != null) {
-        AlertDialog(
-            onDismissRequest = { asking = false },
-            title = { Text("「$init」 태그를 지울까요?") },
-            text = { Text("교사들에게 붙은 이 태그도 함께 사라집니다.") },
-            confirmButton = { TextButton(onClick = { onDelete(); onDismiss() }) { Text("삭제") } },
-            dismissButton = { TextButton(onClick = { asking = false }) { Text("닫기") } },
+        ConfirmDialog(
+            title = "「$init」 태그를 지울까요?",
+            text = "교사들에게 붙은 이 태그도 함께 사라집니다.",
+            confirm = "삭제", onConfirm = { onDelete(); onDismiss() },
+            onDismiss = { asking = false }, dismiss = "닫기",
         )
         return
     }
@@ -184,7 +183,7 @@ fun TagNameDialog(title: String, init: String = "", onDismiss: () -> Unit, onSav
 /** [people] 에게 태그를 붙이고 떼는 바텀시트. 칩: 모두 가짐(켜짐) · 일부(테두리) · 없음 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun TagAssignSheet(vm: AppViewModel, people: List<Person>, onDismiss: () -> Unit) {
+fun TagAssignSheet(vm: OrgViewModel, people: List<Person>, onDismiss: () -> Unit) {
     val tags by vm.tags.collectAsStateWithLifecycle()
     var adding by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss) {

@@ -101,7 +101,7 @@ private fun Person.matches(path: String, q: String) =
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OrgChartScreen(
-    vm: AppViewModel, state: ConnState,
+    vm: OrgViewModel, state: ConnState,
     onWrite: (Person) -> Unit, onHistory: (Person) -> Unit,
     onPick: ((List<Person>) -> Unit)? = null, picked: List<Person> = emptyList(), onClose: () -> Unit = {},
     onWriteMany: (List<Person>) -> Unit = {},
@@ -297,7 +297,7 @@ private fun FloatButton(icon: Int?, label: String, onClick: () -> Unit) {
  */
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun PersonSheet(vm: AppViewModel, p: Person, onDismiss: () -> Unit, onWrite: (Person) -> Unit, onHistory: (Person) -> Unit, onTimetable: ((Person) -> Unit)? = null, onTag: (String) -> Unit) {
+fun PersonSheet(vm: OrgViewModel, p: Person, onDismiss: () -> Unit, onWrite: (Person) -> Unit, onHistory: (Person) -> Unit, onTimetable: ((Person) -> Unit)? = null, onTag: (String) -> Unit) {
     val ctx = LocalContext.current
     val phone = vm.phoneOf(p)
     val direct = vm.directOf(p)

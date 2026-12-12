@@ -65,7 +65,7 @@ import com.yoshi0311.cooler.data.sizeLabel
 
 /** 메시지 읽기. 열면 읽음으로 바꾼다(폰 안에서만 — 쿨메신저에서는 그대로 안 읽음) */
 @Composable
-fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, onCompose: (mode: String, m: MessageEntity) -> Unit, onWrite: (Person) -> Unit, onHistory: (Person) -> Unit, onTimetable: (Person) -> Unit = {}, onTag: (String) -> Unit = {}) {
+fun MessageScreen(vm: MessagesViewModel, orgVm: OrgViewModel, box: String, key: Long, onBack: () -> Unit, onCompose: (mode: String, m: MessageEntity) -> Unit, onWrite: (Person) -> Unit, onHistory: (Person) -> Unit, onTimetable: (Person) -> Unit = {}, onTag: (String) -> Unit = {}) {
     var who by remember { mutableStateOf<Person?>(null) }
     val flow = remember(box, key) { vm.message(box, key) }
     val m by flow.collectAsStateWithLifecycle(initialValue = null)
@@ -128,7 +128,7 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
                     MessageBody(
                         it, fetches, html, scale, page, note, waiting = html && page == null && !failed, onHtml = vm::setBodyHtml, onScale = vm::stepBodyScale,
                         onFile = { i, f -> if (vm.tapFile(box, key, i, f.size)) askFile = i to f },
-                    ) { who = vm.personOf(it.sender) }
+                    ) { who = orgVm.personOf(it.sender) }
                 }
                 if (box == MessageSync.SENT) Spacer(Modifier.height(32.dp))     // 떠 있는 버튼에 끝 글이 가리지 않게
             }
@@ -149,7 +149,7 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
             // 내선: 받은 쪽지는 보낸 사람, 보낸 쪽지는 받는 사람이 한 명일 때 그 사람
             val cur = m
             val sent = box == MessageSync.SENT
-            val other = cur?.let { c -> if (!sent) vm.personOf(c.sender) else c.sender.split(';').filter { it.isNotBlank() }.singleOrNull()?.let { vm.personOf(it) } }
+            val other = cur?.let { c -> if (!sent) orgVm.personOf(c.sender) else c.sender.split(';').filter { it.isNotBlank() }.singleOrNull()?.let { orgVm.personOf(it) } }
             // 보낸 쪽지의 수신 확인·발송 취소는 본문 위에 떠 있는 버튼으로
             val acts = buildList {
                 if (!sent) add(Act.REPLY to (cur != null))
@@ -170,7 +170,7 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
                                 if (android.os.Build.VERSION.SDK_INT < 33) vm.notify("본문을 복사했습니다")   // 13부터는 안드로이드가 알아서 알려 준다
                             }
                             Act.CALL -> {
-                                val number = other?.let { vm.directOf(it) }.orEmpty()
+                                val number = other?.let { orgVm.directOf(it) }.orEmpty()
                                 if (number.isEmpty()) vm.notify("내선번호를 모릅니다 (설정 → 교사 연락처, 내선 앞 번호)") else ctx.openUri("tel:$number")
                             }
                         }
@@ -189,16 +189,15 @@ fun MessageScreen(vm: AppViewModel, box: String, key: Long, onBack: () -> Unit, 
         vm.recall(key) { err -> if (err == null) onBack() else vm.notify(err) }
     }
     askFile?.let { (i, f) ->
-        AlertDialog(
-            onDismissRequest = { askFile = null },
-            title = { Text("이동통신망으로 받을까요?") },
-            text = { Text(f.name + "  " + sizeLabel(f.size).ifEmpty { "(용량 모름)" } + "\n와이파이가 아니라서 데이터 요금이 나갈 수 있습니다.") },
-            confirmButton = { TextButton(onClick = { askFile = null; vm.tapFile(box, key, i, f.size, sure = true) }) { Text("받기") } },
-            dismissButton = { TextButton(onClick = { askFile = null }) { Text("취소") } },
+        ConfirmDialog(
+            title = "이동통신망으로 받을까요?",
+            text = f.name + "  " + sizeLabel(f.size).ifEmpty { "(용량 모름)" } + "\n와이파이가 아니라서 데이터 요금이 나갈 수 있습니다.",
+            confirm = "받기", onConfirm = { askFile = null; vm.tapFile(box, key, i, f.size, sure = true) },
+            onDismiss = { askFile = null },
         )
     }
     who?.let { p ->
-        PersonSheet(vm, p, onDismiss = { who = null }, onWrite = onWrite, onHistory = onHistory, onTag = onTag, onTimetable = onTimetable)
+        PersonSheet(orgVm, p, onDismiss = { who = null }, onWrite = onWrite, onHistory = onHistory, onTag = onTag, onTimetable = onTimetable)
     }
 }
 
@@ -238,18 +237,13 @@ private fun AcksDialog(acks: Acks?, note: String, onReload: () -> Unit, onDismis
 /** 보낸 쪽지 발송 취소(쿨메신저의 「회수」)를 묻는 창 — 읽기 화면과 보낸메시지 목록이 함께 쓴다 */
 @Composable
 internal fun RecallDialog(acks: Acks?, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("발송을 취소할까요?") },
-        text = {
-            Text(
-                "아직 열어 보지 않은 사람에게서 사라지고, PC 쿨메신저의 보낸 메시지함과 이 폰에서도 지워집니다. " +
-                    "이미 열어 본 사람에게서는 취소되지 않습니다." +
-                    (acks?.let { "\n\n${it.list.size}명 중 ${it.read}명이 열어 보았습니다." } ?: ""),
-            )
-        },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("발송 취소") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
+    ConfirmDialog(
+        title = "발송을 취소할까요?",
+        text = "아직 열어 보지 않은 사람에게서 사라지고, PC 쿨메신저의 보낸 메시지함과 이 폰에서도 지워집니다. " +
+            "이미 열어 본 사람에게서는 취소되지 않습니다." +
+            (acks?.let { "\n\n${it.list.size}명 중 ${it.read}명이 열어 보았습니다." } ?: ""),
+        confirm = "발송 취소", onConfirm = onConfirm,
+        onDismiss = onDismiss, dismiss = "닫기",
     )
 }
 
@@ -264,13 +258,14 @@ private fun BodyButton(label: String, onClick: () -> Unit) {
     )
 }
 
-private val STICKER = Regex("""https?://sticker\.coolmessenger\.com/[^"'\s>]*?/([A-Za-z]+_\d+\.png)""")
+private val STICKER = Regex("""https?://sticker\.coolmessenger\.com/[^"'\s>]*?/([A-Za-z]+_\d+)\.png""")
 
 /**
  * 쿨메신저 이모티콘·스티커는 원문에 `<img src="https://sticker.coolmessenger.com/<묶음>/image_pack/<묶음>_001.png">` 로 들어 있다.
- * 바깥 그림은 불러오지 않으므로, 그 주소를 앱에 넣어 둔 같은 이름의 그림(assets/stickers/, tools/stickers.sh 로 받는다)으로 바꾼다
+ * 바깥 그림은 불러오지 않으므로, 그 주소를 앱에 넣어 둔 같은 이름의 그림(assets/stickers/, tools/stickers.sh 로 받는다)으로 바꾼다.
+ * 앱에 넣은 그림은 용량을 줄이려고 WebP 로 바꿔 둔 것이라 확장자만 다르다
  */
-internal fun localStickers(html: String): String = STICKER.replace(html) { "stickers/" + it.groupValues[1] }
+internal fun localStickers(html: String): String = STICKER.replace(html) { "stickers/" + it.groupValues[1] + ".webp" }
 
 /** 서식 원문을 그대로 보여 준다. 스크립트·바깥 자원·파일 접근은 막고, 링크는 바깥 앱으로 연다. 넓은 표는 두 손가락으로 줄인다 */
 @Composable

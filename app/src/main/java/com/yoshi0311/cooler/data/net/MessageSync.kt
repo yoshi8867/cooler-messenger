@@ -25,6 +25,9 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mutex = Mutex()
 
+    /** 보낸 메시지함을 이번 연동에서 한 번 받아 왔는가 — 연동을 바꾸거나 모두 지우면 다시 받는다(화면 쪽이 적는다) */
+    var sentLoaded = false
+
     private val _ended = MutableStateFlow(emptySet<String>())
     /** 더 불러올 옛 쪽지가 없는 함 */
     val ended: StateFlow<Set<String>> = _ended

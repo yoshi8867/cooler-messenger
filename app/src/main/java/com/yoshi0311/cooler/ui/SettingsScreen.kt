@@ -40,21 +40,21 @@ import com.yoshi0311.cooler.data.PendingContact
 import com.yoshi0311.cooler.data.net.ConnState
 
 @Composable
-fun SettingsScreen(vm: AppViewModel, state: ConnState) {
-    val url by vm.serverUrl.collectAsStateWithLifecycle()
+fun SettingsScreen(vm: SettingsViewModel, appVm: AppViewModel, ttVm: TimetableViewModel, agentVm: AgentViewModel, state: ConnState) {
+    val url by appVm.serverUrl.collectAsStateWithLifecycle()
     val total by vm.total.collectAsStateWithLifecycle()
     // 링크에는 열쇠가 들어 있어 화면을 떠나면 남기지 않는다(rememberSaveable 을 쓰지 않음)
     var link by remember { mutableStateOf("") }
     var askClear by remember { mutableStateOf(false) }
     var askUnpair by remember { mutableStateOf(false) }
     var askAgUnpair by remember { mutableStateOf(false) }
-    val agPaired by vm.agent.paired.collectAsStateWithLifecycle()
+    val agPaired by agentVm.paired.collectAsStateWithLifecycle()
     val phones by vm.contactInfo.collectAsStateWithLifecycle()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val pending by vm.contactPending.collectAsStateWithLifecycle()
     val prefix by vm.extPrefix.collectAsStateWithLifecycle()
     var asking by remember { mutableStateOf<PendingContact?>(null) }
-    val ttNames by vm.ttNames.collectAsStateWithLifecycle()
+    val ttNames by ttVm.ttNames.collectAsStateWithLifecycle()
     var askClearContacts by remember { mutableStateOf(false) }
     val updating by vm.updating.collectAsStateWithLifecycle()
     val newRelease by vm.newRelease.collectAsStateWithLifecycle()
@@ -121,7 +121,7 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
                 value = link, onValueChange = { link = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("cooler://pair?u=…&k=…") },
             )
-            Button(onClick = { if (vm.pairWith(link)) link = "" }, enabled = link.isNotBlank()) { Text("연동") }
+            Button(onClick = { if (appVm.pairWith(link)) link = "" }, enabled = link.isNotBlank()) { Text("연동") }
             OutlinedButton(onClick = { askUnpair = true }, enabled = url != null) { Text("연동 해제") }
             if (agPaired) OutlinedButton(onClick = { askAgUnpair = true }) { Text("에이전트 연동 해제") }
 
@@ -158,7 +158,7 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
             ttNames.forEach { (id, name) ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(id.replace("|", " · ") + "  →  " + name, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { vm.setTtName(id, null) }) { Text("지우기") }
+                    TextButton(onClick = { ttVm.setTtName(id, null) }) { Text("지우기") }
                 }
             }
 
@@ -183,12 +183,11 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
     }
 
     if (askClear) {
-        AlertDialog(
-            onDismissRequest = { askClear = false },
-            title = { Text("모두 지울까요?") },
-            text = { Text("폰에 저장된 받은·보낸 메시지 ${total}통과 읽음·별표 표시를 지웁니다. PC의 쿨메신저에 있는 메시지는 지워지지 않으며, 다시 연결하면 최근 것을 새로 받습니다.") },
-            confirmButton = { TextButton(onClick = { askClear = false; vm.clearAll() }) { Text("지우기") } },
-            dismissButton = { TextButton(onClick = { askClear = false }) { Text("취소") } },
+        ConfirmDialog(
+            title = "모두 지울까요?",
+            text = "폰에 저장된 받은·보낸 메시지 ${total}통과 읽음·별표 표시를 지웁니다. PC의 쿨메신저에 있는 메시지는 지워지지 않으며, 다시 연결하면 최근 것을 새로 받습니다.",
+            confirm = "지우기", onConfirm = { askClear = false; vm.clearAll() },
+            onDismiss = { askClear = false },
         )
     }
     asking?.let { c ->
@@ -211,48 +210,43 @@ fun SettingsScreen(vm: AppViewModel, state: ConnState) {
         )
     }
     if (askClearContacts) {
-        AlertDialog(
-            onDismissRequest = { askClearContacts = false },
-            title = { Text("연락처를 모두 지울까요?") },
-            text = { Text("등록한 연락처 ${phones.size}명과 확인 필요 ${pending.size}명을 이 폰에서 지웁니다. 내선 앞 번호는 남습니다.") },
-            confirmButton = { TextButton(onClick = { askClearContacts = false; vm.clearContacts() }) { Text("지우기") } },
-            dismissButton = { TextButton(onClick = { askClearContacts = false }) { Text("취소") } },
+        ConfirmDialog(
+            title = "연락처를 모두 지울까요?",
+            text = "등록한 연락처 ${phones.size}명과 확인 필요 ${pending.size}명을 이 폰에서 지웁니다. 내선 앞 번호는 남습니다.",
+            confirm = "지우기", onConfirm = { askClearContacts = false; vm.clearContacts() },
+            onDismiss = { askClearContacts = false },
         )
     }
     newRelease?.let { r ->
-        AlertDialog(
-            onDismissRequest = { vm.newRelease.value = null },
-            title = { Text("새 판 ${r.name}") },
-            text = { Text(r.notes.ifBlank { "고친 것 설명이 없습니다." } + (r.sizeText?.let { "\n\n받을 크기: $it" } ?: "") + "\n\n받아서 서명을 확인한 뒤 설치 화면을 띄웁니다.") },
-            confirmButton = { TextButton(onClick = { vm.installUpdate(r) }) { Text("받아서 설치") } },
-            dismissButton = { TextButton(onClick = { vm.newRelease.value = null }) { Text("나중에") } },
+        ConfirmDialog(
+            title = "새 판 ${r.name}",
+            text = r.notes.ifBlank { "고친 것 설명이 없습니다." } + (r.sizeText?.let { "\n\n받을 크기: $it" } ?: "") + "\n\n받아서 서명을 확인한 뒤 설치 화면을 띄웁니다.",
+            confirm = "받아서 설치", onConfirm = { vm.installUpdate(r) },
+            onDismiss = { vm.newRelease.value = null }, dismiss = "나중에",
         )
     }
     importUri?.let { uri ->
-        AlertDialog(
-            onDismissRequest = { importUri = null },
-            title = { Text("자료를 들여올까요?") },
-            text = { Text("지금 폰에 있는 메시지·설정·연락처를 zip의 것으로 바꾸고 앱을 다시 켭니다. 연동(열쇠)은 그대로입니다.") },
-            confirmButton = { TextButton(onClick = { importUri = null; vm.importData(uri) }) { Text("들여오기") } },
-            dismissButton = { TextButton(onClick = { importUri = null }) { Text("취소") } },
+        ConfirmDialog(
+            title = "자료를 들여올까요?",
+            text = "지금 폰에 있는 메시지·설정·연락처를 zip의 것으로 바꾸고 앱을 다시 켭니다. 연동(열쇠)은 그대로입니다.",
+            confirm = "들여오기", onConfirm = { importUri = null; vm.importData(uri) },
+            onDismiss = { importUri = null },
         )
     }
     if (askAgUnpair) {
-        AlertDialog(
-            onDismissRequest = { askAgUnpair = false },
-            title = { Text("에이전트 연동을 해제할까요?") },
-            text = { Text("이 폰에서 에이전트 열쇠를 지웁니다. 쪽지 연동과 PC의 세션은 그대로 남습니다. 다시 쓰려면 PC의 「에이전트 연동…」 QR로 다시 연동해야 합니다.") },
-            confirmButton = { TextButton(onClick = { askAgUnpair = false; vm.agent.unpair() }) { Text("에이전트 연동 해제") } },
-            dismissButton = { TextButton(onClick = { askAgUnpair = false }) { Text("취소") } },
+        ConfirmDialog(
+            title = "에이전트 연동을 해제할까요?",
+            text = "이 폰에서 에이전트 열쇠를 지웁니다. 쪽지 연동과 PC의 세션은 그대로 남습니다. 다시 쓰려면 PC의 「에이전트 연동…」 QR로 다시 연동해야 합니다.",
+            confirm = "에이전트 연동 해제", onConfirm = { askAgUnpair = false; agentVm.unpair() },
+            onDismiss = { askAgUnpair = false },
         )
     }
     if (askUnpair) {
-        AlertDialog(
-            onDismissRequest = { askUnpair = false },
-            title = { Text("연동을 해제할까요?") },
-            text = { Text("이 폰에서 중계 서버 주소와 열쇠를 지웁니다. 저장된 메시지는 남습니다. 다시 쓰려면 PC의 연동 QR·링크로 다시 연동해야 합니다.") },
-            confirmButton = { TextButton(onClick = { askUnpair = false; vm.unpair() }) { Text("연동 해제") } },
-            dismissButton = { TextButton(onClick = { askUnpair = false }) { Text("취소") } },
+        ConfirmDialog(
+            title = "연동을 해제할까요?",
+            text = "이 폰에서 중계 서버 주소와 열쇠를 지웁니다. 저장된 메시지는 남습니다. 다시 쓰려면 PC의 연동 QR·링크로 다시 연동해야 합니다.",
+            confirm = "연동 해제", onConfirm = { askUnpair = false; appVm.unpair() },
+            onDismiss = { askUnpair = false },
         )
     }
 }

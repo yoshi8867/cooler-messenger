@@ -88,7 +88,7 @@ import java.time.LocalDate
 /** 메시지함: 쿨메신저의 메시지 관리함을 두 줄 카드 목록으로 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: Long) -> Unit, onWrite: () -> Unit, onCompose: () -> Unit) {
+fun InboxScreen(vm: MessagesViewModel, writeVm: ComposeViewModel, state: ConnState, onOpen: (box: String, key: Long) -> Unit, onWrite: () -> Unit, onCompose: () -> Unit) {
     val q by vm.query.collectAsStateWithLifecycle()
     val rows by vm.rows.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
@@ -155,8 +155,8 @@ fun InboxScreen(vm: AppViewModel, state: ConnState, onOpen: (box: String, key: L
                             row, today, q, body = { vm.bodyOf(row.box, row.key) },
                             unconfirmed = row.box == MessageSync.SENT && row.key in unreadSent,
                             onRecall = { if (!recalling) recallKey = row.key },
-                            onReply = { vm.startReply(row.key, onCompose) },
-                            onForward = { vm.startForward(row.box, row.key, onCompose) },
+                            onReply = { writeVm.startReply(row.key, onCompose) },
+                            onForward = { writeVm.startForward(row.box, row.key, onCompose) },
                             onStar = { vm.toggleStar(row.box, row.key) },
                             onDelete = { vm.deleteLocal(row.box, row.key) },
                         ) { onOpen(row.box, row.key) }

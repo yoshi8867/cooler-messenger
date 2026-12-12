@@ -1,0 +1,92 @@
+package com.yoshi0311.cooler.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import android.net.Uri
+import com.yoshi0311.cooler.data.ContactStore
+import com.yoshi0311.cooler.data.MessageDao
+import com.yoshi0311.cooler.data.PendingContact
+import com.yoshi0311.cooler.data.net.MessageSync
+import com.yoshi0311.cooler.data.net.Notifier
+import com.yoshi0311.cooler.data.net.Person
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+/** 설정 화면의 상태: 알림·연락처·업데이트·자료 내보내기 */
+@HiltViewModel
+class SettingsViewModel @Inject constructor(
+    private val sync: MessageSync,
+    private val dao: MessageDao,
+    private val notifier: Notifier,
+    private val contacts: ContactStore,
+    private val backup: com.yoshi0311.cooler.data.Backup,
+    private val updater: com.yoshi0311.cooler.data.Updater,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val app: android.content.Context,
+    private val notices: Notices,
+) : ViewModel() {
+    fun notify(text: String) = notices.say(text)
+
+    val total = dao.count().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val keepAlive = notifier.keepAlive
+    val showTitle = notifier.showTitle
+    fun setKeepAlive(on: Boolean) = notifier.setKeepAlive(on)
+    fun setShowTitle(on: Boolean) = notifier.setShowTitle(on)
+
+    /** 연결 유지 알림의 채널(설정에서 그 알림을 끄는 화면을 열 때 쓴다) */
+    val linkChannel get() = notifier.linkChannel
+
+    fun clearAll() {
+        viewModelScope.launch {
+            sync.clearAll()
+            sync.sentLoaded = false
+            notify("폰에 저장된 메시지를 모두 지웠습니다")
+        }
+    }
+
+    val contactInfo = contacts.contacts
+    val contactPending = contacts.pending
+    val extPrefix = contacts.prefix
+    fun setExtPrefix(text: String) = contacts.setPrefix(text)
+    fun contactCandidates(name: String) = contacts.candidates(name)
+    fun resolveContact(c: PendingContact, who: Person?) = contacts.resolve(c, who)
+    fun importContacts(uri: Uri) { viewModelScope.launch { notify(contacts.importFrom(uri)) } }
+    fun clearContacts() { contacts.clear(); notify("연락처를 모두 지웠습니다") }
+
+    /** 앱 업데이트: 누를 때만 묻는다. 새 판이 있으면 newRelease 에 실어 확인 창을 띄운다 */
+    val newRelease = MutableStateFlow<com.yoshi0311.cooler.data.Release?>(null)
+    val updating = MutableStateFlow(false)
+    fun checkUpdate() = runUpdate { updater.check()?.also { newRelease.value = it } ?: notify("최신 판입니다 (${com.yoshi0311.cooler.BuildConfig.VERSION_NAME})") }
+    fun installUpdate(r: com.yoshi0311.cooler.data.Release) = runUpdate { newRelease.value = null; updater.install(r)?.let { notify(it) } }
+    private fun runUpdate(block: () -> Unit) {
+        if (updating.value) return
+        updating.value = true
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching(block).onFailure { notify("업데이트 확인 실패: ${it.message}") }
+            updating.value = false
+        }
+    }
+
+    /** 자료 내보내기(쪽지 DB·설정·연락처 — 열쇠는 빼고) */
+    fun exportData(uri: Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            notify(runCatching { app.contentResolver.openOutputStream(uri)!!.use { backup.export(it) } }
+                .fold({ "자료를 내보냈습니다. 쪽지 본문이 들어 있으니 둘 곳에 유의해 주세요" }, { "내보내지 못했습니다: ${it.message}" }))
+        }
+    }
+
+    /** 자료 들여오기. 갈아 끼운 뒤 앱을 다시 켠다(열려 있던 DB·설정을 버리려고) */
+    fun importData(uri: Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val err = runCatching { app.contentResolver.openInputStream(uri)!!.use { backup.import(it) } }.getOrElse { "들여오지 못했습니다: ${it.message}" }
+            if (err != null) { notify(err); return@launch }
+            app.startActivity(android.content.Intent(app, MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
+    }
+}
