@@ -66,6 +66,13 @@ android {
     buildTypes {
         getByName("debug") {
             if (!coolerSigned) applicationIdSuffix = ".debug"
+            // 올리는 판(GitHub Actions — CI=true)만 코드를 줄인다(R8): 쓰지 않는 코드·리소스를 걷어 APK 가 작아진다. 이름은 바꾸지 않아(proguard-rules.pro 의
+            // -dontobfuscate) 오류 기록은 그대로 읽힌다. 내 PC 의 빌드는 줄이지 않는다(빠르게) — 줄인 판을 PC 에서 만들어 보려면 CI=true 로 돌린다
+            if (System.getenv("CI") == "true") {
+                isMinifyEnabled = true
+                isShrinkResources = true
+                proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            }
         }
         getByName("release") {
             // ponytail: 릴리스 변종은 쓰지 않는다 — 폰에 올리는 것은 늘 디버그 변종(run-as 로 들여다볼 수 있게). 서명 없는 APK 만 나온다
