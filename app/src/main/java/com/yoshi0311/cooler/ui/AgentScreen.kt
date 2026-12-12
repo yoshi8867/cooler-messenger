@@ -272,8 +272,10 @@ fun AgentScreen(vm: AppViewModel, conn: ConnState) {
                     modifier = Modifier.weight(1f).clickable(enabled = sess != null && paired && !locked) { renaming = sess?.name.orEmpty() },
                 )
                 if (paired && !locked) {
-                    Text(if (term) "채팅" else "명령창", color = Color.White, fontSize = 13.sp,
-                        modifier = Modifier.clickable { term = !term }.padding(horizontal = 8.dp, vertical = 4.dp))
+                    // 모양 바꾸기: 지금 모양(cmd / chat)을 적는다. 정지와 같은 꼴이되 머리띠 바탕에 묻히게 흰빛을 살짝만
+                    Text(if (term) "cmd" else "chat", color = Color.White.copy(alpha = .8f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        modifier = Modifier.background(Color.White.copy(alpha = .12f), RoundedCornerShape(4.dp)).clickable { term = !term }.padding(horizontal = 6.dp, vertical = 2.dp))
+                    Spacer(Modifier.size(6.dp))
                     // 긴급 정지: 누르면 곧바로 모든 세션을 끝낸다. 글자 크기·안쪽 여백은 옆의 연결 표시(StatePill)와 같게 — 높이가 맞는다
                     Text("정지", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                         modifier = Modifier.background(Danger, RoundedCornerShape(4.dp)).clickable { guarded { ag.stopAll() } }.padding(horizontal = 6.dp, vertical = 2.dp))
@@ -570,11 +572,14 @@ private fun TermInput(field: TextFieldValue, onField: (TextFieldValue) -> Unit, 
             )
             if (ghost.isNotEmpty()) Text("tab", color = TermAsk, fontFamily = Mono, fontSize = 13.sp,
                 modifier = Modifier.align(Alignment.Bottom).padding(vertical = 6.dp).border(1.dp, TermAsk, RoundedCornerShape(4.dp)).clickable(onClick = onComplete).padding(horizontal = 10.dp, vertical = 7.dp))
-            Box(Modifier.align(Alignment.Bottom).padding(start = 4.dp, bottom = 4.dp).size(36.dp).clickable(onClickLabel = "파일 첨부", onClick = onAttach), contentAlignment = Alignment.Center) {
-                Ic(R.drawable.ic_attach, TermDim, Modifier.rotate(45f), size = 20.dp, desc = "파일 첨부")
+            // 클립과 ⏎ 를 한 줄로 묶어 위아래 가운데를 맞춘다
+            Row(Modifier.align(Alignment.Bottom), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.padding(start = 4.dp).size(36.dp).clickable(onClickLabel = "파일 첨부", onClick = onAttach), contentAlignment = Alignment.Center) {
+                    Ic(R.drawable.ic_attach, TermDim, Modifier.rotate(45f), size = 20.dp, desc = "파일 첨부")
+                }
+                Text("⏎", color = if (can) TermBg else TermDim, fontFamily = Mono, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(6.dp).background(if (can) TermOrange else Color.Transparent, RoundedCornerShape(4.dp)).clickable(enabled = can, onClick = onSend).padding(horizontal = 12.dp, vertical = 6.dp))
             }
-            Text("⏎", color = if (can) TermBg else TermDim, fontFamily = Mono, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.Bottom).padding(6.dp).background(if (can) TermOrange else Color.Transparent, RoundedCornerShape(4.dp)).clickable(enabled = can, onClick = onSend).padding(horizontal = 12.dp, vertical = 6.dp))
         }
         Box(Modifier.padding(start = 4.dp)) { status() }
     }

@@ -113,15 +113,22 @@ fun StatePill(state: ConnState, modifier: Modifier = Modifier) {
             androidx.compose.animation.core.RepeatMode.Reverse,
         ),
     )
-    // 점은 작아도 누르는 자리(조직도에서는 눌러서 새로 받기)는 넉넉하게 둔다
-    Box(
-        modifier.padding(6.dp).semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
+    // 예전 「PC ON」 꼬리표 그대로 — 「ON」 자리에 색 점. 연동 전에는 글자로 알린다
+    androidx.compose.foundation.layout.Row(
+        modifier.background(HeaderBlueDeep, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp)
+            .semantics { contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(10.dp).graphicsLayer { alpha = if (connecting) breath.value else 1f }
-                .background(dot, androidx.compose.foundation.shape.CircleShape),
-        )
+        if (state == ConnState.Unpaired) {
+            Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        } else {
+            Text("PC", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            androidx.compose.foundation.layout.Spacer(Modifier.size(4.dp))
+            Box(
+                Modifier.size(7.dp).graphicsLayer { alpha = if (connecting) breath.value else 1f }
+                    .background(dot, androidx.compose.foundation.shape.CircleShape),
+            )
+        }
     }
 }
 
