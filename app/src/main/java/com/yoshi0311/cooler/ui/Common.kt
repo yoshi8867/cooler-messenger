@@ -6,6 +6,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -93,17 +97,32 @@ fun Ic(id: Int, tint: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, de
 
 @Composable
 fun StatePill(state: ConnState, modifier: Modifier = Modifier) {
-    // 머리띠 오른쪽 끝에 붙는 연결 표시. 머리띠와 같은 계열 색 — 상태는 글자로만 가른다
-    val label = when (state) {
-        ConnState.Ready -> "PC ON"
-        ConnState.NoPc -> "PC OFF"
-        ConnState.Unpaired -> "연동 안 됨"
-        else -> "연결 중"
+    // 머리띠 오른쪽 끝에 붙는 연결 표시. 녹색 = PC 연결, 빨강 = PC 꺼짐·연동 안 됨, 노랑 = 연결 중
+    val (label, dot) = when (state) {
+        ConnState.Ready -> "PC 연결됨" to Color(0xFF34C759)
+        ConnState.NoPc -> "PC 꺼짐" to Color(0xFFFF3B30)
+        ConnState.Unpaired -> "연동 안 됨" to Color(0xFFFF3B30)
+        else -> "연결 중" to Color(0xFFFFCC00)
     }
-    Text(
-        label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-        modifier = modifier.background(HeaderBlueDeep, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+    // 연결 중에는 노란 점이 숨 쉬듯 천천히 흐려졌다 밝아진다
+    val connecting = state != ConnState.Ready && state != ConnState.NoPc && state != ConnState.Unpaired
+    val breath = androidx.compose.animation.core.rememberInfiniteTransition(label = "breath").animateFloat(
+        initialValue = 1f, targetValue = 0.25f, label = "breath",
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
     )
+    // 점은 작아도 누르는 자리(조직도에서는 눌러서 새로 받기)는 넉넉하게 둔다
+    Box(
+        modifier.padding(6.dp).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(10.dp).graphicsLayer { alpha = if (connecting) breath.value else 1f }
+                .background(dot, androidx.compose.foundation.shape.CircleShape),
+        )
+    }
 }
 
 /** 쿨메신저 조직도의 체크 칸. 0 = 빈 칸, 1 = 체크, 2 = 일부만 고름(회색 바탕에 회색 체크) */

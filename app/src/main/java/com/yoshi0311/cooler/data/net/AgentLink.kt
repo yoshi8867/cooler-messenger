@@ -1,13 +1,24 @@
 package com.yoshi0311.cooler.data.net
 
+import android.content.Context
+import android.net.Uri
 import android.os.SystemClock
+import android.provider.OpenableColumns
+import android.util.Base64
 import com.yoshi0311.cooler.data.AgentKey
 import com.yoshi0311.cooler.data.AgentKeyGone
 import com.yoshi0311.cooler.data.AgentLocked
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.InputStream
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -42,8 +53,14 @@ data class AgEv(
  * 더 옛것은 [loadOlder] 로 거슬러 받는다. 앱이 살아 있는 동안은 받은 것을 쥐고 있다가 빠진 것만 받는다.
  * 상태는 모두 한 줄짜리 디스패처에서만 고친다(잠금 없이 차례가 지켜진다).
  */
+/** 올리는 중인 파일 하나. size 는 바이트 */
+data class AgUpload(val name: String, val got: Long, val size: Long)
+
 @Singleton
-class AgentLink @Inject constructor(private val conn: Connection, private val key: AgentKey, private val notifier: Notifier) {
+class AgentLink @Inject constructor(
+    private val conn: Connection, private val key: AgentKey, private val notifier: Notifier,
+    @ApplicationContext private val ctx: Context,
+) {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
 
@@ -83,6 +100,14 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     val current = MutableStateFlow<String?>(null)
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val notices: SharedFlow<String> = _notices
+    private val _upload = MutableStateFlow<AgUpload?>(null)
+    /** 올리는 중인 파일(입력 줄 위에 진행 칩). null 이면 없음 */
+    val upload: StateFlow<AgUpload?> = _upload
+    private val _uploaded = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    /** 다 올린 파일의 PC 경로(다운로드\꿀메신저\…) — 화면이 입력 줄의 깜박이 자리에 넣는다 */
+    val uploaded: SharedFlow<String> = _uploaded
+    private var upJob: Job? = null
+    private val pending = HashMap<String, CompletableDeferred<JSONObject>>()  // 답을 기다리는 속 요청(re → 답)
 
     private val waiting = ArrayDeque<String>()          // 잠긴 동안 온 속봉투
     private val logging = HashSet<String>()             // ag_log 를 기다리는 세션([logStart]·[logEnd] 로만 고친다)
@@ -168,6 +193,8 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     }
 
     private fun handle(o: JSONObject) {
+        // 답을 기다리는 요청(파일 올리기)의 답·거절은 그쪽으로만 간다
+        o.optString("re").ifEmpty { null }?.let { re -> pending.remove(re)?.let { it.complete(o); return } }
         when (o.optString("t")) {
             "ag_sessions" -> {
                 _root.value = o.optString("root").ifEmpty { "PC" }
@@ -363,6 +390,96 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
     /** 폴더 고르기: 그 폴더(상대 경로) 바로 아래 폴더들을 받는다 → [listing] */
     fun listDir(dir: String) = scope.launch { act("ag_ls", "dir" to dir) }
 
+    // ── 파일 올리기 ─────────────────────────────────────────────────
+    /**
+     * 고른 파일을 PC 의 다운로드\꿀메신저 에 올린다(docs/protocol.md 「파일 올리기」). 조각마다 PC 의 답을 받고 다음 것을 보낸다.
+     * 다 올리면 PC 의 실제 경로가 [uploaded] 로 나간다. 한 번에 하나만.
+     */
+    fun upload(uri: Uri) = scope.launch {
+        if (upJob?.isActive == true) { _notices.tryEmit("다른 파일을 올리는 중입니다"); return@launch }
+        upJob = scope.launch { doUpload(uri) }
+    }
+
+    fun cancelUpload() { upJob?.cancel() }
+
+    private suspend fun doUpload(uri: Uri) {
+        val (name, known) = withContext(Dispatchers.IO) {
+            runCatching {
+                ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (!c.moveToFirst()) null
+                    else c.getString(0).orEmpty() to (if (c.isNull(1)) -1L else c.getLong(1))
+                }
+            }.getOrNull() ?: ("" to -1L)
+        }
+        val label = name.ifEmpty { "파일" }
+        var up = ""
+        var done = false
+        var input: InputStream? = null
+        try {
+            input = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri) } ?: throw RequestError("파일을 열지 못했습니다")
+            // 크기를 모르는 파일(일부 앱이 주는 것)은 한도까지 먼저 읽어 본다
+            var whole: ByteArray? = null
+            val size = if (known >= 0) known else withContext(Dispatchers.IO) { readUpTo(input, UP_MAX + 1) }.also { whole = it }.size.toLong()
+            if (size > UP_MAX) throw RequestError("${UP_MAX / (1024 * 1024)}MB 까지만 보낼 수 있습니다")
+            _upload.value = AgUpload(label, 0, size)
+            val r = ask("ag_up", "name" to label, "size" to size)
+            val path = r.optString("path")
+            if (r.optBoolean("end")) { done = true; _uploaded.tryEmit(path); return }
+            up = r.optString("up")
+            val part = r.optInt("part", 96 * 1024).coerceIn(4 * 1024, 96 * 1024)
+            var off = 0L
+            while (off < size) {
+                val chunk = withContext(Dispatchers.IO) {
+                    whole?.copyOfRange(off.toInt(), minOf(size, off + part).toInt()) ?: readUpTo(input, minOf(part.toLong(), size - off).toInt())
+                }
+                if (chunk.isEmpty()) throw RequestError("파일이 읽는 중에 줄었습니다")
+                val a = ask("ag_put", "up" to up, "off" to off, "data" to Base64.encodeToString(chunk, Base64.NO_WRAP))
+                off += chunk.size
+                _upload.value = AgUpload(label, off, size)
+                if (a.optBoolean("end")) break
+            }
+            if (off != size) throw RequestError("파일 크기가 맞지 않습니다")
+            done = true
+            _uploaded.tryEmit(path)
+        } catch (e: RequestError) {
+            _notices.tryEmit("$label 올리기 실패: ${e.message}")
+        } catch (e: java.io.IOException) {
+            _notices.tryEmit("$label 올리기 실패: 파일을 읽지 못했습니다")
+        } finally {
+            withContext(NonCancellable) {
+                runCatching { input?.close() }
+                if (!done && up.isNotEmpty()) act("ag_up_cancel", "up" to up)      // PC 의 반쯤 받은 파일을 지운다
+                _upload.value = null
+            }
+        }
+    }
+
+    private fun readUpTo(input: InputStream, n: Int): ByteArray {
+        val buf = java.io.ByteArrayOutputStream(minOf(n, 256 * 1024))
+        val tmp = ByteArray(64 * 1024)
+        while (buf.size() < n) {
+            val k = input.read(tmp, 0, minOf(tmp.size, n - buf.size()))
+            if (k < 0) break
+            buf.write(tmp, 0, k)
+        }
+        return buf.toByteArray()
+    }
+
+    /** 속 요청을 보내고 그 답을 기다린다. PC 가 거절하면(err) 또는 답이 없으면 RequestError */
+    private suspend fun ask(t: String, vararg kv: Pair<String, Any?>): JSONObject {
+        val id = UUID.randomUUID().toString()
+        val d = CompletableDeferred<JSONObject>()
+        pending[id] = d
+        try {
+            if (!act(t, *kv, id = id)) throw RequestError("보내지 못했습니다")
+            val r = withTimeoutOrNull(60_000) { d.await() } ?: throw RequestError("PC가 답하지 않습니다")
+            if (r.optString("t") == "err") throw RequestError(r.optString("why").ifEmpty { "PC가 거절했습니다" }, fromPc = true)
+            return r
+        } finally {
+            pending.remove(id)
+        }
+    }
+
     /** 속봉투로 싸서 보낸다. 잠겨 있으면 잠금 표시만 하고 말한다(누른 것은 다시 눌러야 한다) */
     private suspend fun act(t: String, vararg kv: Pair<String, Any?>, id: String = UUID.randomUUID().toString()): Boolean {
         val inner = JSONObject().put("t", t).put("id", id).put("ts", System.currentTimeMillis())
@@ -394,6 +511,8 @@ class AgentLink @Inject constructor(private val conn: Connection, private val ke
         const val IDLE_MS = 30 * 60_000L
         /** 세션을 열 때, 그리고 「이전 대화 더 보기」 한 번에 받는 이벤트 수 */
         const val PAGE = 100
-        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop", "ag_model", "ag_del", "ag_name", "ag_perm", "ag_ls")
+        /** 올릴 수 있는 파일 크기 한도(PC 의 UP_MAX 와 같다) */
+        const val UP_MAX = 20 * 1024 * 1024
+        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop", "ag_model", "ag_del", "ag_name", "ag_perm", "ag_ls", "ag_up")
     }
 }

@@ -5,6 +5,19 @@ import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import com.yoshi0311.cooler.data.net.AgUpload
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -397,6 +410,21 @@ private fun Body(
             onPick = { m -> if (sess == null) newModel = m.value else guarded { ag.setModel(sess.sid, m.value) } },
         )
     }
+    // 파일 올리기: 클립으로 고르면 PC 의 다운로드\꿀메신저 로 올리고, 다 올리면 그 경로를 `백틱`으로 감싸 깜박이 자리에 넣는다
+    val uploading by ag.upload.collectAsStateWithLifecycle()
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) guarded { ag.upload(uri) } }
+    val attach = { guarded { pickFile.launch(arrayOf("*/*")) } }
+    LaunchedEffect(Unit) { ag.uploaded.collect { p -> field = insertAtCursor(field, "`$p`") } }
+    // 대화 영역을 누르면 입력 줄에서 손을 뗀다(자판도 내린다). 끌어 올리기·글 고르기는 그대로 된다
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val dropFocus = Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val up = waitForUpOrCancellation(PointerEventPass.Initial) ?: return@awaitEachGesture
+            if ((up.position - down.position).getDistance() < viewConfiguration.touchSlop) { focus.clearFocus(); keyboard?.hide() }
+        }
+    }
     val send = {
         val text = input.trim()
         guarded {
@@ -408,7 +436,7 @@ private fun Body(
 
     Column(Modifier.fillMaxSize().background(if (term) TermBg else MaterialTheme.colorScheme.background)) {
         if (sess == null) {
-            if (term) Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp)) {
+            if (term) Column(Modifier.weight(1f).fillMaxWidth().then(dropFocus).padding(horizontal = 10.dp)) {
                 TermWelcome(dir?.let { dirLabel(it, root) })
                 Text(
                     if (dir == null) "PC에서 세션 목록을 받는 중입니다…" else "첫 말을 보내면 이 폴더에서 새 세션이 열립니다.\n폴더·지난 세션은 왼쪽 위 ☰ 에서 고릅니다.",
@@ -417,10 +445,10 @@ private fun Body(
             } else Notice(
                 if (dir == null) "PC에서 세션 목록을 받는 중입니다…"
                 else "새 세션 — 작업 폴더: ${dirLabel(dir, root)}\n(왼쪽 위 ☰ 에서 폴더나 지난 세션을 고릅니다)",
-                Modifier.weight(1f),
+                Modifier.weight(1f).then(dropFocus),
             )
         } else {
-            Box(Modifier.weight(1f)) {
+            Box(Modifier.weight(1f).then(dropFocus)) {
                 SelectionContainer(Modifier.fillMaxSize()) {
                     LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(if (term) 2.dp else 8.dp)) {
                         if (older) item(key = "older") {
@@ -465,12 +493,14 @@ private fun Body(
                 hits.forEach { c -> OutlinedButton(onClick = { setInput("/$c ") }) { Text("/$c", fontSize = 12.sp) } }
             }
         }
+        uploading?.let { UploadChip(it, term) { ag.cancelUpload() } }
         if (term) TermInput(
             field, { field = it }, ghost = hits.firstOrNull()?.drop(typed.length).orEmpty(), onComplete = { hits.firstOrNull()?.let { setInput("/$it ") } },
-            can = can, status = status, onSend = send,
+            can = can, status = status, onSend = send, onAttach = attach,
         )
         else Column(Modifier.fillMaxWidth().keyboardPadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 2.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = attach) { Ic(R.drawable.ic_attach, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.rotate(45f), size = 22.dp, desc = "파일 첨부") }
                 OutlinedTextField(field, { field = it }, Modifier.weight(1f), maxLines = 6)
                 Spacer(Modifier.size(6.dp))
                 Button(onClick = send, enabled = can) { Text("보내기") }
@@ -519,7 +549,7 @@ internal fun modelLabel(id: String): String {
  * 빈 칸에는 아무 안내도 적지 않는다. 자동완성(ghost = 맨 위 명령어의 남은 글자)이 있을 때만 그것이 친 글 뒤에 흐리게 이어 보이고 「tab」 단추가 나온다
  */
 @Composable
-private fun TermInput(field: TextFieldValue, onField: (TextFieldValue) -> Unit, ghost: String, onComplete: () -> Unit, can: Boolean, status: @Composable () -> Unit, onSend: () -> Unit) {
+private fun TermInput(field: TextFieldValue, onField: (TextFieldValue) -> Unit, ghost: String, onComplete: () -> Unit, can: Boolean, status: @Composable () -> Unit, onSend: () -> Unit, onAttach: () -> Unit) {
     val style = TextStyle(color = TermText, fontFamily = Mono, fontSize = 15.sp, lineHeight = 21.sp)
     Column(Modifier.fillMaxWidth().keyboardPadding().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 4.dp)) {
         Row(Modifier.fillMaxWidth().border(1.dp, if (can) TermOrange else TermLine, RoundedCornerShape(6.dp))) {
@@ -540,10 +570,47 @@ private fun TermInput(field: TextFieldValue, onField: (TextFieldValue) -> Unit, 
             )
             if (ghost.isNotEmpty()) Text("tab", color = TermAsk, fontFamily = Mono, fontSize = 13.sp,
                 modifier = Modifier.align(Alignment.Bottom).padding(vertical = 6.dp).border(1.dp, TermAsk, RoundedCornerShape(4.dp)).clickable(onClick = onComplete).padding(horizontal = 10.dp, vertical = 7.dp))
+            Box(Modifier.align(Alignment.Bottom).padding(start = 4.dp, bottom = 4.dp).size(36.dp).clickable(onClickLabel = "파일 첨부", onClick = onAttach), contentAlignment = Alignment.Center) {
+                Ic(R.drawable.ic_attach, TermDim, Modifier.rotate(45f), size = 20.dp, desc = "파일 첨부")
+            }
             Text("⏎", color = if (can) TermBg else TermDim, fontFamily = Mono, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.Bottom).padding(6.dp).background(if (can) TermOrange else Color.Transparent, RoundedCornerShape(4.dp)).clickable(enabled = can, onClick = onSend).padding(horizontal = 12.dp, vertical = 6.dp))
         }
         Box(Modifier.padding(start = 4.dp)) { status() }
+    }
+}
+
+/** 글의 깜박이 자리(고른 글이 있으면 그 자리)에 s 를 넣고, 깜박이는 넣은 것 뒤로. 앞뒤가 글자에 붙으면 한 칸씩 띄운다 */
+internal fun insertAtCursor(v: TextFieldValue, s: String): TextFieldValue {
+    val a = v.selection.min.coerceIn(0, v.text.length)
+    val b = v.selection.max.coerceIn(0, v.text.length)
+    val pre = if (a > 0 && !v.text[a - 1].isWhitespace()) " " else ""
+    val post = if (b < v.text.length && v.text[b].isWhitespace()) "" else " "
+    val add = pre + s + post
+    return TextFieldValue(v.text.substring(0, a) + add + v.text.substring(b), TextRange(a + add.length))
+}
+
+/** 올리는 중인 파일: 클립 · 이름 · 진행 막대 · 퍼센트 · 취소(×) */
+@Composable
+private fun UploadChip(u: AgUpload, term: Boolean, onCancel: () -> Unit) {
+    val fg = if (term) TermText else MaterialTheme.colorScheme.onSurface
+    val dim = if (term) TermDim else MaterialTheme.colorScheme.onSurfaceVariant
+    val frac = if (u.size > 0) (u.got.toFloat() / u.size).coerceIn(0f, 1f) else 0f
+    Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Ic(R.drawable.ic_attach, dim, Modifier.rotate(45f), size = 16.dp)
+        Text(u.name, color = fg, fontFamily = if (term) Mono else null, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+            modifier = Modifier.padding(start = 4.dp).weight(1f, fill = false).widthIn(max = 180.dp))
+        LinearProgressIndicator(
+            progress = { frac }, modifier = Modifier.padding(horizontal = 8.dp).weight(1f),
+            color = if (term) TermOrange else MaterialTheme.colorScheme.primary, trackColor = if (term) TermLine else MaterialTheme.colorScheme.surfaceVariant,
+        )
+        Text("${(frac * 100).toInt()}%", color = dim, fontFamily = if (term) Mono else null, fontSize = 11.sp)
+        Box(Modifier.size(36.dp).clickable(onClickLabel = "올리기 취소", onClick = onCancel), contentAlignment = Alignment.Center) {
+            Ic(R.drawable.ic_close, dim, size = 18.dp, desc = "올리기 취소")
+        }
     }
 }
 

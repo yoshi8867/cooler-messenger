@@ -10,6 +10,7 @@
   · 인증은 이 PC 의 claude 로그인 그대로 — 여기서 토큰을 다루지 않는다.
 """
 import asyncio
+import base64
 import json
 import os
 import re
@@ -26,6 +27,11 @@ TEXT_PART = 60_000              # 글 한 조각(글자) — 두 겹 봉투에 �
 BRIEF, ASK_BRIEF = 200, 2000    # 도구 입력·결과 요약 길이, 승인 요청에 싣는 입력 길이
 KEEP_EV = 2000                  # ag_log 로 한 번에 다시 주는 이벤트 수의 한도(세션마다)
 LOG_PART = 180_000              # ag_evs 한 묶음의 크기(바이트) — 두 겹 봉투에 싸도 프레임 한도 512KB 아래
+UP_PART = 96 * 1024             # 폰이 올리는 파일 한 조각(원본 바이트) — base64 에 두 겹 봉투를 씌워도 프레임 한도 512KB 아래
+UP_MAX = 20 * 1024 * 1024       # 올릴 수 있는 파일 크기 한도
+UP_IDLE = 600                   # 이만큼(초) 조각이 안 오면 끊긴 올리기로 보고 반쯤 받은 파일을 지운다
+UP_BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+UP_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 
 # 판정 세 등급 — 자동 허용 / 폰 승인 / 차단
 AUTO_TOOLS = {"Read", "Glob", "Grep", "LS", "NotebookRead", "TodoWrite", "ToolSearch",
@@ -52,6 +58,33 @@ def default_root():
         if os.path.isdir(d):
             return d
     return home
+
+
+def upload_dir():
+    """폰이 올린 파일을 두는 곳: 이 PC 사용자의 다운로드 폴더 안 「꿀메신저」. 다운로드 폴더를 옮겨 두었으면 옮긴 자리."""
+    home = os.path.expanduser("~")
+    down = os.path.join(home, "Downloads")
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+            v = os.path.expandvars(winreg.QueryValueEx(k, "{374DE290-123F-4565-9164-39C4925E467B}")[0])
+            if os.path.isdir(v):
+                down = v
+    except (OSError, ImportError):
+        pass
+    return os.path.join(down, "꿀메신저")
+
+
+def safe_name(x):
+    """폰이 보낸 파일 이름 → 윈도에서 쓸 수 있는 이름(경로는 떼고, 못 쓰는 글자는 _ 로)."""
+    name = os.path.basename(str(x or "").replace("\\", "/"))
+    name = UP_BAD.sub("_", name).strip().rstrip(". ")
+    stem, ext = os.path.splitext(name)
+    if stem.upper() in UP_RESERVED:
+        stem = "_" + stem
+    if len(stem) > 100:
+        stem = stem[:100]
+    return (stem + ext[:20]) if stem else "파일" + ext[:20]
 
 
 def _rel(x):
@@ -217,6 +250,7 @@ class Session:
         from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, HookMatcher
         opts = ClaudeAgentOptions(
             cwd=self.path, cli_path=self.ag.cli, permission_mode="default",
+            add_dirs=[self.ag.updir],                   # 폰이 올린 파일(다운로드\꿀메신저)을 묻지 않고 읽게
             model=None if self.model in (None, "default") else self.model,
             resume=self.sid if self.resume else None, session_id=None if self.resume else self.sid,
             can_use_tool=self._can_use,
@@ -377,6 +411,9 @@ class Agent:
         self.book = self._load("sessions.json", {})     # sid → {"dir","name","seq","at","model"}
         self.models = self._load("models.json", [])     # 고를 수 있는 모델 [{"v","n","id","more"}] — claude 가 알려 준 것
         self.seen = self._load("seen.json", {})         # 속 id → ts
+        self.updir = upload_dir()                       # 폰이 올린 파일을 두는 곳
+        os.makedirs(self.updir, exist_ok=True)
+        self.ups = {}                                   # 올리는 중인 파일: 번호 → {"path","tmp","size","got","at"}
 
     # ── 파일 ────────────────────────────────────────────────────────
     def file(self, name):
@@ -462,6 +499,79 @@ class Agent:
         subs.sort(key=str.lower)
         return {"t": "ag_ls", "dir": rel, "subs": subs[:500]}
 
+    # ── 파일 올리기(폰 → 다운로드\꿀메신저) ─────────────────────────
+    def _drop_stale(self):
+        now = time.time()
+        for up, u in list(self.ups.items()):
+            if now - u["at"] > UP_IDLE:
+                self.ups.pop(up, None)
+                try:
+                    os.remove(u["tmp"])
+                except OSError:
+                    pass
+
+    def _free_path(self, name):
+        """그 이름이 이미 있으면(올리는 중인 것 포함) 「이름 (2).확장자」 꼴로 비켜 간다."""
+        stem, ext = os.path.splitext(name)
+        taken = {os.path.normcase(u["path"]) for u in self.ups.values()}
+        for i in range(1, 1000):
+            p = os.path.join(self.updir, name if i == 1 else f"{stem} ({i}){ext}")
+            if os.path.normcase(p) not in taken and not os.path.exists(p) and not os.path.exists(p + ".part"):
+                return p
+        raise AgentError("같은 이름의 파일이 너무 많습니다.")
+
+    async def _do_ag_up(self, req):
+        """올리기 시작: 이름·크기를 받아 놓을 자리를 정하고 번호와 실제 경로를 돌려준다. 0바이트면 바로 만든다."""
+        self._drop_stale()
+        try:
+            size = int(req.get("size"))
+        except (TypeError, ValueError):
+            raise AgentError("파일 크기를 모릅니다.")
+        if size < 0 or size > UP_MAX:
+            raise AgentError(f"{UP_MAX // (1024 * 1024)}MB 까지만 보낼 수 있습니다.")
+        os.makedirs(self.updir, exist_ok=True)
+        path = self._free_path(safe_name(req.get("name")))
+        if size == 0:
+            open(path, "wb").close()
+            self.audit(f"파일 받음 {os.path.basename(path)!r} 0B")
+            return {"t": "ag_up", "up": "", "path": path, "end": True}
+        up = secrets.token_hex(8)
+        open(path + ".part", "wb").close()
+        self.ups[up] = {"path": path, "tmp": path + ".part", "size": size, "got": 0, "at": time.time()}
+        return {"t": "ag_up", "up": up, "path": path, "part": UP_PART, "end": False}
+
+    async def _do_ag_put(self, req):
+        """조각 하나. 받은 데 바로 이어지는 것만 받는다. 마지막 조각이면 .part 를 떼어 제 이름으로 둔다."""
+        up = str(req.get("up") or "")
+        u = self.ups.get(up)
+        if u is None:
+            raise AgentError("끊긴 올리기입니다 — 다시 보내 주세요.")
+        try:
+            off, data = int(req.get("off")), base64.b64decode(str(req.get("data") or ""), validate=True)
+        except (TypeError, ValueError):
+            raise AgentError("조각이 맞지 않습니다.")
+        if off != u["got"] or not data or len(data) > UP_PART or off + len(data) > u["size"]:
+            raise AgentError("조각이 맞지 않습니다.")
+        with open(u["tmp"], "ab") as f:
+            f.write(data)
+        u["got"] += len(data)
+        u["at"] = time.time()
+        end = u["got"] == u["size"]
+        if end:
+            self.ups.pop(up, None)
+            os.replace(u["tmp"], u["path"])
+            self.audit(f"파일 받음 {os.path.basename(u['path'])!r} {u['size']}B")
+        return {"t": "ag_put", "up": up, "got": u["got"], "end": end}
+
+    async def _do_ag_up_cancel(self, req):
+        u = self.ups.pop(str(req.get("up") or ""), None)
+        if u:
+            try:
+                os.remove(u["tmp"])
+            except OSError:
+                pass
+        return None
+
     def sessions(self):
         rows = []
         for sid, b in self.book.items():
@@ -512,8 +622,9 @@ class Agent:
         asyncio.create_task(self._run(rid, kind, req))
 
     async def _run(self, rid, kind, req):
-        self.audit(f"요청 {kind} sid={str(req.get('sid', ''))[:8]} {brief(str(req.get('text', '')), 200)!r}"
-                   if kind in ("ag_new", "ag_say") else f"요청 {kind} sid={str(req.get('sid', ''))[:8]}")
+        if kind != "ag_put":                            # 조각마다 적으면 기록이 넘친다 — 올리기는 시작과 끝만(_do_ag_up·_do_ag_put)
+            self.audit(f"요청 {kind} sid={str(req.get('sid', ''))[:8]} {brief(str(req.get('text', '')), 200)!r}"
+                       if kind in ("ag_new", "ag_say") else f"요청 {kind} sid={str(req.get('sid', ''))[:8]}")
         try:
             handler = getattr(self, "_do_" + kind, None)
             if handler is None:
