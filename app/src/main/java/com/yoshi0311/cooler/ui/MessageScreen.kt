@@ -282,15 +282,23 @@ private const val TABLE_URL = "cooler-table:"
 internal class Tables(val html: String, val big: List<String>)
 
 private val TABLE_TAG = Regex("""<(/?)table\b[^>]*>""", RegexOption.IGNORE_CASE)
-private val CELL_TAG = Regex("""<t[dh]\b[^>]*>""", RegexOption.IGNORE_CASE)
+private val ROW_TAG = Regex("""<(/?)(table|tr|td|th)\b[^>]*>""", RegexOption.IGNORE_CASE)
 private val COLSPAN = Regex("""colspan\s*=\s*["']?(\d+)""", RegexOption.IGNORE_CASE)
 
-/** 표의 첫 줄 칸 수(합친 칸은 그만큼 센다) */
+/** 표의 첫 줄 칸 수(합친 칸은 그만큼 센다). 칸 안에 든 표의 칸은 세지 않는다 */
 internal fun tableCols(t: String): Int {
-    val start = Regex("""<tr\b""", RegexOption.IGNORE_CASE).find(t)?.range?.last ?: return 0
-    val rest = t.substring(start)
-    val end = Regex("""</tr\s*>|<tr\b""", RegexOption.IGNORE_CASE).find(rest)?.range?.first ?: rest.length
-    return CELL_TAG.findAll(rest.substring(0, end)).sumOf { c -> COLSPAN.find(c.value)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 100) ?: 1 }
+    var depth = 0
+    var rows = 0
+    var cols = 0
+    for (m in ROW_TAG.findAll(t)) {
+        val close = m.groupValues[1].isNotEmpty()
+        when (m.groupValues[2].lowercase()) {
+            "table" -> if (close) depth-- else depth++
+            "tr" -> if (depth == 1) { if (close) { if (rows == 1) return cols } else if (++rows == 2) return cols }
+            else -> if (depth == 1 && !close && rows == 1) cols += COLSPAN.find(m.value)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 100) ?: 1
+        }
+    }
+    return cols
 }
 
 /**

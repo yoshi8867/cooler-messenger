@@ -9,8 +9,8 @@ class WrapTablesTest {
     private val one = "<TABLE><tr><td>상자</td></tr></TABLE>"
 
     @Test fun 열이_둘이면_틀과_단추() {
-        val t = wrapTables("앞$two뒤")
-        assertEquals("앞<div class=\"tw\"><div class=\"ts\">$two</div><a class=\"tmax\" href=\"cooler-table:0\">⛶</a></div>뒤", t.html)
+        val t = wrapTables("앞${two}뒤")
+        assertEquals("앞<div class=\"tw\"><div class=\"ts\">${two}</div><a class=\"tmax\" href=\"cooler-table:0\">⛶</a></div>뒤", t.html)
         assertEquals(listOf(two), t.big)
     }
 
