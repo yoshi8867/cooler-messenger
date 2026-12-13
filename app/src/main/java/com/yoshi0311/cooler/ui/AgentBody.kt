@@ -130,7 +130,7 @@ internal fun Body(
     else models.firstOrNull { it.value == vm.newModel }?.let { it.id.ifEmpty { it.value } }.orEmpty()
     val status: @Composable () -> Unit = {
         StatusLine(
-            head = listOfNotNull((sess?.dir ?: dir)?.let { dirLabel(it, root) }, sess?.let { stateLabel(it.state) } ?: "새 세션").joinToString(" · "),
+            path = (sess?.dir ?: dir)?.let { dirLabel(it, root) }, head = sess?.let { stateLabel(it.state) } ?: "새 세션",
             model = modelLabel(modelId).ifEmpty { "기본 모델" }, tail = if (ctx >= 0) "ctx $ctx%" else "", term = term, models = models,
             isCurrent = { m -> if (sess == null) m.value == vm.newModel else m.value != "default" && m.id == modelId },
             onPick = { m -> if (sess == null) vm.newModel = m.value else guarded { ag.setModel(sess.sid, m.value) } },

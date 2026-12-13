@@ -42,6 +42,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.rememberTextMeasurer
+import android.widget.Toast
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.SpanStyle
@@ -59,14 +63,42 @@ import com.yoshi0311.cooler.data.net.AgEv
 import com.yoshi0311.cooler.data.net.AgModel
 import kotlinx.coroutines.launch
 
-/** 입력 줄 아래 작은 글씨 한 줄: 「폴더 · 상태 · 모델 ▾ · ctx N%」. 모델을 누르면 고를 수 있는 모델이 펼쳐진다(목록은 PC 의 claude 가 알려 준 것) */
+/**
+ * 경로 글(`Desktop/a/b/cherry/`)을 줄인 꼴들, 긴 것부터: 그대로 → 앞에서 한 칸씩 `../` 로(`../a/b/cherry/` … `../cherry/`)
+ * → 지금 폴더 이름 끝을 한 글자씩 덜고 `..`(`../cherr..` … `../c..` — 적어도 한 글자는 남긴다)
+ */
+internal fun pathForms(p: String): List<String> {
+    val parts = p.trimEnd('/').split('/')
+    val last = parts.last()
+    val pre = if (parts.size > 1) "../" else ""
+    return listOf(p) +
+        (1 until parts.size).map { "../" + parts.drop(it).joinToString("/") + "/" } +
+        (1 until last.length).map { pre + last.dropLast(it) + ".." }
+}
+
+/**
+ * 입력 줄 아래 작은 글씨 한 줄: 「폴더 · 상태 · 모델 ▾ ctx N%」(모델은 색이 달라 점 없이도 갈린다). 모델을 누르면 고를 수 있는 모델이 펼쳐진다(목록은 PC 의 claude 가 알려 준 것).
+ * 폴더가 길어 한 줄에 안 들어가면 앞에서부터 한 칸씩 `../` 로 줄여 들어가는 데까지 보이고, 자리가 넓어지면 다시 펼친다. 폴더를 누르면 온 경로를 토스트로 보여 준다
+ */
 @Composable
-internal fun StatusLine(head: String, model: String, tail: String, term: Boolean, models: List<AgModel>, isCurrent: (AgModel) -> Boolean, onPick: (AgModel) -> Unit) {
+internal fun StatusLine(path: String?, head: String, model: String, tail: String, term: Boolean, models: List<AgModel>, isCurrent: (AgModel) -> Boolean, onPick: (AgModel) -> Unit) {
     val dim = if (term) TermDim else MaterialTheme.colorScheme.onSurfaceVariant
     val font = if (term) Mono else null
     var open by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    // 폴더 칸에 남은 너비(avail)를 재어, 그 안에 들어가는 가장 긴 꼴([pathForms])을 고른다. 너비가 바뀌면(넓어져도) 다시 고른다
+    val pathStyle = TextStyle(fontFamily = font, fontSize = 11.sp)
+    val measurer = rememberTextMeasurer()
+    var avail by remember { mutableStateOf(Int.MAX_VALUE) }
+    val shown = remember(path, avail, term) {
+        path?.let { p -> pathForms(p).let { fs -> fs.firstOrNull { measurer.measure(it, pathStyle, maxLines = 1, softWrap = false).size.width <= avail } ?: fs.last() } }
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("$head · ", color = dim, fontFamily = font, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        if (path != null && shown != null) Text(shown, color = dim, style = pathStyle, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
+            modifier = Modifier.weight(1f, fill = false)
+                .layout { m, c -> if (c.maxWidth != avail) avail = c.maxWidth; val pl = m.measure(c); layout(pl.width, pl.height) { pl.place(0, 0) } }
+                .clickable { Toast.makeText(ctx, path, Toast.LENGTH_SHORT).show() }.padding(vertical = 6.dp))
+        Text((if (path != null) " · " else "") + "$head · ", color = dim, fontFamily = font, fontSize = 11.sp, maxLines = 1)
         Box {
             Text("$model ▾", color = if (term) TermAsk else MaterialTheme.colorScheme.primary, fontFamily = font, fontSize = 11.sp, maxLines = 1,
                 modifier = Modifier.clickable { open = true }.padding(vertical = 6.dp))
@@ -80,7 +112,7 @@ internal fun StatusLine(head: String, model: String, tail: String, term: Boolean
                 models.filter { it.more }.forEach { item(it) }
             }
         }
-        if (tail.isNotEmpty()) Text(" · $tail", color = dim, fontFamily = font, fontSize = 11.sp, maxLines = 1)
+        if (tail.isNotEmpty()) Text(" $tail", color = dim, fontFamily = font, fontSize = 11.sp, maxLines = 1)
     }
 }
 
