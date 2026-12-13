@@ -218,13 +218,12 @@ fun AgentScreen(vm: AgentViewModel, conn: ConnState) {
         },
     ) {
         Column(Modifier.fillMaxSize()) {
-            // 명령창 모양일 때는 머리띠도 명령창의 제목 줄처럼 어둡게
-            val dark = term && paired && !locked
-            HeaderBar(if (dark) TermBar else HeaderBlue) {
+            // 머리띠는 명령창 모양일 때도 다른 화면과 같은 테마 색
+            HeaderBar {
                 if (paired && !locked) Text("☰", color = Color.White, fontSize = 22.sp, modifier = Modifier.clickable { scope.launch { drawer.open() } }.padding(end = 12.dp))
                 Text(
-                    sess?.name?.ifEmpty { null } ?: if (dark) "claude" else "에이전트", color = if (dark) TermText else Color.White,
-                    fontSize = if (dark) 15.sp else 18.sp, fontWeight = FontWeight.Bold, fontFamily = if (dark) Mono else null,
+                    sess?.name?.ifEmpty { null } ?: "에이전트", color = Color.White,
+                    fontSize = 18.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     // 세션 이름을 누르면 고친다(처음에는 첫 말의 앞머리가 이름이다)
                     modifier = Modifier.weight(1f).clickable(enabled = sess != null && paired && !locked) { renaming = sess?.name.orEmpty() },

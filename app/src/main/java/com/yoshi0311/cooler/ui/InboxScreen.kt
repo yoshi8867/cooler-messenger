@@ -200,7 +200,7 @@ fun InboxScreen(vm: MessagesViewModel, writeVm: ComposeViewModel, state: ConnSta
 @Composable
 private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit, onFilter: (Int) -> Unit, onPeriod: (String, String) -> Unit) {
     // 높이·오른쪽 여백·세로 가운데는 HeaderBar 와 같게 — 화면을 오가도 연결 표시가 제자리에 있다. 탭만 바닥에 붙인다
-    Row(Modifier.fillMaxWidth().background(HeaderBlue).statusBarsPadding().heightIn(min = 52.dp).padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(HeaderBlue).statusBarsPadding().heightIn(min = HEADER_H).padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.align(Alignment.Bottom).padding(top = 8.dp)) { BoxTab("받은 메시지", q.box == MessageSync.RECV) { onBox(MessageSync.RECV) } }
         Spacer(Modifier.width(4.dp))
         Box(Modifier.align(Alignment.Bottom).padding(top = 8.dp)) { BoxTab("보낸 메시지", q.box == MessageSync.SENT) { onBox(MessageSync.SENT) } }

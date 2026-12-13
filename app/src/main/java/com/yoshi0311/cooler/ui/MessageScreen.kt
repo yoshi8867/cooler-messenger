@@ -267,40 +267,132 @@ private val STICKER = Regex("""https?://sticker\.coolmessenger\.com/[^"'\s>]*?/(
  */
 internal fun localStickers(html: String): String = STICKER.replace(html) { "stickers/" + it.groupValues[1] + ".webp" }
 
-/** 서식 원문을 그대로 보여 준다. 스크립트·바깥 자원·파일 접근은 막고, 링크는 바깥 앱으로 연다. 넓은 표는 두 손가락으로 줄인다 */
+/** 본문 서식(HTML) 원문과 표 크게 보기 화면이 함께 쓰는 꾸밈 */
+private const val BODY_CSS = "html,body{margin:0!important;padding:0!important}#cool{padding:14px;word-break:break-word;font-size:15px}" +
+    "table{border-collapse:collapse}td,th{padding:2px 4px}img{max-width:100%;height:auto}" +
+    // 표는 그 자리에서만 좌우로 민다. 칸 안 글이 한 글자씩 꺾이지 않게 낱말 단위로 줄을 바꾼다
+    ".tw{position:relative}.ts{overflow-x:auto}.ts td,.ts th{word-break:keep-all}" +
+    // 표 크게 보기 단추 — 표를 밀어도 따라가지 않고 보이는 칸의 오른쪽 아래에 떠 있다
+    ".tmax{position:absolute;right:4px;bottom:4px;width:26px;height:26px;line-height:26px;text-align:center;border-radius:6px;" +
+    "background:rgba(0,0,0,.35);color:#fff!important;text-decoration:none;font-size:15px}"
+
+private const val TABLE_URL = "cooler-table:"
+
+/** wrapTables 의 결과: 고친 원문과, 크게 보기 단추를 단 표들(단추의 번호 = 이 목록의 차례) */
+internal class Tables(val html: String, val big: List<String>)
+
+private val TABLE_TAG = Regex("""<(/?)table\b[^>]*>""", RegexOption.IGNORE_CASE)
+private val CELL_TAG = Regex("""<t[dh]\b[^>]*>""", RegexOption.IGNORE_CASE)
+private val COLSPAN = Regex("""colspan\s*=\s*["']?(\d+)""", RegexOption.IGNORE_CASE)
+
+/** 표의 첫 줄 칸 수(합친 칸은 그만큼 센다) */
+internal fun tableCols(t: String): Int {
+    val start = Regex("""<tr\b""", RegexOption.IGNORE_CASE).find(t)?.range?.last ?: return 0
+    val rest = t.substring(start)
+    val end = Regex("""</tr\s*>|<tr\b""", RegexOption.IGNORE_CASE).find(rest)?.range?.first ?: rest.length
+    return CELL_TAG.findAll(rest.substring(0, end)).sumOf { c -> COLSPAN.find(c.value)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 100) ?: 1 }
+}
+
+/**
+ * 맨 바깥 표마다 가로 스크롤 틀을 씌운다(표 안의 표는 그대로). 열이 둘 이상인 표에는 크게 보기 단추도 단다 —
+ * 칸 하나짜리 표는 글을 상자처럼 두르려고 쓰는 일이 많아서 뺀다. 스크립트를 끈 채로 되게 단추는 링크(cooler-table:N)다.
+ * 닫히지 않은 표는 건드리지 않는다
+ */
+internal fun wrapTables(html: String): Tables {
+    val out = StringBuilder()
+    val big = ArrayList<String>()
+    var depth = 0
+    var open = -1
+    var copied = 0
+    for (m in TABLE_TAG.findAll(html)) {
+        if (m.groupValues[1].isEmpty()) {
+            if (depth++ == 0) open = m.range.first
+        } else if (depth > 0 && --depth == 0) {
+            val t = html.substring(open, m.range.last + 1)
+            out.append(html, copied, open).append("<div class=\"tw\"><div class=\"ts\">").append(t).append("</div>")
+            if (tableCols(t) >= 2) { out.append("<a class=\"tmax\" href=\"$TABLE_URL${big.size}\">⛶</a>"); big += t }
+            out.append("</div>")
+            copied = m.range.last + 1
+        }
+    }
+    out.append(html, copied, html.length)
+    return Tables(out.toString(), big)
+}
+
+private fun bodyPage(inner: String, head: String = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">", css: String = "") =
+    "<html><head>$head<style>$BODY_CSS$css</style></head><body><div id=\"cool\">$inner</div></body></html>"
+
+/** 본문용 웹뷰: 스크립트·바깥 자원·파일 접근은 막고, 링크는 바깥 앱으로 연다. 표 크게 보기 링크는 onTable 로 */
+private fun bodyWebView(ctx: android.content.Context, onTable: (Int) -> Unit) = android.webkit.WebView(ctx).apply {
+    setBackgroundColor(0)
+    settings.javaScriptEnabled = false
+    settings.blockNetworkLoads = true
+    settings.allowFileAccess = false
+    settings.allowContentAccess = false
+    settings.setSupportZoom(true)
+    settings.builtInZoomControls = true
+    settings.displayZoomControls = false
+    webViewClient = object : android.webkit.WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean {
+            val u = request.url
+            val s = u.toString()
+            if (s.startsWith(TABLE_URL)) s.removePrefix(TABLE_URL).toIntOrNull()?.let(onTable)
+            else if (u.scheme == "http" || u.scheme == "https") runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, u).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            return true
+        }
+    }
+}
+
+/** 서식 원문을 그대로 보여 준다. 넓은 표는 그 자리에서 좌우로 밀고, 열이 둘 이상이면 오른쪽 아래 단추로 크게 본다 */
 @Composable
 private fun HtmlBody(html: String, scale: Float) {
-    val page = remember(html) {
-        "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
-            "<style>html,body{margin:0!important;padding:0!important}#cool{padding:14px;word-break:break-word;font-size:15px}table{border-collapse:collapse}td,th{padding:2px 4px}img{max-width:100%;height:auto}</style></head><body><div id=\"cool\">" + localStickers(html) + "</div></body></html>"
-    }
+    val tables = remember(html) { wrapTables(localStickers(html)) }
+    val page = remember(tables) { bodyPage(tables.html) }
+    var big by remember(html) { mutableStateOf<Int?>(null) }
     androidx.compose.ui.viewinterop.AndroidView(
         modifier = Modifier.fillMaxWidth().clipToBounds(),      // 안 자르면 웹뷰가 제 자리 밖(제목 줄)까지 흰 바탕을 칠한다
-        factory = { ctx ->
-            android.webkit.WebView(ctx).apply {
-                setBackgroundColor(0)
-                settings.javaScriptEnabled = false
-                settings.blockNetworkLoads = true
-                settings.allowFileAccess = false
-                settings.allowContentAccess = false
-                settings.setSupportZoom(true)
-                settings.builtInZoomControls = true
-                settings.displayZoomControls = false
-                webViewClient = object : android.webkit.WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean {
-                        val u = request.url
-                        if (u.scheme == "http" || u.scheme == "https") runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, u).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                        return true
-                    }
-                }
-            }
-        },
+        factory = { ctx -> bodyWebView(ctx) { big = it } },
         update = { w ->
             w.settings.textZoom = (scale * 100).toInt()
             // 바탕 주소는 앱 자산 — 이모티콘 그림(stickers/…)만 여기서 읽힌다
             if (w.tag != page) { w.tag = page; w.loadDataWithBaseURL("file:///android_asset/", page, "text/html", "utf-8", null) }
         },
     )
+    big?.let { i -> tables.big.getOrNull(i)?.let { TableDialog(it, scale) { big = null } } }
+}
+
+/**
+ * 표 크게 보기: 표 하나만 꽉 찬 화면에 띄운다. 처음에는 표 전체가 들어오게 줄여 보이고, 두 손가락으로 키운다.
+ * 너비를 정하지 않은 표는 글이 한 줄로 펼쳐지게 두되(너무 길면 1400px 에서 줄을 바꾼다) 그만큼 줄여 보인다
+ */
+@Composable
+private fun TableDialog(table: String, scale: Float, onDismiss: () -> Unit) {
+    val page = remember(table) {
+        bodyPage("<div class=\"one\">$table</div>", head = "<meta name=\"viewport\" content=\"width=device-width\">",
+            css = ".one{width:max-content;max-width:1400px}.one td,.one th{word-break:keep-all}")
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    bodyWebView(ctx) {}.apply {
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                    }
+                },
+                update = { w ->
+                    w.settings.textZoom = (scale * 100).toInt()
+                    if (w.tag != page) { w.tag = page; w.loadDataWithBaseURL("file:///android_asset/", page, "text/html", "utf-8", null) }
+                },
+            )
+            Text(
+                "✕", color = Color.White, fontSize = 18.sp, textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).background(Color(0x99000000), RoundedCornerShape(8.dp))
+                    .clickable(onClick = onDismiss).size(36.dp).padding(top = 6.dp),
+            )
+        }
+    }
 }
 
 @Composable
