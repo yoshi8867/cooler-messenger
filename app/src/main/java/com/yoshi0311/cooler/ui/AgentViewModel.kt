@@ -58,7 +58,7 @@ class AgentViewModel @Inject constructor(
     }
 
     fun compact(s: AgSession) = link.compact(s)
-    suspend fun rewind(sid: String, seq: Int): String = link.rewind(sid, seq)
+    suspend fun rewind(sid: String, seq: Int, what: String = "chat"): String = link.rewind(sid, seq, what)
     fun answer(sid: String, ask: String, allow: Boolean, always: Boolean = false) = link.answer(sid, ask, allow, always)
     fun setModel(sid: String, value: String) = link.setModel(sid, value)
     fun setPerm(mode: String) = link.setPerm(mode)

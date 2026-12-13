@@ -31,6 +31,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -182,7 +183,7 @@ internal fun PlusItem(icon: Int, turn: Float, title: String, sub: String, term: 
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RewindSheet(evs: List<AgEv>, older: Boolean, term: Boolean, onDismiss: () -> Unit, onRewind: suspend (AgEv) -> Unit) {
+internal fun RewindSheet(evs: List<AgEv>, older: Boolean, term: Boolean, onDismiss: () -> Unit, onRewind: suspend (AgEv, String) -> Unit) {
     class Turn(val you: AgEv, val tools: Int, val reply: String)
     val turns = remember(evs) {
         val starts = evs.indices.filter { evs[it].kind == "you" }
@@ -192,6 +193,7 @@ internal fun RewindSheet(evs: List<AgEv>, older: Boolean, term: Boolean, onDismi
         }.let { if (older) it else it.drop(1) }.filter { !it.you.text.trimStart().startsWith("/") }.reversed()
     }
     var pick by remember { mutableStateOf<Turn?>(null) }
+    var what by remember { mutableStateOf("chat") }                 // 무엇을 되돌리나: chat(대화만) · code(코드만) · both(둘 다)
     var busy by remember { mutableStateOf(false) }
     var why by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -207,13 +209,13 @@ internal fun RewindSheet(evs: List<AgEv>, older: Boolean, term: Boolean, onDismi
                 }
                 Text("되돌리기", color = fg, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp))
             }
-            Text("고른 질문 바로 앞으로 돌아갑니다. 질문은 입력창에 다시 넣어 드려요.", color = dim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp, bottom = 14.dp))
+            Text("고른 질문 바로 앞으로 돌아갑니다. 대화·코드 중 무엇을 되돌릴지는 다음 창에서 고릅니다.", color = dim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp, bottom = 14.dp))
             if (turns.isEmpty()) Text("되돌릴 질문이 없습니다. (첫 질문으로는 되돌릴 수 없어요 — 새 세션을 여세요)", color = dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 20.dp))
             LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(turns, key = { _, t -> t.you.seq }) { k, t ->
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(card)
-                            .clickable { pick = t; why = null }.padding(horizontal = 14.dp, vertical = 12.dp),
+                            .clickable { pick = t; what = "chat"; why = null }.padding(horizontal = 14.dp, vertical = 12.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(if (k == 0) "마지막 질문" else "${k}개 전", color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -235,9 +237,25 @@ internal fun RewindSheet(evs: List<AgEv>, older: Boolean, term: Boolean, onDismi
                 Column {
                     Text(t.you.text, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)).padding(10.dp))
+                    val gone = if (k > 0) "이 질문과 그 뒤 질문 ${k}개, 그 답들이" else "이 질문과 그 답이"
+                    Column(Modifier.padding(top = 6.dp)) {
+                        listOf("chat" to "대화만", "code" to "코드만", "both" to "대화와 코드 모두").forEach { (v, label) ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(enabled = !busy) { what = v },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(selected = what == v, onClick = { what = v }, enabled = !busy)
+                                Text(label, fontSize = 14.sp)
+                            }
+                        }
+                    }
                     Text(
-                        (if (k > 0) "이 질문과 그 뒤 질문 ${k}개, 그 답들이" else "이 질문과 그 답이") + " 대화에서 빠지고, 질문은 입력창에 다시 들어갑니다.\nPC에서 이미 바뀐 파일은 그대로 남습니다.",
-                        fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp),
+                        when (what) {
+                            "code" -> "PC 파일을 이 질문을 보내기 직전 상태로 돌립니다. 대화는 그대로 둡니다."
+                            "both" -> "$gone 대화에서 빠지고, PC 파일도 이 질문을 보내기 직전 상태로 돌아갑니다. 질문은 입력창에 다시 들어갑니다."
+                            else -> "$gone 대화에서 빠지고, 질문은 입력창에 다시 들어갑니다. PC에서 이미 바뀐 파일은 그대로 남습니다."
+                        } + if (what != "chat") "\n에이전트가 편집 도구로 고친 파일만 돌아갑니다(명령으로 바꾼 파일은 그대로)." else "",
+                        fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
                     )
                     why?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp)) }
                 }
@@ -246,7 +264,7 @@ internal fun RewindSheet(evs: List<AgEv>, older: Boolean, term: Boolean, onDismi
                 TextButton(enabled = !busy, onClick = {
                     busy = true; why = null
                     scope.launch {
-                        try { onRewind(t.you); pick = null } catch (e: RequestError) { why = e.message } finally { busy = false }
+                        try { onRewind(t.you, what); pick = null } catch (e: RequestError) { why = e.message } finally { busy = false }
                     }
                 }) { Text(if (busy) "되돌리는 중…" else "되돌리기") }
             },

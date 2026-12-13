@@ -170,7 +170,7 @@ internal fun Body(
     )
     if (rewinding && sess != null) RewindSheet(
         evs = evs, older = older, term = term, onDismiss = { rewinding = false },
-        onRewind = { e -> ag.rewind(sess.sid, e.seq).also { t -> setInput(t); rewinding = false } },
+        onRewind = { e, what -> ag.rewind(sess.sid, e.seq, what).also { t -> if (t.isNotEmpty()) setInput(t); rewinding = false } },
     )
     val send = {
         val text = input.trim()

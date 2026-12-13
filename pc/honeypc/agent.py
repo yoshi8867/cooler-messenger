@@ -275,6 +275,7 @@ class Session:
             model=None if self.model in (None, "default") else self.model,
             resume=self.sid if self.resume else None, session_id=None if self.resume else self.sid,
             resume_session_at=self.cut if self.resume and self.cut else None,
+            enable_file_checkpointing=True,             # 되돌리기에서 파일도 그 말 앞으로 돌릴 수 있게(편집 도구로 고친 파일만)
             can_use_tool=self._can_use,
             hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[self._pre], timeout=self.ag.ask_wait + 30)]},
             stderr=lambda s: None)
@@ -877,8 +878,13 @@ class Agent:
         """되돌리기: 폰이 고른 내 말(you 이벤트의 seq) 바로 앞까지만 남기고 같은 세션을 잇는다.
         claude 의 대화 기록에서 그 말을 찾아 그 앞 기록의 uuid 를 cut 으로 적어 두면, 다음에 말을 보내 이어 열 때 거기까지만 불러온다
         (resume_session_at — 세션 번호는 그대로다). 이벤트 기록은 지우지 않고 rewind 이벤트(to = 고른 말의 seq)를 붙인다 —
-        폰은 to 부터 그 rewind 까지를 감춘다. 고른 말의 글은 답에 실어 폰이 입력 줄에 다시 넣는다. 파일은 되돌리지 않는다."""
+        폰은 to 부터 그 rewind 까지를 감춘다. 고른 말의 글은 답에 실어 폰이 입력 줄에 다시 넣는다.
+        what: "chat"(대화만, 기본) · "code"(파일만 — 대화는 그대로) · "both"(둘 다). 파일은 그 말을 보내기 직전 상태로 돌린다
+        (claude 의 파일 체크포인트 — 편집 도구로 고친 파일만, 셸 명령으로 바꾼 것은 못 돌린다). 파일을 먼저 돌리고, 실패하면 대화도 건드리지 않는다."""
         sid, seq = str(req.get("sid", "")), int(req.get("seq") or 0)
+        what = str(req.get("what") or "chat")
+        if what not in ("chat", "code", "both"):
+            raise AgentError("되돌릴 것을 알 수 없습니다.")
         b = self.book.get(sid)
         if b is None:
             raise AgentError("그 세션을 찾지 못했습니다.")
@@ -898,23 +904,43 @@ class Agent:
         if len(hits) <= later:
             raise AgentError("그 시점의 대화를 찾지 못했습니다 (압축하기 전의 말은 되돌릴 수 없습니다).")
         k = hits[-1 - later]
-        if k == 0:
+        if k == 0 and what != "code":
             raise AgentError("첫 말로는 되돌릴 수 없습니다 — 새 세션을 열어 주세요.")
-        if s is not None:                               # 쉬고 있는 세션은 닫는다 — 다음 말이 cut 에서 다시 연다
+        if s is not None:                               # 쉬고 있는 세션은 닫는다 — 다음 말이 (cut 에서) 다시 연다
             await s.stop()
             self.save_book()                            # save_book 은 book 의 줄을 새 dict 로 갈아 끼운다 — 다시 잡는다
             self.live.pop(sid, None)
             b = self.book[sid]
+        if what in ("code", "both"):
+            await self._rewind_files(sid, b["dir"], msgs[k].uuid)
+            if what == "code":
+                self.audit(f"{sid[:8]} 파일 되돌림 → seq {seq} 앞 ({brief(text, 80)!r})")
+                await self.send(self.sessions())
+                return {"t": "ag_rewound", "sid": sid, "text": "", "what": what}
         n = max(b["seq"], self.last_seq(sid)) + 1
         e = {"t": "ag_ev", "sid": sid, "seq": n, "kind": "rewind", "to": seq, "text": text}
         with open(self.file(sid + ".jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps(e, ensure_ascii=False) + "\n")
         b.update(seq=n, cut=msgs[k - 1].uuid)
         self._save("sessions.json", self.book)
-        self.audit(f"{sid[:8]} 되돌림 → seq {seq} 앞 ({brief(text, 80)!r})")
+        self.audit(f"{sid[:8]} 되돌림({'대화·파일' if what == 'both' else '대화'}) → seq {seq} 앞 ({brief(text, 80)!r})")
         await self.send(e)
         await self.send(self.sessions())
-        return {"t": "ag_rewound", "sid": sid, "text": text}
+        return {"t": "ag_rewound", "sid": sid, "text": text, "what": what}
+
+    async def _rewind_files(self, sid, dir_name, uid):
+        """세션을 잠깐 이어 열어(말은 보내지 않는다) 파일을 uid 의 말을 보내기 직전 상태로 돌린다."""
+        from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
+        opts = ClaudeAgentOptions(cwd=self.where(dir_name), cli_path=self.cli, resume=sid,
+                                  enable_file_checkpointing=True, stderr=lambda s: None)
+        try:
+            async with ClaudeSDKClient(opts) as c:
+                await asyncio.wait_for(c.rewind_files(uid), 40)     # 폰은 60초 기다린다 — 그 안에 답한다
+        except Exception as e:
+            self.log(f"파일 되돌리기 실패({sid[:8]}): {e!r}")
+            if "checkpoint" in str(e).lower():
+                raise AgentError("그 시점의 파일 기록이 없습니다 (이 기능을 넣기 전의 말이거나, 파일을 고치지 않은 말일 수 있습니다).")
+            raise AgentError(f"파일을 되돌리지 못했습니다 ({type(e).__name__}).")
 
     async def _do_ag_log(self, req):
         """지난 이벤트 다시 주기. `n` 이 있으면 `since` 보다 뒤(그리고 `before` 가 있으면 그 앞)의 것 가운데 **마지막 n개**를

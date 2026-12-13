@@ -368,10 +368,12 @@ class AgentLink @Inject constructor(
     fun compact(s: AgSession) = if (s.state == "off") resume(s, "/compact") else say(s.sid, "/compact")
 
     /**
-     * 되돌리기: 내 말(you 이벤트의 seq) 바로 앞으로 대화를 되돌린다(같은 세션). 되면 그 말의 글(입력 줄에 다시 넣는다), 막히면 RequestError(까닭).
+     * 되돌리기: 내 말(you 이벤트의 seq) 바로 앞으로 되돌린다(같은 세션). what = chat(대화만) · code(PC 파일만) · both(둘 다).
+     * 되면 그 말의 글(입력 줄에 다시 넣는다 — code 는 대화를 안 건드리니 빈 글), 막히면 RequestError(까닭).
      * 화면은 PC 가 보내는 rewind 이벤트로 그 말부터 뒤를 감춘다
      */
-    suspend fun rewind(sid: String, seq: Int): String = ask("ag_rewind", "sid" to sid, "seq" to seq).optString("text")
+    suspend fun rewind(sid: String, seq: Int, what: String = "chat"): String =
+        ask("ag_rewind", "sid" to sid, "seq" to seq, "what" to what).optString("text")
     /** 승인 요청에 답한다. always = 「이 세션에서 계속 허용」(그 요청의 keep 규칙을 세션이 끝날 때까지 묻지 않는다) */
     fun answer(sid: String, ask: String, allow: Boolean, always: Boolean = false) = scope.launch { act("ag_ok", "sid" to sid, "ask" to ask, "allow" to allow, "always" to always) }
 
