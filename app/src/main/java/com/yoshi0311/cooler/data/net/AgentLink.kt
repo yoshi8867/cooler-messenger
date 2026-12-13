@@ -126,6 +126,11 @@ class AgentLink @Inject constructor(
     private val unseenDone = HashSet<String>()          // 「일을 마쳤습니다」 알림이 떠 있는 동안 일을 마친 세션 중 아직 끝을 안 본 것
     private var picked = false                         // 볼 세션(또는 새 세션)이 정해졌나 — 아니면 목록이 올 때 마지막에 쓴 세션을 연다
     private var usedAt = 0L                             // 마지막으로 사용자가 쓴 때(elapsedRealtime — 폰이 자는 동안도 간다)
+    @Volatile private var jumpOnDone = false            // 내용 없는 「일 마침」 알림을 누르고 왔다 — 잠금을 풀고 연 done 의 세션으로 간다([onDone])
+    private val drafts = HashMap<String, String>()      // 세션마다 입력 줄에 써 두고 아직 안 보낸 글(sid, 새 세션은 "") — 화면을 떠나도 남는다
+
+    fun draft(sid: String?): String = synchronized(drafts) { drafts[sid.orEmpty()].orEmpty() }
+    fun setDraft(sid: String?, text: String) = synchronized(drafts) { if (text.isEmpty()) drafts.remove(sid.orEmpty()) else drafts[sid.orEmpty()] = text }
 
     /** 안 쓴 지 [IDLE_MS] 가 넘었으면 잠근다. PC 가 보내 오는 것은 쓴 것으로 치지 않는다(일하는 에이전트가 잠금을 미루지 못하게) */
     private fun idleLock(): Boolean {
@@ -165,6 +170,7 @@ class AgentLink @Inject constructor(
         usedAt = SystemClock.elapsedRealtime()
         _locked.value = false
         drain()
+        jumpOnDone = false                              // 쌓인 것 안에 done 이 없었으면 그냥 보던 세션
         if (_locked.value) return@launch
         act("ag_list")
         current.value?.let { catchUp(it) }
@@ -173,13 +179,14 @@ class AgentLink @Inject constructor(
     // ── 받기 ────────────────────────────────────────────────────────
     private fun onOuter(f: JSONObject) {
         val hint = f.optString("hint")
-        // 앱을 보고 있는 동안에는 알림을 띄우지 않는다(승인 상자가 화면에 뜬다)
-        if (hint == "done" && !notifier.appVisible) notifier.agentNotice("에이전트가 일을 마쳤습니다", "꿀메신저에서 결과를 보세요", done = true)
         val box = f.optString("box")
         if (box.isNotEmpty()) {
             waiting.addLast(box)
             if (!idleLock()) drain()
         }
+        // 일 마침: 잠금이 풀려 있으면 방금 연 속봉투에서 [onDone] 이 내용이 든 알림을 띄웠다. 잠겨 있으면 내용을 모르니 알리기만 한다.
+        // 앱을 보고 있는 동안에는 알림을 띄우지 않는다
+        if (hint == "done" && !notifier.appVisible && _locked.value) notifier.agentNotice("에이전트가 일을 마쳤습니다", "꿀메신저에서 결과를 보세요", done = true)
         // 승인 요청: 잠금이 풀려 있으면 방금 연 속봉투에서 [onEv] 가 내용과 단추가 든 알림을 띄웠다. 잠겨 있으면 내용을 모르니 알리기만 한다
         if (hint == "ask" && !notifier.appVisible && _locked.value) notifier.agentNotice("에이전트가 권한을 요청합니다","꿀메신저를 열어 허용·거부를 골라 주세요")
     }
@@ -247,6 +254,8 @@ class AgentLink @Inject constructor(
         val list = _events.value[sid].orEmpty()
         val last = list.lastOrNull()?.seq ?: 0
         if (seq <= last) return                         // 이미 있다
+        if (o.optString("kind") == "done") onDone(sid, o.optString("last"))     // 아래에서 빠진 것을 받으러 가더라도 알림은 지금
+
         // 사이가 빈다 → 빠진 데부터 다시 받는다. 다만 아무것도 없이 지난 것을 기다리는 중이면 이것을 첫 줄로 삼는다(답이 오면 그 앞이 붙는다)
         if (seq > last + 1 && !(list.isEmpty() && sid in logging)) {
             if (logStart(sid)) scope.launch { act("ag_log", "sid" to sid, "since" to last, "n" to PAGE) }
@@ -273,12 +282,30 @@ class AgentLink @Inject constructor(
         _cmds.value = _cmds.value + (sid to (0 until (a?.length() ?: 0)).map { a!!.optString(it) })
     }
 
+    /**
+     * 세션이 일을 마쳤다(새로 온 done). 내용 없는 「일 마침」 알림을 누르고 들어와 잠금을 풀었으면 그 세션으로 옮겨 가고,
+     * 앱을 보고 있지 않으면 세션 이름과 마지막 답(last — PC 가 done 에 실어 준다) 앞부분이 든 알림을 띄운다
+     */
+    private fun onDone(sid: String, last: String) {
+        if (jumpOnDone) {
+            jumpOnDone = false
+            open(sid)
+        } else if (!notifier.appVisible) {
+            notifier.agentDone(sid, _sessions.value.firstOrNull { it.sid == sid }?.name.orEmpty(), last)
+        }
+        if (notifier.doneShown) unseenDone.add(sid)     // 이 세션의 끝을 보면 알림을 치운다([seen])
+    }
+
+    /** 알림을 눌러 에이전트 화면으로 왔다. sid 를 알면 그 세션을 열고, 모르면(잠겨 있어 내용 없는 알림) 잠금을 푼 뒤 들어오는 「일 마침」의 세션으로 간다 */
+    fun fromNotice(sid: String) {
+        if (sid.isNotEmpty()) { jumpOnDone = false; open(sid) } else jumpOnDone = _locked.value
+    }
+
     /** 새 이벤트(가진 것보다 뒤의 것)가 들어왔다 → 알림과 세션 상태 */
     private fun arrived(sid: String, ev: AgEv) {
         when (ev.kind) {                                // 알림: 앱을 보고 있지 않을 때 온 승인 요청은 단추와 함께, 답이 났으면 치운다
             "ask" -> if (!notifier.appVisible && ev.until > System.currentTimeMillis()) notifier.agentAsk(sid, ev.ask, ev.tool, ev.brief, ev.until)
             "asked" -> notifier.dismissAgent()
-            "done" -> if (notifier.doneShown) unseenDone.add(sid)   // 이 세션의 끝을 보면 알림을 치운다([seen])
         }
         val st = when (ev.kind) { "ask" -> "ask"; "asked", "you" -> "run"; "done" -> "idle"; "rewind" -> "off"; else -> null }
         if (st != null) _sessions.value = _sessions.value.map { if (it.sid == sid) it.copy(state = st, seq = ev.seq) else it }

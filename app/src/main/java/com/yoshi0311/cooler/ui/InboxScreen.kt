@@ -201,9 +201,9 @@ fun InboxScreen(vm: MessagesViewModel, writeVm: ComposeViewModel, state: ConnSta
 private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit, onFilter: (Int) -> Unit, onPeriod: (String, String) -> Unit) {
     // 높이·오른쪽 여백·세로 가운데는 HeaderBar 와 같게 — 화면을 오가도 연결 표시가 제자리에 있다. 탭만 바닥에 붙인다
     Row(Modifier.fillMaxWidth().background(HeaderBlue).statusBarsPadding().heightIn(min = HEADER_H).padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.align(Alignment.Bottom).padding(top = 8.dp)) { BoxTab("받은 메시지", q.box == MessageSync.RECV) { onBox(MessageSync.RECV) } }
+        Box(Modifier.align(Alignment.Bottom).padding(top = 6.dp)) { BoxTab("받은 메시지", q.box == MessageSync.RECV) { onBox(MessageSync.RECV) } }
         Spacer(Modifier.width(4.dp))
-        Box(Modifier.align(Alignment.Bottom).padding(top = 8.dp)) { BoxTab("보낸 메시지", q.box == MessageSync.SENT) { onBox(MessageSync.SENT) } }
+        Box(Modifier.align(Alignment.Bottom).padding(top = 6.dp)) { BoxTab("보낸 메시지", q.box == MessageSync.SENT) { onBox(MessageSync.SENT) } }
         // 「전체 ▾」·달력·연결 표시는 한 줄에서 같은 높이·같은 글자 크기(연결 표시에 맞춘다)
         Row(Modifier.weight(1f).padding(start = 8.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
             if (q.box == MessageSync.RECV) Box {
@@ -240,10 +240,10 @@ private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit
 private fun BoxTab(label: String, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)
     Text(
-        label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1,
+        label, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1,
         color = if (selected) MaterialTheme.colorScheme.onBackground else Color.White,
         modifier = Modifier.background(if (selected) MaterialTheme.colorScheme.background else HeaderBlueDeep, shape)
-            .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
+            .clickable(onClick = onClick).padding(horizontal = 9.dp, vertical = 5.dp),
     )
 }
 

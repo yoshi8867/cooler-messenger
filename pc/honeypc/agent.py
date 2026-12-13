@@ -25,6 +25,7 @@ TS_WINDOW_MS = 120_000          # 이보다 오래된(또는 앞선) 명령은 �
 ASK_WAIT = 120                  # 폰 승인을 기다리는 한도(초). 넘으면 거부
 TEXT_PART = 60_000              # 글 한 조각(글자) — 두 겹 봉투에 싸도 프레임 한도 512KB 아래
 BRIEF, ASK_BRIEF = 200, 2000    # 도구 입력·결과 요약 길이, 승인 요청에 싣는 입력 길이
+DONE_LAST = 600                 # done 에 싣는 마지막 답의 앞부분(글자) — 폰의 「일을 마쳤습니다」 알림에 보인다
 KEEP_EV = 2000                  # ag_log 로 한 번에 다시 주는 이벤트 수의 한도(세션마다)
 LOG_PART = 180_000              # ag_evs 한 묶음의 크기(바이트) — 두 겹 봉투에 싸도 프레임 한도 512KB 아래
 UP_PART = 96 * 1024             # 폰이 올리는 파일 한 조각(원본 바이트) — base64 에 두 겹 봉투를 씌워도 프레임 한도 512KB 아래
@@ -248,6 +249,7 @@ class Session:
         self.at = int(time.time() * 1000)               # 마지막으로 쓴 때(열기·이벤트) — 목록의 시각·순서. save_book 이 이것을 적는다
         self.client = self.task = None
         self.said = False                               # 이번 턴에 글을 보냈나(슬래시 명령의 답은 result 에만 온다)
+        self.last = ""                                  # 이번 턴의 마지막 글 — done 에 앞부분을 실어 폰 알림에 보인다
         self.rules = set()                              # 「이 세션에서 계속 허용」한 규칙(keep_rule) — 세션이 살아 있는 동안만
 
     # ── 이벤트 ──────────────────────────────────────────────────────
@@ -261,6 +263,7 @@ class Session:
 
     async def text(self, s):
         self.said = True
+        self.last = s
         parts = [s[i:i + TEXT_PART] for i in range(0, len(s), TEXT_PART)]
         for i, p in enumerate(parts):
             await self.ev("text", text=p, part=i, end=i == len(parts) - 1)
@@ -322,8 +325,9 @@ class Session:
         elif k == "ResultMessage":
             if not self.said and m.result:
                 await self.text(m.result)
-            self.said, self.state, self.cut = False, "idle", None
-            await self.ev("done", ok=not m.is_error, turns=m.num_turns, cost=m.total_cost_usd, **await self._ctx())
+            last = (m.result or self.last or "").strip()[:DONE_LAST]
+            self.said, self.state, self.cut, self.last = False, "idle", None, ""
+            await self.ev("done", ok=not m.is_error, turns=m.num_turns, cost=m.total_cost_usd, last=last, **await self._ctx())
             self.ag.audit(f"{self.sid[:8]} 턴 끝 ok={not m.is_error} turns={m.num_turns}")
             self.ag.save_book()
 

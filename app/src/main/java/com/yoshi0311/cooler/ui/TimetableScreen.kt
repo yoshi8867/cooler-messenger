@@ -111,13 +111,13 @@ fun TimetableScreen(vm: TimetableViewModel, onBack: () -> Unit, onPick: () -> Un
 
     Column(Modifier.fillMaxSize()) {
         HeaderBar {
-            Ic(R.drawable.ic_arrow_back, Color.White, Modifier.clickable(onClick = onBack).padding(10.dp), desc = "뒤로")
+            Ic(R.drawable.ic_arrow_back, Color.White, Modifier.clickable(onClick = onBack).padding(horizontal = 10.dp, vertical = 8.dp), desc = "뒤로")
             HeaderTitle(if (many) "시간표 ${people.size}명" else (people.firstOrNull()?.name ?: "") + " 시간표", Modifier.weight(1f))
             if (d != null && d.weeks.isNotEmpty()) {
                 // 주 넘기기: ◀ 12/7-12/12 ▶ (세모는 Material 아이콘). 가운데를 누르면 주 고르는 창
-                Ic(R.drawable.ic_arrow_left, if (d.week > 0) Color.White else Color.White.copy(alpha = 0.3f), Modifier.clickable(enabled = d.week > 0) { week = d.week - 1 }.padding(horizontal = 2.dp, vertical = 8.dp), size = 32.dp, desc = "앞 주")
-                Text(weekLabel(d.weeks[d.week]), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { picking = true }.padding(vertical = 10.dp))
-                Ic(R.drawable.ic_arrow_right, if (d.week < d.weeks.lastIndex) Color.White else Color.White.copy(alpha = 0.3f), Modifier.clickable(enabled = d.week < d.weeks.lastIndex) { week = d.week + 1 }.padding(horizontal = 2.dp, vertical = 8.dp), size = 32.dp, desc = "다음 주")
+                Ic(R.drawable.ic_arrow_left, if (d.week > 0) Color.White else Color.White.copy(alpha = 0.3f), Modifier.clickable(enabled = d.week > 0) { week = d.week - 1 }.padding(horizontal = 2.dp, vertical = 4.dp), size = 32.dp, desc = "앞 주")
+                Text(weekLabel(d.weeks[d.week]), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { picking = true }.padding(vertical = 8.dp))
+                Ic(R.drawable.ic_arrow_right, if (d.week < d.weeks.lastIndex) Color.White else Color.White.copy(alpha = 0.3f), Modifier.clickable(enabled = d.week < d.weeks.lastIndex) { week = d.week + 1 }.padding(horizontal = 2.dp, vertical = 4.dp), size = 32.dp, desc = "다음 주")
             }
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 8.dp).navigationBarsPadding()) {

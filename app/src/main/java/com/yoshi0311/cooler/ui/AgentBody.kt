@@ -72,11 +72,13 @@ internal fun Body(
 ) {
     val ag = vm
     val evs = remember(raw) { visibleEvs(raw) }                     // 되돌리기로 감춘 것은 뺀다 — 같은 세션에서 그 자리부터 다시 이어 가는 것처럼 보인다
-    // 글과 깜박이 자리를 함께 쥔다 — 자동완성으로 글을 갈아 끼울 때 깜박이를 글 끝으로 보내려고
-    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    val sid = sess?.sid
+    // 글과 깜박이 자리를 함께 쥔다 — 자동완성으로 글을 갈아 끼울 때 깜박이를 글 끝으로 보내려고.
+    // 써 두고 안 보낸 글은 세션마다 따로 남긴다(화면을 떠났다 오거나 다른 세션을 보고 와도 그대로)
+    var field by remember(sid) { mutableStateOf(vm.draft(sid).let { TextFieldValue(it, TextRange(it.length)) }) }
+    SideEffect { vm.setDraft(sid, field.text) }
     val input = field.text
     val setInput = { t: String -> field = TextFieldValue(t, TextRange(t.length)) }
-    val sid = sess?.sid
     val list = remember(sid) { LazyListState() }
     val scope = rememberCoroutineScope()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }

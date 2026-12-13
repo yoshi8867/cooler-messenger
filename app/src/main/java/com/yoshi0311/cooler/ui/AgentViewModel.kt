@@ -47,6 +47,9 @@ class AgentViewModel @Inject constructor(
     fun open(sid: String?) = link.open(sid)
     fun seen(sid: String) = link.seen(sid)
     fun loadOlder(sid: String) = link.loadOlder(sid)
+    /** 세션마다 입력 줄에 써 둔 글(sid 가 null 이면 새 세션) — 화면을 떠났다 와도 남는다 */
+    fun draft(sid: String?) = link.draft(sid)
+    fun setDraft(sid: String?, text: String) = link.setDraft(sid, text)
 
     /**
      * 입력 줄의 글을 보낸다: 세션이 없으면 dir 에서 새로 열고, 멈춘 세션(정지를 눌렀거나 PC 를 다시 켰다)은 그 대화를 이어서 열고, 아니면 그 세션에 말한다

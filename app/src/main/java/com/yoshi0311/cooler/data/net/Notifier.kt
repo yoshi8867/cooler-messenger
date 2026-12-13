@@ -132,15 +132,31 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
         return PendingIntent.getActivity(ctx, (key ?: 0L).toInt(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    private fun openAgent(): PendingIntent {
+    /** 에이전트 화면을 연다. sid 를 알면 그 세션으로(""이면 잠금을 푼 뒤 들어오는 「일 마침」의 세션으로 — [AgentLink.jumpOnDone]) */
+    private fun openAgent(sid: String): PendingIntent {
         val intent = Intent(ctx, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .setAction("open:agent").putExtra(EXTRA_AGENT, true)
+            .setAction("open:agent:$sid").putExtra(EXTRA_AGENT, true).putExtra(EXTRA_AGENT_SID, sid)
         return PendingIntent.getActivity(ctx, AGENT_ID, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    private fun agentBuilder(title: String, text: String) = NotificationCompat.Builder(ctx, CH_AGENT)
+    private fun agentBuilder(title: String, text: String, sid: String = "") = NotificationCompat.Builder(ctx, CH_AGENT)
         .setSmallIcon(R.drawable.ic_notify).setContentTitle(title).setContentText(text)
-        .setContentIntent(openAgent()).setAutoCancel(true).setCategory(NotificationCompat.CATEGORY_REMINDER)
+        .setContentIntent(openAgent(sid)).setAutoCancel(true).setCategory(NotificationCompat.CATEGORY_REMINDER)
+
+    /**
+     * 「일을 마쳤습니다」 알림 — 잠금이 풀려 있어 내용을 읽을 수 있을 때. 세션 이름과 에이전트의 마지막 답 앞부분을 보이고, 누르면 그 세션으로 간다.
+     * 잠금 화면에는(내용을 가리게 해 두었으면) 내용 없는 알림이 보인다
+     */
+    fun agentDone(sid: String, name: String, last: String) {
+        val text = plainReply(last)
+        val n = agentBuilder("일을 마쳤습니다" + if (name.isNotBlank()) " · ${name.trim()}" else "", text.replace(Regex("\\s+"), " ").ifEmpty { "꿀메신저에서 결과를 보세요" }, sid)
+            .apply { if (text.isNotEmpty()) setStyle(NotificationCompat.BigTextStyle().bigText(text.take(BODY_MAX))) }
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(agentBuilder("에이전트가 일을 마쳤습니다", "꿀메신저에서 결과를 보세요").build())
+            .build()
+        doneShown = true
+        runCatching { nm.notify(AGENT_ID, n) }
+    }
 
     /** 에이전트 자리에 떠 있는 것이 「일을 마쳤습니다」 알림인가 — 그 세션의 끝을 앱에서 보면 치운다 */
     @Volatile var doneShown = false
@@ -166,7 +182,7 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
                 .putExtra(NoticeActions.SID, sid).putExtra(NoticeActions.ASK, ask).putExtra(NoticeActions.ALLOW, allow),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val n = agentBuilder("권한 요청 · $tool", brief.replace(Regex("\\s+"), " "))
+        val n = agentBuilder("권한 요청 · $tool", brief.replace(Regex("\\s+"), " "), sid)
             .setStyle(NotificationCompat.BigTextStyle().bigText(brief.take(BODY_MAX)))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(agentBuilder("에이전트가 권한을 요청합니다","꿀메신저를 열어 허용·거부를 골라 주세요").build())
@@ -230,6 +246,7 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
     companion object {
         const val EXTRA_KEY = "open_key"
         const val EXTRA_AGENT = "open_agent"
+        const val EXTRA_AGENT_SID = "open_agent_sid"
         const val EXTRA_REPLY = "reply_key"
         private const val AGENT_ID = -3
         private const val CH_AGENT = "agent"
@@ -246,3 +263,11 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
         private const val SHOW = "notify_title"
     }
 }
+
+/** 에이전트 답(마크다운)을 알림에 넣을 맨글로: 굵게·코드 표시·머리 기호·표 줄 긋기를 걷어 낸다 */
+internal fun plainReply(s: String): String = s.lines()
+    .filterNot { it.trim().matches(Regex("""\|?[\s:|-]*-{3,}[\s:|-]*\|?""")) }       // 표의 |---|---| 줄
+    .joinToString("\n") { it.replace(Regex("""^\s{0,3}(#{1,6}|>)\s*"""), "").replace(Regex("""^\s*[-*]\s+"""), "· ") }
+    .replace("**", "").replace("`", "")
+    .replace(Regex("""\n{3,}"""), "\n\n")
+    .trim()

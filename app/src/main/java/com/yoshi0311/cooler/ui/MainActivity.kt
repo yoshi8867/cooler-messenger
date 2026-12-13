@@ -96,7 +96,10 @@ class MainActivity : ComponentActivity() {
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return   // 최근 앱에서 다시 연 것
         intent.getLongExtra(Notifier.EXTRA_KEY, -1L).takeIf { it >= 0 }?.let { vm.openRequest.value = it }   // 알림을 눌렀다
         intent.getLongExtra(Notifier.EXTRA_REPLY, -1L).takeIf { it >= 0 }?.let { vm.replyRequest.value = it }  // 알림의 「회신」
-        if (intent.getBooleanExtra(Notifier.EXTRA_AGENT, false)) vm.openAgent.value = true
+        if (intent.getBooleanExtra(Notifier.EXTRA_AGENT, false)) {              // 에이전트 알림을 눌렀다 — 그 세션으로
+            vm.agentFromNotice(intent.getStringExtra(Notifier.EXTRA_AGENT_SID).orEmpty())
+            vm.openAgent.value = true
+        }
         val data = intent.data ?: return
         if (!data.scheme.equals("cooler", ignoreCase = true)) return
         if (data.host.equals("agent", ignoreCase = true)) vm.agentPair(data.toString()) else vm.pairWith(data.toString())

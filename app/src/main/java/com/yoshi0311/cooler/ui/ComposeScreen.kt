@@ -96,7 +96,7 @@ fun ComposeScreen(vm: ComposeViewModel, orgVm: OrgViewModel, state: ConnState, o
 
     Column(Modifier.fillMaxSize().navigationBarsPadding().keyboardPadding()) {
         HeaderBar {
-            Ic(R.drawable.ic_close, Color.White, Modifier.clickable(onClick = onBack).padding(10.dp), desc = "닫기")
+            Ic(R.drawable.ic_close, Color.White, Modifier.clickable(onClick = onBack).padding(horizontal = 10.dp, vertical = 8.dp), desc = "닫기")
             HeaderTitle(when (d.mode) { Draft.REPLY -> "메시지 회신"; Draft.FORWARD -> "메시지 전달"; else -> "메시지 전송" })
         }
         // 칸 바깥(여백·빈 자리)을 눌러도 그 줄의 입력칸으로 간다 — 줄마다 따로 받고, 나머지 빈 곳은 본문

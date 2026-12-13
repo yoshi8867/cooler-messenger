@@ -68,6 +68,8 @@ class AppViewModel @Inject constructor(
 
     /** 에이전트 연동 링크(cooler://agent?k=…) */
     fun agentPair(link: String) = notify(agent.pair(link))
+    /** 에이전트 알림을 눌렀다 — 그 세션(sid, 모르면 "")으로 */
+    fun agentFromNotice(sid: String) = agent.fromNotice(sid)
 
     /** 에이전트 알림을 눌러 들어왔다 → 에이전트 탭으로 */
     val openAgent = MutableStateFlow(false)

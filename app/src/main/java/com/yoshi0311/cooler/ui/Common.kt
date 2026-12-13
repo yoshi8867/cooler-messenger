@@ -193,7 +193,7 @@ fun StatusIcon(st: String, modifier: Modifier = Modifier, size: Dp = 24.dp) {
 }
 
 /** 머리띠 높이(상태 표시줄 아래) — 모든 화면이 같다 */
-val HEADER_H = 44.dp
+val HEADER_H = 40.dp
 
 /** 테마 색 머리띠 한 줄(상태 표시줄 아래까지 칠한다). 모든 화면이 같은 색이다 */
 @Composable

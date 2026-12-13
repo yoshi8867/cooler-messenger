@@ -115,11 +115,11 @@ fun MessageScreen(vm: MessagesViewModel, orgVm: OrgViewModel, box: String, key: 
 
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         HeaderBar {
-            Ic(R.drawable.ic_arrow_back, Color.White, Modifier.clickable(onClick = onBack).padding(10.dp), size = 24.dp, desc = "뒤로")
+            Ic(R.drawable.ic_arrow_back, Color.White, Modifier.clickable(onClick = onBack).padding(horizontal = 10.dp, vertical = 8.dp), size = 24.dp, desc = "뒤로")
             HeaderTitle("메시지", Modifier.weight(1f).padding(horizontal = 4.dp))
             Ic(
                 if (m?.starred == true) R.drawable.ic_star else R.drawable.ic_star_outline, Color.White,
-                Modifier.clickable { vm.toggleStar(box, key) }.padding(10.dp), size = 26.dp, desc = "별표",
+                Modifier.clickable { vm.toggleStar(box, key) }.padding(horizontal = 10.dp, vertical = 7.dp), size = 26.dp, desc = "별표",
             )
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {

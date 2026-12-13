@@ -183,10 +183,10 @@ fun OrgChartScreen(
     Column(Modifier.fillMaxSize().navigationBarsPadding().keyboardPadding()) {
         HeaderBar {
             if (onPick != null) {
-                Ic(R.drawable.ic_close, Color.White, Modifier.clickable(onClick = onClose).padding(10.dp), desc = "닫기")
+                Ic(R.drawable.ic_close, Color.White, Modifier.clickable(onClick = onClose).padding(horizontal = 10.dp, vertical = 8.dp), desc = "닫기")
                 HeaderTitle(pickTitle, Modifier.weight(1f))      // 「완료」는 아래 검색 줄 오른쪽에 — 한 손 엄지가 닿는 곳
             } else if (selecting) {
-                Ic(R.drawable.ic_close, Color.White, Modifier.clickable(onClick = stopSelecting).padding(10.dp), desc = "고르기 끝내기")
+                Ic(R.drawable.ic_close, Color.White, Modifier.clickable(onClick = stopSelecting).padding(horizontal = 10.dp, vertical = 8.dp), desc = "고르기 끝내기")
                 HeaderTitle("${chosen.size}명 선택", Modifier.weight(1f))
             } else {
                 HeaderTitle("조직도", Modifier.weight(1f))
