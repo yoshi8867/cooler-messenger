@@ -245,6 +245,7 @@ class Session:
         self.model_id = ag.model_id(self.model)         # 지금 쓰는 모델의 진짜 이름(claude-…) — init·done 이 알려 주면 그것
         self.path = ag.where(dir_name)
         self.state = "run"
+        self.at = int(time.time() * 1000)               # 마지막으로 쓴 때(열기·이벤트) — 목록의 시각·순서. save_book 이 이것을 적는다
         self.client = self.task = None
         self.said = False                               # 이번 턴에 글을 보냈나(슬래시 명령의 답은 result 에만 온다)
         self.rules = set()                              # 「이 세션에서 계속 허용」한 규칙(keep_rule) — 세션이 살아 있는 동안만
@@ -252,6 +253,7 @@ class Session:
     # ── 이벤트 ──────────────────────────────────────────────────────
     async def ev(self, kind, **kw):
         self.seq += 1
+        self.at = int(time.time() * 1000)
         e = {"t": "ag_ev", "sid": self.sid, "seq": self.seq, "kind": kind, **kw}
         with open(self.ag.file(self.sid + ".jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps(e, ensure_ascii=False) + "\n")
@@ -432,6 +434,7 @@ class Agent:
         mode = saved.get("mode") if isinstance(saved, dict) else None
         self.perm = mode if mode in PERMS else "ask"    # 승인 방식 — 폰에서 바꾸고 PC 에 남는다
         self.book = self._load("sessions.json", {})     # sid → {"dir","name","seq","at","model"}
+        self._fix_at()
         self.models = self._load("models.json", [])     # 고를 수 있는 모델 [{"v","n","id","more"}] — claude 가 알려 준 것
         self.seen = self._load("seen.json", {})         # 속 id → ts
         self.updir = upload_dir()                       # 폰이 올린 파일을 두는 곳
@@ -469,9 +472,20 @@ class Agent:
             pass
         return last
 
+    def _fix_at(self):
+        """예전 꿀PC 는 save_book 때마다 열려 있던 세션 모두의 at 을 「지금」으로 적었다(끌 때 모두 같은 시각이 됐다).
+        이벤트 기록 파일이 마지막으로 바뀐 때보다 늦게 적힌 at 은 그 때로 되돌린다."""
+        for sid, b in self.book.items():
+            try:
+                t = int(os.path.getmtime(self.file(sid + ".jsonl")) * 1000)
+            except OSError:
+                continue
+            if b.get("at", 0) > t + 60_000:
+                b["at"] = t
+
     def save_book(self):
         for sid, s in self.live.items():
-            self.book[sid] = {"dir": s.dir, "name": s.name, "seq": s.seq, "at": int(time.time() * 1000), "model": s.model}
+            self.book[sid] = {"dir": s.dir, "name": s.name, "seq": s.seq, "at": s.at, "model": s.model}
             if s.cut:
                 self.book[sid]["cut"] = s.cut
         self._save("sessions.json", self.book)
