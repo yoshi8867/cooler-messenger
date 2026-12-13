@@ -76,6 +76,11 @@ class Rag:
         tok.enable_padding(pad_id=tok.token_to_id("<pad>") or 1, pad_token="<pad>")
         self._tok = tok
 
+    def _ready(self):
+        """모델을 (없으면 내려받아) 올린다. tag 가 모델 파일 크기라 색인 전에 먼저 해야 한다."""
+        with self._run:
+            self._load()
+
     @property
     def tag(self):
         return os.path.getsize(self._model_path())
@@ -123,6 +128,7 @@ class Rag:
     def index_some(self, n=BATCH):
         """밀린 것 n통씩 받은 함·보낸 함에서 벡터로 바꾼다. 바꾼 통 수."""
         import numpy as np
+        self._ready()
         src, vdb = self._src(), self._vdb()
         try:
             done, left = 0, 0
@@ -189,7 +195,7 @@ class Rag:
         if box not in BOXES:
             raise ValueError("box 는 recv·sent 입니다.")
         q = " ".join((q or "").split())
-        if not q:
+        if not q or not os.path.exists(self._model_path()):   # 모델이 아직 없으면 — 색인 실이 내려받는 중
             return []
         keys, mat = self._matrix(box)
         if not len(keys):
