@@ -43,7 +43,7 @@ private val tabs: List<Triple<NavKey, String, Int>> = listOf(
 @Composable
 fun MainNavigation(
     vm: AppViewModel, msgsVm: MessagesViewModel, writeVm: ComposeViewModel, orgVm: OrgViewModel,
-    ttVm: TimetableViewModel, settingsVm: SettingsViewModel, agentVm: AgentViewModel,
+    ttVm: TimetableViewModel, settingsVm: SettingsViewModel, agentVm: AgentViewModel, filesVm: PcFilesViewModel,
 ) {
     val backStack = rememberNavBackStack(OrgChart)
     val current = backStack.lastOrNull() ?: OrgChart
@@ -138,7 +138,8 @@ fun MainNavigation(
                 }
                 entry<Inbox> { InboxScreen(msgsVm, writeVm, state, onOpen = { box, key -> backStack.add(MessageView(box, key)) }, onWrite = { writeVm.startCompose(Draft.SEND); openCompose() }, onCompose = { openCompose() }) }
                 entry<Settings> { SettingsScreen(settingsVm, vm, ttVm, agentVm, state) }
-                entry<AgentTab> { AgentScreen(agentVm, state) }
+                entry<AgentTab> { AgentScreen(agentVm, state, onFiles = { if (backStack.lastOrNull() != PcFilesView) backStack.add(PcFilesView) }) }
+                entry<PcFilesView> { PcFilesScreen(filesVm, onBack = { backStack.removeLastOrNull() }) }
                 entry<MessageView> { key ->
                     MessageScreen(
                         msgsVm, orgVm, key.box, key.key, onBack = { backStack.removeLastOrNull() },

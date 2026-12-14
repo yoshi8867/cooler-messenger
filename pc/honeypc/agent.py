@@ -31,6 +31,10 @@ LOG_PART = 180_000              # ag_evs 한 묶음의 크기(바이트) — 두
 UP_PART = 96 * 1024             # 폰이 올리는 파일 한 조각(원본 바이트) — base64 에 두 겹 봉투를 씌워도 프레임 한도 512KB 아래
 UP_MAX = 20 * 1024 * 1024       # 올릴 수 있는 파일 크기 한도
 UP_IDLE = 600                   # 이만큼(초) 조각이 안 오면 끊긴 올리기로 보고 반쯤 받은 파일을 지운다
+FX_PART = 128 * 1024            # 폰이 받는 PC 파일 한 조각(원본 바이트) — base64 에 두 겹 봉투를 씌워도 프레임 한도 512KB 아래
+FX_MAX = 50 * 1024 * 1024       # 폰으로 받을 수 있는 PC 파일 크기 한도(첨부 받기와 같다)
+FX_BYTES = 170_000              # fx_ls·fx_find 답 하나에 싣는 목록의 크기(바이트) — 두 겹 봉투에 싸도 프레임 한도 아래
+FX_FIND, FX_FIND_SEC = 300, 8   # 하위 폴더까지 찾기: 찾은 것 수·걸리는 시간 한도
 UP_BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 UP_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 
@@ -236,6 +240,15 @@ def ensure_key(cfg):
 
 class AgentError(Exception):
     pass
+
+
+def _sha256_file(p):
+    import hashlib
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
 
 
 class Session:
@@ -444,6 +457,7 @@ class Agent:
         self.updir = upload_dir()                       # 폰이 올린 파일을 두는 곳
         os.makedirs(self.updir, exist_ok=True)
         self.ups = {}                                   # 올리는 중인 파일: 번호 → {"path","tmp","size","got","at"}
+        self.fx_sha = {}                                # 폰이 받는 PC 파일의 SHA-256: (경로, 크기, 고친 때) → 16진수
 
     # ── 파일 ────────────────────────────────────────────────────────
     def file(self, name):
@@ -602,6 +616,147 @@ class Agent:
         out["made"] = new
         return out
 
+    # ── PC 파일 탐색(폰의 「PC 파일」 화면) ─────────────────────────
+    def _entries(self, p):
+        """폴더 p 바로 아래의 (폴더들, 파일들) — 각각 (DirEntry, stat). 숨김·시스템·점/$ 로 시작하는 것과 막아 둔 곳은 뺀다."""
+        dirs, files = [], []
+        with os.scandir(p) as it:
+            for e in it:
+                try:
+                    if e.name.startswith((".", "$")):
+                        continue
+                    st = e.stat(follow_symlinks=False)
+                    attr = getattr(st, "st_file_attributes", 0)
+                    if attr & 6:                        # 숨김·시스템
+                        continue
+                    link = bool(attr & 0x400) or e.is_symlink()
+                    if link:
+                        if self._blocked(e.path):
+                            continue
+                    elif any(_inside(os.path.normcase(e.path), b) for b in self.blocked):
+                        continue
+                    if e.is_dir():
+                        dirs.append((e, st))
+                    elif e.is_file():
+                        files.append((e, e.stat() if link else st))
+                except OSError:
+                    continue
+        return dirs, files
+
+    @staticmethod
+    def _fit(rows):
+        """목록을 답 하나에 들어갈 만큼만(FX_BYTES). → (실을 것, 잘랐나)"""
+        out, size = [], 0
+        for r in rows:
+            size += len(json.dumps(r, ensure_ascii=False).encode("utf-8")) + 1
+            if size > FX_BYTES:
+                return out, True
+            out.append(r)
+        return out, False
+
+    async def _do_fx_ls(self, req):
+        """폴더 하나의 폴더들(이름·고친 때)과 파일들(이름·크기·고친 때). 고친 때는 밀리초. 정렬은 폰이 한다."""
+        rel = _rel(req.get("dir"))
+        p = self.where(rel)
+        try:
+            dirs, files = await asyncio.to_thread(self._entries, p)
+        except OSError:
+            raise AgentError("폴더를 읽지 못했습니다.")
+        d = [{"n": e.name, "m": int(st.st_mtime * 1000)} for e, st in sorted(dirs, key=lambda x: x[0].name.lower())]
+        f = [{"n": e.name, "s": st.st_size, "m": int(st.st_mtime * 1000)} for e, st in sorted(files, key=lambda x: x[0].name.lower())]
+        d, cut1 = self._fit(d)
+        f, cut2 = self._fit(f)
+        return {"t": "fx_ls", "dir": rel, "dirs": d, "files": f, "cut": cut1 or cut2}
+
+    def _find(self, top, rel, q):
+        """top(상대 경로 rel) 아래를 넓이 우선으로 돌며 이름에 q 가 든 폴더·파일. 링크·정션 안으로는 들어가지 않는다(돌고 도는 것 막기)."""
+        dirs, files, todo = [], [], [(top, rel)]
+        until = time.monotonic() + FX_FIND_SEC
+        cut = False
+        while todo:
+            if time.monotonic() > until or len(dirs) + len(files) >= FX_FIND:
+                cut = True
+                break
+            p, r = todo.pop(0)
+            try:
+                ds, fs = self._entries(p)
+            except OSError:
+                continue
+            for e, st in ds:
+                if q in e.name.lower():
+                    dirs.append({"p": r, "n": e.name, "m": int(st.st_mtime * 1000)})
+                if not getattr(st, "st_file_attributes", 0) & 0x400 and not e.is_symlink():
+                    todo.append((e.path, f"{r}/{e.name}" if r else e.name))
+            for e, st in fs:
+                if q in e.name.lower():
+                    files.append({"p": r, "n": e.name, "s": st.st_size, "m": int(st.st_mtime * 1000)})
+        return dirs[:FX_FIND], files[:FX_FIND], cut
+
+    async def _do_fx_find(self, req):
+        """하위 폴더까지 이름으로 찾기. 찾은 것마다 p = 그것이 든 폴더(기본 폴더에서 본 상대 경로)."""
+        rel = _rel(req.get("dir"))
+        q = str(req.get("q") or "").strip().lower()
+        if not q:
+            raise AgentError("찾을 말을 넣어 주세요.")
+        p = self.where(rel)
+        dirs, files, cut = await asyncio.to_thread(self._find, p, rel, q)
+        dirs, c1 = self._fit(dirs)
+        files, c2 = self._fit(files)
+        return {"t": "fx_find", "dir": rel, "q": q, "dirs": dirs, "files": files, "cut": cut or c1 or c2}
+
+    def _fx_path(self, req):
+        """폰이 말한 파일(dir + name) → 실제 경로. 기본 폴더 밖·막아 둔 곳·숨긴 파일·없는 파일은 AgentError."""
+        name = str(req.get("name") or "")
+        if not name or name in (".", "..") or any(c in name for c in '/\\:') or name.startswith((".", "$")):
+            raise AgentError("파일 이름이 맞지 않습니다.")
+        p = os.path.join(self.where(req.get("dir")), name)
+        real = os.path.normcase(os.path.realpath(p))
+        if not _inside(real, self.root_n) or self._blocked(p) or not os.path.isfile(p):
+            raise AgentError("PC 에 없는 파일입니다.")
+        if getattr(os.stat(p), "st_file_attributes", 0) & 6:
+            raise AgentError("숨긴 파일은 받을 수 없습니다.")
+        return p
+
+    async def _do_fx_info(self, req):
+        """받기 시작: 크기·SHA-256. 50MB 넘으면 거절. 같은 파일(경로·크기·고친 때)의 SHA-256 은 기억해 둔다."""
+        p = self._fx_path(req)
+        st = os.stat(p)
+        if st.st_size > FX_MAX:
+            raise AgentError(f"{FX_MAX // (1024 * 1024)}MB 가 넘는 파일은 폰으로 받을 수 없습니다.")
+        k = (os.path.normcase(p), st.st_size, st.st_mtime_ns)
+        sha = self.fx_sha.get(k)
+        if sha is None:
+            try:
+                sha = await asyncio.to_thread(_sha256_file, p)
+            except OSError:
+                raise AgentError("파일을 읽지 못했습니다(다른 프로그램이 쓰고 있을 수 있습니다).")
+            if len(self.fx_sha) > 200:
+                self.fx_sha.clear()
+            self.fx_sha[k] = sha
+        self.audit(f"파일 내줌 시작 {os.path.basename(p)!r} {st.st_size}B")
+        return {"t": "fx_info", "name": os.path.basename(p), "size": st.st_size, "m": int(st.st_mtime * 1000), "sha256": sha, "part": FX_PART}
+
+    async def _do_fx_get(self, req):
+        """조각 하나: off 부터 FX_PART 바이트."""
+        p = self._fx_path(req)
+        try:
+            off = int(req.get("off"))
+        except (TypeError, ValueError):
+            raise AgentError("파일 위치가 맞지 않습니다.")
+        size = os.path.getsize(p)
+        if not 0 <= off < size or size > FX_MAX:
+            raise AgentError("파일 위치가 맞지 않습니다.")
+
+        def read():
+            with open(p, "rb") as f:
+                f.seek(off)
+                return f.read(FX_PART)
+        try:
+            data = await asyncio.to_thread(read)
+        except OSError:
+            raise AgentError("파일을 읽지 못했습니다(다른 프로그램이 쓰고 있을 수 있습니다).")
+        return {"t": "fx_part", "off": off, "data": base64.b64encode(data).decode("ascii"), "end": off + len(data) >= size}
+
     # ── 파일 올리기(폰 → 다운로드\꿀메신저) ─────────────────────────
     def _drop_stale(self):
         now = time.time()
@@ -728,6 +883,10 @@ class Agent:
         if kind in ("ag_mkdir", "ag_mvdir"):
             self.audit(f"요청 {kind} dir={_rel(req.get('dir'))!r} {brief(str(req.get('name') or req.get('from') or ''), 100)!r}"
                        f"{' → ' + repr(brief(str(req.get('to') or ''), 100)) if kind == 'ag_mvdir' else ''}")
+        elif kind in ("fx_ls", "fx_find"):
+            self.audit(f"요청 {kind} dir={_rel(req.get('dir'))!r} {brief(str(req.get('q') or ''), 100)!r}")
+        elif kind in ("fx_info", "fx_get"):             # 파일 내주기는 _do_fx_info 가 시작만 적는다(조각마다 적으면 넘친다)
+            pass
         elif kind != "ag_put":                          # 조각마다 적으면 기록이 넘친다 — 올리기는 시작과 끝만(_do_ag_up·_do_ag_put)
             self.audit(f"요청 {kind} sid={str(req.get('sid', ''))[:8]} {brief(str(req.get('text', '')), 200)!r}"
                        if kind in ("ag_new", "ag_say") else f"요청 {kind} sid={str(req.get('sid', ''))[:8]}")

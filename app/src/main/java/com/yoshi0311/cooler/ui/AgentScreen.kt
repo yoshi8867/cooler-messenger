@@ -88,7 +88,7 @@ internal val Danger = Color(0xFFC62828)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AgentScreen(vm: AgentViewModel, conn: ConnState) {
+fun AgentScreen(vm: AgentViewModel, conn: ConnState, onFiles: () -> Unit = {}) {
     val ag = vm
     val ctx = LocalContext.current
     val paired by ag.paired.collectAsStateWithLifecycle()
@@ -229,6 +229,9 @@ fun AgentScreen(vm: AgentViewModel, conn: ConnState) {
                     modifier = Modifier.weight(1f).clickable(enabled = sess != null && paired && !locked) { renaming = sess?.name.orEmpty() },
                 )
                 if (paired && !locked) {
+                    // PC 파일 둘러보기(따로 화면)
+                    Ic(R.drawable.ic_folder, Color.White, desc = "PC 파일", size = 20.dp, modifier = Modifier.clickable { onFiles() }.padding(horizontal = 4.dp, vertical = 8.dp))
+                    Spacer(Modifier.size(6.dp))
                     // 모양 바꾸기: 지금 모양(cmd / chat)을 적는다. 정지와 같은 꼴이되 머리띠 바탕에 묻히게 흰빛을 살짝만
                     Text(if (term) "cmd" else "chat", color = Color.White.copy(alpha = .8f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                         modifier = Modifier.background(Color.White.copy(alpha = .12f), RoundedCornerShape(4.dp)).clickable { term = !term }.padding(horizontal = 6.dp, vertical = 2.dp))

@@ -50,6 +50,41 @@ fun safeFileName(name: String): String =
 /** ponytail: 한글 문서는 안드로이드가 모르는 확장자라 손으로 적는다. 뷰어가 못 열면 여기 값을 바꾼다 */
 private val MIME = mapOf("hwp" to "application/x-hwp", "hwpx" to "application/hwp+zip")
 
+internal fun sha256(f: File): String {
+    val md = MessageDigest.getInstance("SHA-256")
+    f.inputStream().use { s ->
+        val buf = ByteArray(65536)
+        while (true) { val n = s.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+    }
+    return md.digest().joinToString("") { "%02x".format(it) }
+}
+
+/** 받은 파일을 「다운로드/Cooler」에 넣고 그 주소를 돌려준다(첨부 받기·PC 파일 받기가 같이 쓴다) */
+@androidx.annotation.RequiresApi(29)
+internal fun saveToDownloads(ctx: Context, src: File, name: String): String {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    val mime = MIME[ext] ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+    val r = ctx.contentResolver
+    val uri = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+        put(MediaStore.MediaColumns.MIME_TYPE, mime)
+        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Cooler")
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
+    }) ?: throw IOException("insert")
+    try {
+        (r.openOutputStream(uri) ?: throw IOException("open")).use { out -> src.inputStream().use { it.copyTo(out) } }
+        r.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+    } catch (e: Exception) {
+        r.delete(uri, null, null)
+        throw IOException(e)
+    }
+    return uri.toString()
+}
+
+/** 「다운로드」에 넣어 둔 파일이 아직 있나 */
+internal fun uriAlive(ctx: Context, uri: Uri): Boolean =
+    runCatching { ctx.contentResolver.query(uri, null, null, null, null)?.use { it.count > 0 } }.getOrNull() == true
+
 /**
  * 첨부 파일 받기(docs/protocol.md 「첨부 파일 받기」). 폰이 한 조각씩 달라고 한다.
  * 받는 중인 것은 캐시의 .part 에 쌓는다 — 끊기거나 실패해도 남겨 두어, 다시 누르면 받은 데서 잇는다.
@@ -160,35 +195,8 @@ class FileFetcher @Inject constructor(@ApplicationContext private val ctx: Conte
         }
     }
 
-    private fun sha256(f: File): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        f.inputStream().use { s ->
-            val buf = ByteArray(65536)
-            while (true) { val n = s.read(buf); if (n < 0) break; md.update(buf, 0, n) }
-        }
-        return md.digest().joinToString("") { "%02x".format(it) }
-    }
-
     @androidx.annotation.RequiresApi(29)
-    private fun toDownloads(src: File, name: String): String {
-        val ext = name.substringAfterLast('.', "").lowercase()
-        val mime = MIME[ext] ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
-        val r = ctx.contentResolver
-        val uri = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Cooler")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }) ?: throw IOException("insert")
-        try {
-            (r.openOutputStream(uri) ?: throw IOException("open")).use { out -> src.inputStream().use { it.copyTo(out) } }
-            r.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-        } catch (e: Exception) {
-            r.delete(uri, null, null)
-            throw IOException(e)
-        }
-        return uri.toString()
-    }
+    private fun toDownloads(src: File, name: String): String = saveToDownloads(ctx, src, name)
 
     companion object {
         fun id(box: String, key: Long, i: Int) = "${box}_${key}_$i"

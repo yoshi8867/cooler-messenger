@@ -357,9 +357,19 @@ def sent_text(db_path, key):
     return html.unescape(re.sub(r"<[^>]+>", "", raw)).strip("\n")
 
 
+def _bare(h):
+    """받는 사람 표시에서 별칭을 뗀다: '이름:별칭(소속)(이름)' → '이름(소속)(이름)'."""
+    h = h or ""
+    c, p = h.find(":"), h.find("(")
+    if c <= 0 or 0 <= p < c:
+        return h
+    return h[:c] + (h[p:] if p > 0 else "")
+
+
 def _submit(w, pid, name, title, body, db_path, timeout, more=(), ccs=()):
     """떠 있는 쓰기 창 w 에 내용을 넣고 보낸다. 받는 사람이 name(과 more), 참조가 ccs 그대로인지 대조한다."""
     def same(have, want):
+        have = [_bare(h) for h in have]
         return len(have) == len(want) and all(any(h.startswith(n) for h in have) for n in want)
 
     try:
@@ -377,7 +387,7 @@ def _submit(w, pid, name, title, body, db_path, timeout, more=(), ccs=()):
                     timeout, 0.25)
         if not row:
             raise SendError("보낸함에 기록되지 않았습니다 (발송 여부 불명 — 쿨메신저에서 확인 필요).")
-        if not (row[1] or "").startswith(name):
+        if not _bare(row[1]).startswith(name):
             raise SendError(f"보낸함의 받는 사람이 다릅니다: {row[1]}")
         return row
     finally:

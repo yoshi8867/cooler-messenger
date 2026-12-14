@@ -20,3 +20,5 @@ import kotlinx.serialization.Serializable
 @Serializable data object TimetableView : NavKey
 /** 시간표 화면에서 사람 고르기 */
 @Serializable data object PickTimetable : NavKey
+/** PC 파일 둘러보기(에이전트 머리띠의 폴더 단추) */
+@Serializable data object PcFilesView : NavKey

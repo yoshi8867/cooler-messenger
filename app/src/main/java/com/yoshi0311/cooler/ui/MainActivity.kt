@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
     private val ttVm: TimetableViewModel by viewModels()
     private val settingsVm: SettingsViewModel by viewModels()
     private val agentVm: AgentViewModel by viewModels()
+    private val filesVm: PcFilesViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 머리띠가 늘 파랑이라 상태 표시줄 글자는 늘 밝게
@@ -68,7 +69,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             CoolerTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    MainNavigation(vm, msgsVm, writeVm, orgVm, ttVm, settingsVm, agentVm)
+                    MainNavigation(vm, msgsVm, writeVm, orgVm, ttVm, settingsVm, agentVm, filesVm)
                 }
             }
         }

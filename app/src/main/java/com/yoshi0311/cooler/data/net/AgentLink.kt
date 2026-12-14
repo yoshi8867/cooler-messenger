@@ -71,7 +71,8 @@ class AgentLink @Inject constructor(
     @ApplicationContext private val ctx: Context,
 ) {
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+    private val one = Dispatchers.Default.limitedParallelism(1)
+    private val scope = CoroutineScope(SupervisorJob() + one)
 
     private val _paired = MutableStateFlow(key.has())
     val paired: StateFlow<Boolean> = _paired
@@ -543,6 +544,9 @@ class AgentLink @Inject constructor(
         return buf.toByteArray()
     }
 
+    /** 밖([PcFiles])에서 쓰는 속 요청 — 상태를 고치는 한 줄 디스패처 위에서 [ask] 를 부른다 */
+    suspend fun call(t: String, vararg kv: Pair<String, Any?>): JSONObject = withContext(one) { ask(t, *kv) }
+
     /** 속 요청을 보내고 그 답을 기다린다. PC 가 거절하면(err) 또는 답이 없으면 RequestError */
     private suspend fun ask(t: String, vararg kv: Pair<String, Any?>): JSONObject {
         val id = UUID.randomUUID().toString()
@@ -593,6 +597,7 @@ class AgentLink @Inject constructor(
         const val UP_MAX = 20 * 1024 * 1024
         /** 받아 둔 폴더 목록을 다시 묻지 않는 동안(10분). 그 사이 PC 에서 바뀐 것은 「새로 고침」으로 */
         private const val DIR_TTL = 10 * 60_000L
-        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop", "ag_model", "ag_del", "ag_name", "ag_perm", "ag_ls", "ag_up", "ag_mkdir", "ag_mvdir", "ag_rewind")
+        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop", "ag_model", "ag_del", "ag_name", "ag_perm", "ag_ls", "ag_up", "ag_mkdir", "ag_mvdir", "ag_rewind",
+            "fx_ls", "fx_find", "fx_info", "fx_get")     // PC 파일 받는 동안에는 잠기지 않는다(사용자가 시킨 일)
     }
 }
