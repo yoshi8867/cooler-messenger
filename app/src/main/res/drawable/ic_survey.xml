@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 설문: 네모 판에 고르는 칸 둘과 줄 둘(파낸 모양 — evenOdd) -->
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M5,3h14a2,2 0,0 1,2 2v14a2,2 0,0 1,-2 2H5a2,2 0,0 1,-2 -2V5a2,2 0,0 1,2 -2zM6,6h5v5H6zM7,7h3v3H7zM6,13h5v5H6zM7,14h3v3H7zM13,7.5h5v2h-5zM13,14.5h5v2h-5z" />
+</vector>

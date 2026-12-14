@@ -60,12 +60,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import com.yoshi0311.cooler.data.net.Person
 import com.yoshi0311.cooler.data.net.filesOf
+import com.yoshi0311.cooler.data.net.surveyNotice
 import com.yoshi0311.cooler.data.roleOf
 import com.yoshi0311.cooler.data.sizeLabel
 
 /** 메시지 읽기. 열면 읽음으로 바꾼다(폰 안에서만 — 쿨메신저에서는 그대로 안 읽음) */
 @Composable
-fun MessageScreen(vm: MessagesViewModel, orgVm: OrgViewModel, box: String, key: Long, onBack: () -> Unit, onCompose: (mode: String, m: MessageEntity) -> Unit, onWrite: (Person) -> Unit, onHistory: (Person) -> Unit, onTimetable: (Person) -> Unit = {}, onTag: (String) -> Unit = {}) {
+fun MessageScreen(vm: MessagesViewModel, orgVm: OrgViewModel, box: String, key: Long, onBack: () -> Unit, onCompose: (mode: String, m: MessageEntity) -> Unit, onWrite: (Person) -> Unit, onHistory: (Person) -> Unit, onTimetable: (Person) -> Unit = {}, onTag: (String) -> Unit = {}, onSurvey: (Long) -> Unit = {}) {
     var who by remember { mutableStateOf<Person?>(null) }
     val flow = remember(box, key) { vm.message(box, key) }
     val m by flow.collectAsStateWithLifecycle(initialValue = null)
@@ -156,6 +157,8 @@ fun MessageScreen(vm: MessagesViewModel, orgVm: OrgViewModel, box: String, key: 
                 add(Act.FORWARD to (cur != null))
                 add(Act.COPY to (cur != null))
                 add(Act.CALL to (other != null))
+                // 설문 알림 쪽지: 쿨메신저 본문이 「아래 '설문' 버튼을 누르면 …」이라고 하므로 여기에 그 버튼을 둔다
+                if (!sent && cur != null && surveyNotice(cur.text)) add(Act.SURVEY to true)
             }
             acts.forEach { (act, on) ->
                 val tint = if (on) HeaderBlueDeep else MaterialTheme.colorScheme.outline
@@ -173,6 +176,7 @@ fun MessageScreen(vm: MessagesViewModel, orgVm: OrgViewModel, box: String, key: 
                                 val number = other?.let { orgVm.directOf(it) }.orEmpty()
                                 if (number.isEmpty()) vm.notify("내선번호를 모릅니다 (설정 → 교사 연락처, 내선 앞 번호)") else ctx.openUri("tel:$number")
                             }
+                            Act.SURVEY -> onSurvey(c.key)
                         }
                     }.padding(horizontal = if (acts.size > 4) 4.dp else 8.dp, vertical = 12.dp),     // 다섯 칸이면 좁혀서 한 줄에
                     verticalAlignment = Alignment.CenterVertically,
@@ -207,6 +211,7 @@ private enum class Act(val icon: Int, val label: String) {
     FORWARD(R.drawable.ic_forward, "전달"),
     COPY(R.drawable.ic_copy, "복사"),
     CALL(R.drawable.ic_call, "내선"),
+    SURVEY(R.drawable.ic_survey, "설문"),
 }
 
 /** 보낸 쪽지의 수신 확인: 받는 사람·참조마다 연 시각, 안 연 사람은 「안 읽음」. 안 읽은 사람을 위로 */

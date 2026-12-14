@@ -93,6 +93,7 @@ async def _log_test(base):
         out.append(wire.open_ag(AE, wire.AG_PC, obj["box"]))
 
     ag = agent.Agent(K, None, say, base)
+    ag.book["s1"] = {"dir": "", "name": "", "seq": 250, "at": 0, "model": ""}     # 장부에 있는 세션의 기록만 준다
     with open(ag.file("s1.jsonl"), "w", encoding="utf-8") as f:
         for i in range(1, 251):
             e = {"t": "ag_ev", "sid": "s1", "seq": i, "kind": "init" if i == 3 else "text", "text": "가" * (60_000 if i == 240 else 10)}
@@ -214,3 +215,16 @@ assert timetable.find_file(_old) == _new, "파일을 적어도 그 폴더의 가
 assert timetable.find_file(os.path.join(_d, "없는폴더", "더없는폴더")) == timetable.find_file(""), "없으면 기본 자리"
 assert timetable.newest([tempfile.mkdtemp()]) == ""
 print("시간표 폴더 통과")
+
+# 설문: 알림 쪽지의 서식 원문에서 설문 번호, 문항 글 끝의 개수 조건, 보기 버튼 글자
+from honeypc import survey
+_TAG = '<font><b>[설문] 점심</b></font><div id="CoolMessengerSurveyID" style="display:none" class="2013"></div><br>'
+assert survey.survey_id(_TAG) == 2013 and survey.survey_id("<div>설문 아님</div>") == 0 and survey.survey_id(None) == 0
+assert survey.survey_id('<div class="7" id="CoolMessengerSurveyID"></div>') == 7, "속성 차례가 달라도"
+assert survey.limits("점심 (최대 2개 선택)") == (0, 2)
+assert survey.limits("저녁 (최소 1개 선택 ~ 최대 2개 선택)") == (1, 2)
+assert survey.limits("간식 (최소 3개 선택)") == (3, 0)
+assert survey.limits("하나만 고르기") is None and survey.limits("괄호 (참고)") is None and survey.limits("빈 괄호 ()") is None
+assert survey.split_opt("선택 짜장") == (True, "짜장") and survey.split_opt("해제 탕수육 큰 것") == (False, "탕수육 큰 것")
+assert survey.split_opt("낯선글자") == (False, "낯선글자") and survey.split_opt("") == (False, "")
+print("설문 통과")

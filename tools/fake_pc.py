@@ -449,6 +449,42 @@ class FakePc:
         return {"t": "recalled", "key": m["key"], "note": ""}
 
 
+    # ── 설문(지어낸 것 하나) — 본문에 「'설문' 버튼」이 든 받은 쪽지면 어느 것이든 이 설문이다 ──
+    def _survey(self, req):
+        m = next((x for x in self.recv if x["key"] == int(req["key"])), None)
+        if m is None or "'설문' 버튼" not in m["text"]:
+            raise ValueError("설문 알림 메시지가 아닙니다.")
+        picked = getattr(self, "survey_picks", None)             # None = 아직 안 냄
+        on = picked or set()
+        qs = [{"text": "점심 메뉴", "multi": False, "min": 0, "max": 0,
+               "opts": [{"id": 101, "text": "짜장", "on": 101 in on}, {"id": 102, "text": "짬뽕", "on": 102 in on}]},
+              {"text": "간식 (최소 1개 선택 ~ 최대 2개 선택)", "multi": True, "min": 1, "max": 2,
+               "opts": [{"id": 201 + i, "text": t, "on": 201 + i in on} for i, t in enumerate(("떡볶이", "김밥", "순대"))]}]
+        return {"t": "survey", "key": m["key"], "id": 1, "title": "가짜 설문", "due": "2030-12-21 00:00:00 (Sat)", "desc": "",
+                "flags": "", "state": "open" if picked is None else "done", "qs": qs}
+
+    async def _do_survey(self, req):
+        return self._survey(req)
+
+    async def _do_survey_answer(self, req):
+        cur = self._survey(req)
+        if cur["state"] != "open":
+            raise ValueError("이미 응답했거나 마감된 설문입니다.")
+        picks = {int(x) for x in req.get("picks") or []}
+        for n, q in enumerate(cur["qs"], 1):                     # 쿨메신저가 띄우는 안내 글을 본떴다
+            k = sum(o["id"] in picks for o in q["opts"])
+            if k == 0 or (q["max"] and k > q["max"]) or k < q["min"]:
+                raise ValueError(f"{n}번 문항에 답해주시기 바랍니다.")
+        self.survey_picks = picks
+        return self._survey(req)
+
+    async def _do_survey_cancel(self, req):
+        if self._survey(req)["state"] != "done":
+            raise ValueError("취소할 응답이 없습니다(아직 내지 않았거나 마감된 설문입니다).")
+        self.survey_picks = None
+        return self._survey(req)
+
+
 # ── 스스로 시험: 중계 서버 + 가짜 PC + 가짜 폰 ───────────────────────
 async def selftest():
     from aiohttp import web

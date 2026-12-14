@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """꿀메신저 — PC 연결부. 중계 서버에 붙어, 폰이 보낸 요청을 꿀메신저PC 부품에 넘긴다.
 
-  폰 ⇄ (중계 서버: 암호문만 건넴) ⇄ 이 파일 ⇄ db(쪽지 읽기) · org(조직도) · compose(발송)
+  폰 ⇄ (중계 서버: 암호문만 건넴) ⇄ 이 파일 ⇄ db(쪽지 읽기) · org(조직도) · compose(발송) · attach(첨부) · survey(설문)
 
 지키는 것
   · 봉투는 wire 규약으로만 풀고 싼다. 못 푸는 것은 버린다(답도 하지 않는다).
   · 폰의 명령은 id(한 번만)와 ts(2분 이내)를 본다 — 같은 발송 명령이 두 번 와도 한 번만 보낸다.
   · 설정의 cooler_allow 에 이름이 적혀 있으면 그 사람들에게만 발송한다(개발 중 잠금).
-  · udb 는 읽기 전용. 쿨메신저 창을 건드리는 것은 compose 뿐이다.
+  · udb 는 읽기 전용. 쿨메신저 창을 건드리는 것은 compose·attach·survey 뿐이고, 한 번에 하나만 한다.
 
 실행: python -X utf8 -m honeypc.bridge            (설정의 cooler_url·cooler_key 사용)
       python -X utf8 -m honeypc.bridge --pair     (열쇠가 없으면 만들고, 연동 글자를 보여 준다)
@@ -26,7 +26,7 @@ import urllib.parse
 
 import aiohttp
 
-from . import agent, attach, compose, config, db, org, timetable, wire
+from . import agent, attach, compose, config, db, org, survey, timetable, wire
 
 TS_WINDOW_MS = 120_000          # 이보다 오래된(또는 앞선) 명령은 버린다
 SEEN_MAX = 500                  # 기억해 둘 명령 id 수
@@ -493,6 +493,35 @@ class Bridge:
             note = await asyncio.to_thread(compose.recall, self.db_path, key, row[0], row[1] or "")
         self.log(f"회수: #{key} ← 폰 요청")
         return {"t": "recalled", "key": key, "note": note}
+
+    # ── 설문 ────────────────────────────────────────────────────────
+    async def _survey(self, req, what, *more):
+        """설문 요청 셋의 몸통. 폰은 설문 알림 쪽지의 번호(key)만 말한다 — 설문 번호는 그 쪽지 서식 원문의 꼬리표에서 찾는다.
+        문항·답은 로그에 남기지 않는다(무엇을 했는지만)."""
+        key = int(req["key"])
+        sid = survey.survey_id(await asyncio.to_thread(db.fetch_html, self.conn, "recv", key))
+        if not sid:
+            raise ValueError("설문 알림 메시지가 아닙니다.")
+        async with self._send_lock:
+            got = await asyncio.to_thread(what, sid, *more)
+        return {"t": "survey", "key": key, **got}
+
+    async def _do_survey(self, req):
+        """받은 설문 읽기 — 쿨메신저에서 그 설문 창을 열어 문항·보기·내 답을 읽고 닫는다."""
+        return await self._survey(req, survey.read)
+
+    async def _do_survey_answer(self, req):
+        """설문에 답 내기 — picks(보기 번호들)를 고르고 「설문완료」. 쿨메신저가 안 받아 주면 그 안내 글로 err."""
+        picks = [int(x) for x in (req.get("picks") or [])]
+        ans = await self._survey(req, survey.answer, picks)
+        self.log(f"설문 응답: 설문 #{ans['id']} ← 폰 요청")
+        return ans
+
+    async def _do_survey_cancel(self, req):
+        """낸 답 물리기 — 쿨메신저의 「설문 취소」. 다시 답할 수 있는 상태로 돌아간다."""
+        ans = await self._survey(req, survey.cancel)
+        self.log(f"설문 응답 취소: 설문 #{ans['id']} ← 폰 요청")
+        return ans
 
     @staticmethod
     def _quoted(m, body):

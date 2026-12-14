@@ -13,6 +13,7 @@ udb 에 없고 서버에서 받은 실시간 값이라, 켜져 있는 쿨메신�
 """
 import ctypes
 import threading
+import time
 from ctypes import wintypes
 
 ui_lock = threading.RLock()     # 쿨메신저 창을 다루는 일(쓰기·첨부 받기)은 한 번에 하나만
@@ -43,6 +44,7 @@ ICON_LABEL = {0: "로그오프", 7: "온라인", 8: "온라인", 11: "부재중"
 def _decl():
     user32.SendMessageW.restype = wintypes.LPARAM
     user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user32.EnumChildWindows.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.LPARAM]
     user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
@@ -109,7 +111,48 @@ def _shown(hwnd):
 
 
 def _org_tree_hwnd(main_hwnd):
-    """조직도 트리(SysTreeView32) hwnd. '보임'인 것 중 항목이 가장 많은 것.
+    """조직도 트리(SysTreeView32) hwnd. 메인 창이 다른 탭(설문·공지·메모 …)에 가 있으면 트리가 모두 숨어 있다 —
+    그때는 왼쪽 탭 줄의 「조직도」를 눌러 돌려놓고 찾는다(창 메시지로만. 탭은 돌려놓은 채로 둔다. 2026-12-14)."""
+    tree = _shown_tree(main_hwnd)
+    if not tree:
+        with ui_lock:
+            tab = _org_tab(main_hwnd)
+            if tab:
+                rc = wintypes.RECT()
+                user32.GetClientRect(tab, ctypes.byref(rc))
+                at = ((rc.bottom // 2) << 16) | (rc.right // 2)
+                user32.PostMessageW(tab, 0x0201, 1, at)      # WM_LBUTTONDOWN · WM_LBUTTONUP — 탭 칸은 눌러야만 바뀐다
+                user32.PostMessageW(tab, 0x0202, 0, at)
+                until = time.monotonic() + 3                # 보통 0.1초 안에 바뀐다
+                while not tree and time.monotonic() < until:
+                    time.sleep(0.05)
+                    tree = _shown_tree(main_hwnd)
+    if not tree:
+        raise OrgError("조직도 트리를 찾지 못했습니다. PC 쿨메신저 창을 조직도 탭으로 돌려 주세요.")
+    return tree
+
+
+def _org_tab(main_hwnd):
+    """메인 창 왼쪽 탭 줄의 「조직도」 칸 hwnd(없으면 0). 탭 칸들은 글자가 탭 이름인 Afx 창이다(조직도·공지·설문·메모 …)."""
+    found = [0]
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def on_child(hwnd, _):
+        buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, buf, 64)
+        if buf.value.startswith("Afx:"):
+            user32.GetWindowTextW(hwnd, buf, 64)
+            if buf.value == "조직도":
+                found[0] = hwnd
+                return False
+        return True
+
+    user32.EnumChildWindows(main_hwnd, on_child, 0)
+    return found[0]
+
+
+def _shown_tree(main_hwnd):
+    """'보임'인 트리 가운데 항목이 가장 많은 것의 hwnd(없으면 0).
     쿨메신저는 같은 자리에 트리 셋을 겹쳐 둔다 — 부서별(이것만 '보임') · 온라인/오프라인으로만 나눈 것 · 빈 것.
     항목 수만 보고 고르면 안 된다: 부서별 트리가 검색으로 걸러져 있으면 온라인/오프라인 트리가 더 커서 그쪽을 집는다(2026-12-10에 겪음)."""
     best = [0, 0]   # [hwnd, count]
@@ -125,8 +168,6 @@ def _org_tree_hwnd(main_hwnd):
         return True
 
     user32.EnumChildWindows(main_hwnd, ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(on_child), 0)
-    if not best[0]:
-        raise OrgError("조직도 트리를 찾지 못했습니다.")
     return best[0]
 
 

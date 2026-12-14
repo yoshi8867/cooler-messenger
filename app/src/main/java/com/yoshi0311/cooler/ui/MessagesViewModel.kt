@@ -17,6 +17,10 @@ import com.yoshi0311.cooler.data.net.Connection
 import com.yoshi0311.cooler.data.net.MessageSync
 import com.yoshi0311.cooler.data.net.Notifier
 import com.yoshi0311.cooler.data.net.RequestError
+import com.yoshi0311.cooler.data.net.Survey
+import com.yoshi0311.cooler.data.net.SurveyQ
+import com.yoshi0311.cooler.data.net.surveyOf
+import com.yoshi0311.cooler.data.net.toggled
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -42,6 +46,12 @@ data class Ack(val name: String, val cc: Boolean, val at: String)
 data class Acks(val list: List<Ack>, val recall: Boolean) {
     val read get() = list.count { it.at.isNotEmpty() }
 }
+
+/**
+ * 설문 화면의 상태(설문 알림 쪽지 key 하나). survey 가 null 이면 아직 못 읽었다 — busy 면 PC 에 묻는 중, 아니면 note 가 까닭.
+ * picks 는 지금 화면에서 골라 둔 보기들(아직 안 낸 것)
+ */
+data class SurveyUi(val key: Long, val survey: Survey? = null, val picks: Set<Long> = emptySet(), val busy: Boolean = false, val note: String = "")
 
 val FILTERS = listOf("전체", "안 읽음", "첨부", "별표")
 val SCOPES = listOf("내용", "제목", "발신자", "RAG")
@@ -208,6 +218,56 @@ class MessagesViewModel @Inject constructor(
                 done(e.message ?: "발송을 취소하지 못했습니다")
             } finally {
                 recalling.value = false
+            }
+        }
+    }
+
+    /** 설문 화면(한 번에 한 설문). 폰에 남기지 않는다 — 열 때마다 PC 가 쿨메신저에서 읽어 준다 */
+    val surveyUi = MutableStateFlow<SurveyUi?>(null)
+
+    /** 설문 알림 쪽지 key 의 설문을 PC 에 청한다. 이미 읽었거나 묻는 중이면 그대로 둔다(force 면 다시 읽는다 — 골라 둔 것은 버린다) */
+    fun openSurvey(key: Long, force: Boolean = false) {
+        val cur = surveyUi.value?.takeIf { it.key == key }
+        if (cur?.busy == true || (!force && cur?.survey != null)) return
+        surveyUi.value = SurveyUi(key, busy = true)
+        surveyAsk(key, "survey", emptyMap(), null)
+    }
+
+    /** 보기 하나를 눌렀다 */
+    fun pickSurvey(q: SurveyQ, id: Long) {
+        val cur = surveyUi.value ?: return
+        if (cur.busy || cur.survey?.open != true) return
+        surveyUi.value = cur.copy(picks = toggled(cur.picks, q, id), note = "")
+    }
+
+    /** 고른 대로 낸다 — PC 가 쿨메신저에서 그 보기들을 고르고 「설문완료」를 누른다. 쿨메신저가 안 받아 주면 그 안내 글이 note 로 온다 */
+    fun answerSurvey() {
+        val cur = surveyUi.value ?: return
+        val s = cur.survey ?: return
+        if (cur.busy || !s.open) return
+        s.problem(cur.picks)?.let { surveyUi.value = cur.copy(note = it); return }
+        surveyUi.value = cur.copy(busy = true, note = "")
+        surveyAsk(cur.key, "survey_answer", mapOf("picks" to JSONArray(cur.picks.toList())), "설문에 응답했습니다")
+    }
+
+    /** 낸 답을 물린다 — PC 가 쿨메신저의 「설문 취소」를 누른다. 다시 낼 수 있는 상태로 돌아온다 */
+    fun cancelSurvey() {
+        val cur = surveyUi.value ?: return
+        if (cur.busy || cur.survey?.done != true) return
+        surveyUi.value = cur.copy(busy = true, note = "")
+        surveyAsk(cur.key, "survey_cancel", emptyMap(), "응답을 취소했습니다")
+    }
+
+    /** 설문 요청 셋은 모두 설문의 새 모습(`survey`)으로 답한다. 실패하면 화면은 그대로 두고 까닭만 적는다 */
+    private fun surveyAsk(key: Long, t: String, more: Map<String, Any?>, said: String?) {
+        viewModelScope.launch {
+            try {
+                val s = surveyOf(conn.request(t, mapOf("key" to key) + more).first())
+                if (surveyUi.value?.key == key) surveyUi.value = SurveyUi(key, s, s.picked)
+                said?.let(::notify)
+            } catch (e: RequestError) {
+                val cur = surveyUi.value
+                if (cur?.key == key) surveyUi.value = cur.copy(busy = false, note = e.message ?: "PC에 묻지 못했습니다")
             }
         }
     }

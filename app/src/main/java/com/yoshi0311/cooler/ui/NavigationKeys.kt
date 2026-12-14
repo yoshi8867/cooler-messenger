@@ -10,6 +10,8 @@ import kotlinx.serialization.Serializable
 @Serializable data object AgentTab : NavKey
 /** 메시지 한 통 읽기 */
 @Serializable data class MessageView(val box: String, val key: Long) : NavKey
+/** 받은 설문에 답하기 — key 는 설문 알림 쪽지의 번호 */
+@Serializable data class SurveyView(val key: Long) : NavKey
 /** 메시지 쓰기·회신·전달(쓰는 글은 ComposeViewModel.draft) */
 @Serializable data object Compose : NavKey
 /** 쓰기 화면에서 받는 사람 고르기 */

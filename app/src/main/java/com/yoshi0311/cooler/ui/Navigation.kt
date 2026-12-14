@@ -147,8 +147,10 @@ fun MainNavigation(
                         onHistory = { p -> msgsVm.query.value = InboxQuery(scope = 2, text = p.name); backStack.removeLastOrNull() },
                         onTimetable = { p -> openTimetable(listOf(p)) },
                         onTag = { name -> orgVm.orgTagSel.value = listOf(name); goTab(OrgChart) },
+                        onSurvey = { k -> if (backStack.lastOrNull() !is SurveyView) backStack.add(SurveyView(k)) },
                     )
                 }
+                entry<SurveyView> { key -> SurveyScreen(msgsVm, key.key, onBack = { backStack.removeLastOrNull() }) }
                 entry<Compose> { ComposeScreen(writeVm, orgVm, state, onPick = { cc -> writeVm.pickingCc = cc; backStack.add(PickPerson) }, onBack = { backStack.removeLastOrNull() }) }
                 entry<TimetableView> { TimetableScreen(ttVm, onBack = { backStack.removeLastOrNull() }, onPick = { backStack.add(PickTimetable) }) }
                 entry<PickTimetable> {
