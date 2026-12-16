@@ -29,9 +29,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
 
-    <!-- 삼성 런처의 아이콘 뱃지 숫자: 그 수신기를 지정해 방송을 보낸다(없는 폰에서는 아무 일도 없다) -->
+    <!-- 런처의 아이콘 뱃지 숫자: 그 방송을 받는 앱(삼성 런처 등)을 찾아 하나하나 지정해 보낸다(없는 폰에서는 아무 일도 없다) -->
     <queries>
         <package android:name="com.sec.android.provider.badge" />
+        <package android:name="com.sec.android.app.launcher" />
+        <intent>
+            <action android:name="android.intent.action.BADGE_COUNT_UPDATE" />
+        </intent>
     </queries>
 
     <application

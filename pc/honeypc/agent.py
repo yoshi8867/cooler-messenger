@@ -31,7 +31,8 @@ LOG_PART = 180_000              # ag_evs 한 묶음의 크기(바이트) — 두
 UP_PART = 96 * 1024             # 폰이 올리는 파일 한 조각(원본 바이트) — base64 에 두 겹 봉투를 씌워도 프레임 한도 512KB 아래
 UP_MAX = 20 * 1024 * 1024       # 올릴 수 있는 파일 크기 한도
 UP_IDLE = 600                   # 이만큼(초) 조각이 안 오면 끊긴 올리기로 보고 반쯤 받은 파일을 지운다
-FX_PART = 128 * 1024            # 폰이 받는 PC 파일 한 조각(원본 바이트) — base64 에 두 겹 봉투를 씌워도 프레임 한도 512KB 아래
+SDK_BUF = 32 * 1024 * 1024       # CLI 가 내놓는 JSON 한 줄 한도 — 기본 1MB 면 브라우저 화면 캡처(이미지) 한 장에 CLIJSONDecodeError 로 세션이 죽는다
+FX_PART = 128 * 1024           # 폰이 받는 PC 파일 한 조각(원본 바이트) — base64 에 두 겹 봉투를 씌워도 프레임 한도 512KB 아래
 FX_MAX = 50 * 1024 * 1024       # 폰으로 받을 수 있는 PC 파일 크기 한도(첨부 받기와 같다)
 FX_BYTES = 170_000              # fx_ls·fx_find 답 하나에 싣는 목록의 크기(바이트) — 두 겹 봉투에 싸도 프레임 한도 아래
 FX_FIND, FX_FIND_SEC = 300, 8   # 하위 폴더까지 찾기: 찾은 것 수·걸리는 시간 한도
@@ -296,6 +297,7 @@ class Session:
             enable_file_checkpointing=True,             # 되돌리기에서 파일도 그 말 앞으로 돌릴 수 있게(편집 도구로 고친 파일만)
             can_use_tool=self._can_use,
             hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[self._pre], timeout=self.ag.ask_wait + 30)]},
+            max_buffer_size=SDK_BUF,
             stderr=lambda s: None)
         try:
             async with ClaudeSDKClient(opts) as c:
@@ -1109,7 +1111,8 @@ class Agent:
         """세션을 잠깐 이어 열어(말은 보내지 않는다) 파일을 uid 의 말을 보내기 직전 상태로 돌린다."""
         from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
         opts = ClaudeAgentOptions(cwd=self.where(dir_name), cli_path=self.cli, resume=sid,
-                                  enable_file_checkpointing=True, stderr=lambda s: None)
+                                  enable_file_checkpointing=True, max_buffer_size=SDK_BUF,
+                                  stderr=lambda s: None)
         try:
             async with ClaudeSDKClient(opts) as c:
                 await asyncio.wait_for(c.rewind_files(uid), 40)     # 폰은 60초 기다린다 — 그 안에 답한다

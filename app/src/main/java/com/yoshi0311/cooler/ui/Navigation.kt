@@ -87,6 +87,8 @@ fun MainNavigation(
         backStack.add(Inbox)
         writeVm.replyFromNotice(key) { openCompose() }
     }
+    // 쪽지·회신 알림을 눌러 들어와 메시지함으로 넘어갈 참인가. 에이전트 탭에 두고 나갔으면 그 화면이 잠깐 다시 살아나 지문 창을 띄우려 한다 — 그때는 띄우지 않게
+    val leaving = { vm.openRequest.value != null || vm.replyRequest.value != null }
     val showTabs = current is OrgChart || current is Inbox || current is AgentTab || current is Settings
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),   // 머리띠·아래 띠는 각 화면이 스스로 비킨다
@@ -138,8 +140,8 @@ fun MainNavigation(
                 }
                 entry<Inbox> { InboxScreen(msgsVm, writeVm, state, onOpen = { box, key -> backStack.add(MessageView(box, key)) }, onWrite = { writeVm.startCompose(Draft.SEND); openCompose() }, onCompose = { openCompose() }) }
                 entry<Settings> { SettingsScreen(settingsVm, vm, ttVm, agentVm, state) }
-                entry<AgentTab> { AgentScreen(agentVm, state, onFiles = { if (backStack.lastOrNull() != PcFilesView) backStack.add(PcFilesView) }) }
-                entry<PcFilesView> { PcFilesScreen(filesVm, onBack = { backStack.removeLastOrNull() }) }
+                entry<AgentTab> { AgentScreen(agentVm, state, onFiles = { if (backStack.lastOrNull() != PcFilesView) backStack.add(PcFilesView) }, leaving = leaving) }
+                entry<PcFilesView> { PcFilesScreen(filesVm, onBack = { backStack.removeLastOrNull() }, leaving = leaving) }
                 entry<MessageView> { key ->
                     MessageScreen(
                         msgsVm, orgVm, key.box, key.key, onBack = { backStack.removeLastOrNull() },

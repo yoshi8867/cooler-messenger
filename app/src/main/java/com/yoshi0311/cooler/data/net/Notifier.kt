@@ -81,20 +81,19 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
 
     /**
      * 앱 아이콘 뱃지 숫자. 안드로이드 런처는 뱃지를 알림에서 센다(쪽지 알림 하나가 1, 묶음 알림은 그 통 수) — 읽으면 알림을 치워 줄어든다.
-     * 삼성 런처에는 숫자를 직접 알리는 길(BADGE_COUNT_UPDATE)이 있어 알림을 밀어 지운 뒤에도 안 읽은 수가 남는다
+     * 삼성 런처 등에는 숫자를 직접 알리는 길(BADGE_COUNT_UPDATE)이 있어 알림이 없어도(꺼 두었거나 밀어 지웠어도) 안 읽은 수가 뜬다.
+     * 받는 앱을 지정하지 않은 방송은 매니페스트 수신기에 닿지 않으므로(안드로이드 8부터) 그 방송을 받는 앱을 찾아 하나하나 지정해 보낸다 —
+     * 수신기는 폰마다 런처(com.sec.android.app.launcher)에도, 뱃지 제공 앱(com.sec.android.provider.badge)에도 있다
      */
     private fun badge(n: Int) {
-        if (!android.os.Build.MANUFACTURER.equals("samsung", ignoreCase = true)) return
         val launcher = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.component?.className ?: return
-        runCatching {
-            ctx.sendBroadcast(
-                Intent("android.intent.action.BADGE_COUNT_UPDATE")
-                    .setPackage(BADGE_PKG)       // 받는 앱을 지정하지 않은 방송은 매니페스트 수신기에 닿지 않는다(안드로이드 8부터)
-                    .putExtra("badge_count", n)
-                    .putExtra("badge_count_package_name", ctx.packageName)
-                    .putExtra("badge_count_class_name", launcher)
-            )
-        }
+        fun intent() = Intent(BADGE_ACTION)
+            .putExtra("badge_count", n)
+            .putExtra("badge_count_package_name", ctx.packageName)
+            .putExtra("badge_count_class_name", launcher)
+        val found = runCatching { ctx.packageManager.queryBroadcastReceivers(intent(), 0).map { it.activityInfo.packageName } }.getOrDefault(emptyList())
+        val pkgs = (found + if (android.os.Build.MANUFACTURER.equals("samsung", ignoreCase = true)) BADGE_PKGS else emptyList()).distinct()
+        pkgs.forEach { pkg -> runCatching { ctx.sendBroadcast(intent().setPackage(pkg)) } }
     }
 
     fun setKeepAlive(on: Boolean) {
@@ -258,7 +257,8 @@ class Notifier @Inject constructor(@ApplicationContext private val ctx: Context,
         private const val CH_LINK = "link_nobadge"
         private const val LINK_CH = "link_channel"
         private const val OLD_CH_LINK = "link"
-        private const val BADGE_PKG = "com.sec.android.provider.badge"   // 삼성 런처의 뱃지 숫자를 맡은 앱
+        private const val BADGE_ACTION = "android.intent.action.BADGE_COUNT_UPDATE"
+        private val BADGE_PKGS = listOf("com.sec.android.app.launcher", "com.sec.android.provider.badge")   // 삼성: 뱃지 숫자를 받는 앱들
         private const val KEEP = "keep_alive"
         private const val SHOW = "notify_title"
     }

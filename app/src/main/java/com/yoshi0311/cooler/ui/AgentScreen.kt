@@ -88,7 +88,7 @@ internal val Danger = Color(0xFFC62828)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AgentScreen(vm: AgentViewModel, conn: ConnState, onFiles: () -> Unit = {}) {
+fun AgentScreen(vm: AgentViewModel, conn: ConnState, onFiles: () -> Unit = {}, leaving: () -> Boolean = { false }) {
     val ag = vm
     val ctx = LocalContext.current
     val paired by ag.paired.collectAsStateWithLifecycle()
@@ -107,11 +107,12 @@ fun AgentScreen(vm: AgentViewModel, conn: ConnState, onFiles: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { ag.notices.collect { vm.notify(it) } }
     // 잠겨 있으면 「잠금 풀기」를 누르지 않아도 지문 창을 바로 띄운다 — 탭을 열 때·앱으로 돌아올 때·쓰다가 잠겼을 때 한 번씩.
-    // 취소하면 다시 띄우지 않는다(빈 화면을 누르면 다시 뜬다). 탭이나 앱을 나갔다 오면 다시 띄운다
+    // 취소하면 다시 띄우지 않는다(빈 화면을 누르면 다시 뜬다). 탭이나 앱을 나갔다 오면 다시 띄운다.
+    // 쪽지 알림을 눌러 돌아온 것처럼 곧 다른 화면으로 넘어갈 참이면(leaving) 띄우지 않는다 — 이 화면이 잠깐 다시 보일 뿐이다
     var prompted by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { prompted = false }
     val autoUnlock = {
-        if (paired && locked && !prompted && Build.VERSION.SDK_INT >= 28) {
+        if (paired && locked && !prompted && !leaving() && Build.VERSION.SDK_INT >= 28) {
             prompted = true
             unlockAgent(ctx, { ag.unlocked() }, { vm.notify(it) })
         }

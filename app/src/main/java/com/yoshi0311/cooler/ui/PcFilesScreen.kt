@@ -78,7 +78,7 @@ private val FolderYellow = Color(0xFFE8B931)
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun PcFilesScreen(vm: PcFilesViewModel, onBack: () -> Unit) {
+fun PcFilesScreen(vm: PcFilesViewModel, onBack: () -> Unit, leaving: () -> Boolean = { false }) {
     val ctx = LocalContext.current
     val paired by vm.paired.collectAsStateWithLifecycle()
     val locked by vm.locked.collectAsStateWithLifecycle()
@@ -103,7 +103,7 @@ fun PcFilesScreen(vm: PcFilesViewModel, onBack: () -> Unit) {
     var prompted by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { prompted = false }
     val autoUnlock = {
-        if (paired && locked && !prompted) { prompted = true; unlockAgent(ctx, { vm.unlocked() }, { vm.notify(it) }) }
+        if (paired && locked && !prompted && !leaving()) { prompted = true; unlockAgent(ctx, { vm.unlocked() }, { vm.notify(it) }) }
     }
     LaunchedEffect(paired, locked) { if (!locked) prompted = false else autoUnlock() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.checkIdle(); autoUnlock() }
