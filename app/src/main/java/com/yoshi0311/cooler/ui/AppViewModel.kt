@@ -9,6 +9,7 @@ import com.yoshi0311.cooler.data.net.ConnState
 import com.yoshi0311.cooler.data.net.Connection
 import com.yoshi0311.cooler.data.net.MessageSync
 import com.yoshi0311.cooler.data.net.Notifier
+import com.yoshi0311.cooler.data.pairLinkProblem
 import com.yoshi0311.cooler.data.parsePairLink
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
@@ -86,7 +87,7 @@ class AppViewModel @Inject constructor(
     fun pairWith(link: String): Boolean {
         val parsed = parsePairLink(link)
         if (parsed == null) {
-            notify("연동 링크가 아닙니다")
+            notify("연동 링크가 아닙니다 — " + (pairLinkProblem(link) ?: "꼴이 다릅니다"))
             return false
         }
         pair.save(parsed)

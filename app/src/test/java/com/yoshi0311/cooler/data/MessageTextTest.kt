@@ -87,6 +87,16 @@ class MessageTextTest {
         )
     }
 
+    @Test fun pairLinkPastedMessy() {
+        val want = PairLink("https://relay.example.com", keyText)
+        // 줄이 넘어가며 낀 빈칸·줄바꿈, 안 보이는 글자, &amp;, 앞뒤에 붙은 글자, 풀어 쓴 주소
+        assertEquals(want, parsePairLink("링크: `cooler://pair?u=https%3A%2F%2Frelay.example.com&amp;k=${keyText.take(20)}\n ${keyText.drop(20)}`"))
+        assertEquals(want, parsePairLink("\uFEFFcooler://pair?u=https://relay.example.com&k=\u200B$keyText="))
+        assertNull(pairLinkProblem("cooler://pair?u=https://relay.example.com&k=$keyText"))
+        assertEquals("열쇠 길이가 맞지 않습니다 (4자 — 43자여야 합니다)", pairLinkProblem("cooler://pair?u=https%3A%2F%2Frelay.example.com&k=AAEC"))
+        assertEquals("cooler://pair? 로 시작하지 않습니다 (받은 글자 5자, 앞머리 「hello」)", pairLinkProblem("hello"))
+    }
+
     @Test fun pairLinkRejects() {
         assertNull(parsePairLink("https://example.com/?u=a&k=$keyText"))
         assertNull(parsePairLink("cooler://pair?u=https%3A%2F%2Frelay.example.com"))

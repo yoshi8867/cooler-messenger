@@ -103,18 +103,55 @@ data class PairLink(val url: String, val keyText: String)
  * 꼴이 다르거나, 주소가 http(s)/ws(s) 가 아니거나, 열쇠가 32바이트가 아니면 null
  */
 fun parsePairLink(text: String): PairLink? {
-    val t = text.trim()
+    val t = cleanPairText(text)
     if (!t.startsWith("cooler://pair?", ignoreCase = true)) return null
-    val params = t.substringAfter('?').substringBefore('#').split('&').mapNotNull {
-        val eq = it.indexOf('=')
-        if (eq <= 0) null else it.substring(0, eq) to it.substring(eq + 1)
-    }.toMap()
-    val url = runCatching { URLDecoder.decode(params["u"] ?: return null, "UTF-8") }.getOrNull()?.trim()?.trimEnd('/') ?: return null
-    if (!Regex("^(https?|wss?)://[^\\s/]+.*", RegexOption.IGNORE_CASE).matches(url)) return null
-    val k = (params["k"] ?: return null).trim().trimEnd('=')   // base64url 은 +,% 가 없어 디코딩이 필요 없다
+    val params = pairParams(t)
+    val url = pairUrl(params["u"] ?: return null) ?: return null
+    val k = pairKey(params["k"] ?: return null)
     if (runCatching { Wire.keyFromText(k) }.isFailure) return null
     return PairLink(url, k)
 }
+
+/**
+ * 연동 링크가 왜 안 받아들여졌는지 사용자에게 보여 줄 말. 받아들여지는 링크면 null.
+ * 열쇠 글자는 싣지 않는다(길이만).
+ */
+fun pairLinkProblem(text: String): String? {
+    if (parsePairLink(text) != null) return null
+    val t = cleanPairText(text)
+    val seen = "받은 글자 ${text.length}자, 앞머리 「${t.take(10)}」"
+    if (!t.startsWith("cooler://pair?", ignoreCase = true)) return "cooler://pair? 로 시작하지 않습니다 ($seen)"
+    val params = pairParams(t)
+    val u = params["u"] ?: return "주소(u=)가 없습니다 ($seen)"
+    val k = params["k"] ?: return "열쇠(k=)가 없습니다 ($seen)"
+    if (pairUrl(u) == null) return "주소가 http(s)·ws(s) 꼴이 아닙니다 (「${u.take(24)}」)"
+    return "열쇠 길이가 맞지 않습니다 (${pairKey(k).length}자 — 43자여야 합니다)"
+}
+
+/** 붙여 넣다 섞여 든 것을 걷는다: 빈칸·줄바꿈·안 보이는 글자, `&amp;`, 링크 앞뒤에 붙은 따옴표 같은 글자 */
+private fun cleanPairText(text: String): String {
+    val t = text.filterNot { it.isWhitespace() || it.isISOControl() || it in "\u200B\u200C\u200D\u2060\uFEFF\u00AD" }
+        .replace("&amp;", "&", ignoreCase = true)
+        .trimEnd('`', '"', '\'', ')', '>', ']', ',')
+    val at = t.indexOf("cooler://pair?", ignoreCase = true)
+    return if (at > 0) t.substring(at) else t
+}
+
+private fun pairParams(t: String): Map<String, String> =
+    t.substringAfter('?').substringBefore('#').split('&').mapNotNull {
+        val eq = it.indexOf('=')
+        if (eq <= 0) null else it.substring(0, eq) to it.substring(eq + 1)
+    }.toMap()
+
+/** u 값 → 중계 서버 주소. http(s)/ws(s) 가 아니면 null */
+private fun pairUrl(u: String): String? {
+    val url = runCatching { URLDecoder.decode(u, "UTF-8") }.getOrNull()?.trim()?.trimEnd('/') ?: return null
+    return url.takeIf { Regex("^(https?|wss?)://[^\\s/]+.*", RegexOption.IGNORE_CASE).matches(it) }
+}
+
+/** k 값 → 열쇠 글자(base64url, 채움 없음). 보통 base64 의 `+` `/` 로 바뀌어 온 것도 받는다 */
+private fun pairKey(k: String): String =
+    k.replace('+', '-').replace('/', '_').trimEnd('=')
 
 /** 중계 서버 웹소켓 주소: `{base}/ws?room={방 번호}&role=phone[&dev=기기 표]` (`http`→`ws`, `https`→`wss`) */
 fun wsUrl(base: String, room: String, dev: String = ""): String {
