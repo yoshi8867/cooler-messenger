@@ -1,6 +1,13 @@
 package com.yoshi0311.cooler.ui
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.ViewModel
+import com.yoshi0311.cooler.data.net.AgentLink
+import com.yoshi0311.cooler.data.net.FxFile
+import com.yoshi0311.cooler.data.net.uriMeta
+import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.lifecycle.viewModelScope
 import com.yoshi0311.cooler.data.MessageDao
 import com.yoshi0311.cooler.data.MessageEntity
@@ -24,9 +31,26 @@ data class Draft(
     /** 받는사람·참조. 회신은 받는 사람이 원문의 보낸 사람으로 정해져 있어 둘 다 쓰지 않는다 */
     val tos: List<Person> = emptyList(), val ccs: List<Person> = emptyList(),
     val title: String = "", val body: String = "",
+    /** 붙인 파일. 전달은 원문의 첨부가 따로 따라간다 */
+    val files: List<Att> = emptyList(),
 ) {
     companion object { const val SEND = "send"; const val REPLY = "reply"; const val FORWARD = "forward" }
 }
+
+/**
+ * 쓰는 글에 붙인 파일. 폰 파일은 주소만 쥐고 있다가 보내기를 누른 뒤에 읽어 올린다(그때의 내용이 간다).
+ * PC 파일은 에이전트 기본 폴더에서 본 자리(dir 은 상대 경로). size 는 고를 때의 바이트(모르면 -1)
+ */
+sealed class Att {
+    abstract val name: String
+    abstract val size: Long
+    data class Phone(val uri: String, override val name: String, override val size: Long) : Att()
+    data class Pc(val dir: String, override val name: String, override val size: Long) : Att()
+}
+
+/** 한 통에 붙이는 파일 합계 한도(PC 의 ATT_MAX), 파일 수 한도(ATT_N) */
+const val ATT_MAX = 50L * 1024 * 1024
+const val ATT_N = 20
 
 /** 쓰기 화면(새 메시지·회신·전달)의 상태 — 쓰던 글은 다른 화면에서 시작해 이 화면에서 잇는다 */
 @HiltViewModel
@@ -37,6 +61,8 @@ class ComposeViewModel @Inject constructor(
     private val notifier: Notifier,
     private val notices: Notices,
     private val queue: TaskQueue,
+    private val link: AgentLink,
+    @ApplicationContext private val app: Context,
 ) : ViewModel() {
     fun notify(text: String) = notices.say(text)
 
@@ -47,7 +73,7 @@ class ComposeViewModel @Inject constructor(
     /** 쓰기 화면을 열기 전에 부른다. 새 메시지는 쓰던 글이 있으면 이어 쓴다(받는 사람만 바꿈) */
     fun startCompose(mode: String, orig: MessageEntity? = null, to: Person? = null) {
         val d = draft.value
-        if (mode == Draft.SEND && d?.mode == Draft.SEND && (d.body.isNotBlank() || d.title.isNotBlank() || to == null)) {
+        if (mode == Draft.SEND && d?.mode == Draft.SEND && (d.body.isNotBlank() || d.title.isNotBlank() || d.files.isNotEmpty() || to == null)) {
             if (to != null) addPerson(to, cc = false)
             return
         }
@@ -56,6 +82,7 @@ class ComposeViewModel @Inject constructor(
             Draft.FORWARD -> "FW: " + orig?.title.orEmpty()
             else -> ""
         }
+        d?.files?.forEach { if (it is Att.Phone) release(it.uri) }       // 버리는 글에 붙였던 폰 파일
         draft.value = Draft(mode, orig, listOfNotNull(to), title = title.take(TITLE_MAX))
         sendId = null
     }
@@ -96,6 +123,51 @@ class ComposeViewModel @Inject constructor(
 
     fun removePerson(p: Person) = editDraft { d -> d.copy(tos = d.tos - p, ccs = d.ccs - p) }
 
+    /** 에이전트 연동·잠금 — 파일 붙이기는 에이전트 속봉투로 한다 */
+    val agentPaired = link.paired
+    val agentLocked = link.locked
+    fun agentUnlocked() = link.unlocked()
+
+    /** 폰에서 고른 파일들을 붙인다. 읽을 권한을 붙잡아 둔다(보낼 때 읽는다) */
+    fun addPhoneFiles(uris: List<Uri>) = viewModelScope.launch {
+        val add = uris.mapNotNull { u ->
+            runCatching { app.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            val (name, size) = uriMeta(app, u)
+            when {
+                size > AgentLink.UP_MAX -> { notify("${name.ifEmpty { "파일" }}: 폰 파일은 ${AgentLink.UP_MAX / (1024 * 1024)}MB 까지 붙일 수 있습니다"); release(u.toString()); null }
+                else -> Att.Phone(u.toString(), name.ifEmpty { "파일" }, size)
+            }
+        }
+        addFiles(add)
+    }
+
+    /** PC 파일 화면에서 고른 것들을 붙인다 */
+    fun addPcFiles(list: List<FxFile>) = addFiles(list.map { Att.Pc(it.dir, it.name, it.size) })
+
+    private fun addFiles(add: List<Att>) {
+        val d = draft.value ?: return
+        val have = d.files
+        val fresh = add.filter { a -> have.none { it == a } }
+        val room = fresh.take((ATT_N - have.size).coerceAtLeast(0))
+        if (room.size < fresh.size) notify("파일은 ${ATT_N}개까지 붙일 수 있습니다")
+        val total = (have + room).sumOf { it.size.coerceAtLeast(0) }
+        if (total > ATT_MAX) {
+            notify("붙이는 파일은 합쳐서 ${ATT_MAX / (1024 * 1024)}MB 까지입니다")
+            room.forEach { if (it is Att.Phone) release(it.uri) }
+            return
+        }
+        editDraft { it.copy(files = it.files + room) }
+    }
+
+    fun removeFile(a: Att) {
+        if (a is Att.Phone) release(a.uri)
+        editDraft { it.copy(files = it.files - a) }
+    }
+
+    private fun release(uri: String) {
+        runCatching { app.contentResolver.releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    }
+
     /** 보낸다 — 대기열([TaskQueue])에 맡기고 쓰던 글을 비운다(쓰기 화면은 닫힌다). 실패하면 대기열이 글을 쥐고 「다시 쓰기」를 띄운다 */
     fun send() {
         val d = draft.value ?: return
@@ -118,7 +190,7 @@ class ComposeViewModel @Inject constructor(
     /** 보내지 못한 글을 되살린다(대기열의 「다시 쓰기」). 쓰던 다른 글이 있으면 덮지 않고 false */
     fun restore(f: TaskQueue.Failed): Boolean {
         val d = draft.value
-        if (d != null && (d.body.isNotBlank() || d.title.isNotBlank() || d.tos.isNotEmpty())) return false
+        if (d != null && (d.body.isNotBlank() || d.title.isNotBlank() || d.tos.isNotEmpty() || d.files.isNotEmpty())) return false
         draft.value = f.draft
         sendId = f.id
         return true
@@ -133,6 +205,7 @@ class ComposeViewModel @Inject constructor(
             val m = dao.get(box, key) ?: return@launch
             if (box == MessageSync.RECV) startCompose(Draft.FORWARD, orig = m)
             else {
+                draft.value?.files?.forEach { if (it is Att.Phone) release(it.uri) }
                 draft.value = Draft(Draft.SEND, title = ("FW: " + m.title).take(TITLE_MAX), body = "\n\n----- 보낸글 ${m.at} -----\n${m.text}")
                 sendId = null
             }

@@ -43,6 +43,7 @@ HTML_PART = 60_000              # 서식 원문 한 조각(글자) — UTF-8 로
 FILE_PART = 192 * 1024          # 첨부 한 조각(원본 바이트) — 봉투에 싸면 약 1.8배, 프레임 한도 512KB 아래
 FILE_MAX = 50 * 1024 * 1024     # 폰으로 보내는 첨부 상한
 FILE_FETCH_WAIT = 300           # 쿨메신저가 첨부를 내려받기를 기다리는 한도(초)
+SEND_FILE_WAIT = 300            # 파일을 붙인 발송이 보낸함에 기록되기를 기다리는 한도(초)
 UNREAD_MAX = 500                # 폰에 알려 주는 안 읽은 쪽지 번호 수(최신부터)
 MGR_IDLE = 4                    # 수신 처리로 연 관리함을, 다음 요청이 이만큼(초) 없으면 닫는다
 CERT_PW_WAIT = 45               # 폰에 인증서 암호를 묻고 답을 기다리는 한도(초)
@@ -466,18 +467,34 @@ class Bridge:
             self._check_allowed(n)
         return tos, ccs
 
+    def _files(self, req):
+        """요청의 첨부 표(att) → (파일 경로들, 보낸함 기록을 기다릴 초). 표는 에이전트 속봉투(ag_att)로만 만들어진다 —
+        연동 열쇠(K)만으로는 PC 파일을 붙일 수 없다. 쿨메신저가 보내면서 파일을 올리므로 크기만큼 더 기다린다."""
+        att = req.get("att")
+        if not att:
+            return [], 15
+        if self.agent is None:
+            raise ValueError("이 PC 에서는 에이전트가 꺼져 있어 파일을 붙일 수 없습니다.")
+        try:
+            paths = self.agent.take_att(att)
+        except agent.AgentError as e:
+            raise ValueError(str(e))
+        mb = sum(os.path.getsize(p) for p in paths if os.path.isfile(p)) / (1024 * 1024)
+        return paths, int(min(SEND_FILE_WAIT, 30 + 4 * mb))
+
     async def _do_send(self, req):
         """새 쪽지. 첫 사람만 조직도에서 부서로 가려 고를 수 있고, 나머지와 참조는 이름을 쳐서 넣는다
         → 동명이인이 한 명 끼어 있으면 그 사람을 첫 자리로 돌린다."""
         tos, ccs = self._targets(req)
+        files, wait = self._files(req)
         if len(tos) > 1:
             counts = await asyncio.to_thread(compose._persons, [n for n, _ in tos])
             tos.sort(key=lambda t: counts.get(t[0], 1) <= 1)        # 여럿인 이름이 앞으로 (순서는 그대로)
         (name, dept), more = tos[0], [n for n, _ in tos[1:]]
         async with self._send_lock:
             row = await asyncio.to_thread(compose.send, name, str(req.get("title") or ""), str(req["body"]),
-                                          self.db_path, dept, 15, more, ccs)
-        self.log(f"발송: {len(tos)}명{f' + 참조 {len(ccs)}명' if ccs else ''} ← 폰 요청")
+                                          self.db_path, dept, wait, more, ccs, files)
+        self.log(f"발송: {len(tos)}명{f' + 참조 {len(ccs)}명' if ccs else ''}{f' · 첨부 {len(files)}개' if files else ''} ← 폰 요청")
         return self._sent(row)
 
     async def _original(self, req):
@@ -489,10 +506,11 @@ class Bridge:
     async def _do_reply(self, req):
         m = await self._original(req)
         self._check_allowed((m.sender or "").split(":")[0].split("(")[0].strip())
+        files, wait = self._files(req)
         async with self._send_lock:
             row = await asyncio.to_thread(compose.reply, m, str(req["body"]), self.db_path,
-                                          req.get("title") or None)
-        self.log("답장: 폰 요청")
+                                          req.get("title") or None, wait, files)
+        self.log(f"답장{f' · 첨부 {len(files)}개' if files else ''}: 폰 요청")
         return self._sent(row)
 
     async def _do_forward(self, req):
@@ -503,16 +521,17 @@ class Bridge:
         tos, ccs = self._targets(req)
         (name, dept), more = tos[0], [n for n, _ in tos[1:]]
         body, title = str(req.get("body") or ""), (req.get("title") or None)
+        files, wait = self._files(req)
         async with self._send_lock:
             try:
-                row = await asyncio.to_thread(compose.forward, m, name, body, self.db_path, title, 15, more, ccs)
+                row = await asyncio.to_thread(compose.forward, m, name, body, self.db_path, title, wait, more, ccs, files)
             except compose.SendError as e:
                 # 본인 이름도 이름으로는 들어가지 않는다 → 같은 길로 돌린다
                 if ("명이라" not in str(e) and "들어가지 않았습니다" not in str(e)) or m.files or more or ccs:
                     raise
                 row = await asyncio.to_thread(compose.send, name, title or ("FW: " + (m.title or "").strip()),
-                                              self._quoted(m, body), self.db_path, dept)
-        self.log(f"전달: {len(tos)}명 ← 폰 요청")
+                                              self._quoted(m, body), self.db_path, dept, wait, (), (), files)
+        self.log(f"전달: {len(tos)}명{f' · 첨부 {len(files)}개' if files else ''} ← 폰 요청")
         return self._sent(row)
 
     async def _do_rag(self, req):

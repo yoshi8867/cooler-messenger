@@ -36,6 +36,9 @@ FX_PART = 128 * 1024           # 폰이 받는 PC 파일 한 조각(원본 바�
 FX_MAX = 50 * 1024 * 1024       # 폰으로 받을 수 있는 PC 파일 크기 한도(첨부 받기와 같다)
 FX_BYTES = 170_000              # fx_ls·fx_find 답 하나에 싣는 목록의 크기(바이트) — 두 겹 봉투에 싸도 프레임 한도 아래
 FX_FIND, FX_FIND_SEC = 300, 8   # 하위 폴더까지 찾기: 찾은 것 수·걸리는 시간 한도
+ATT_MAX = 50 * 1024 * 1024      # 쪽지 한 통에 붙이는 파일 합계 한도
+ATT_N = 20                      # 쪽지 한 통에 붙이는 파일 수 한도
+ATT_TTL = 600                   # 첨부 표(ag_att)가 살아 있는 시간(초) — 그 안에 발송 요청이 한 번 쓴다
 UP_BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 UP_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 
@@ -460,6 +463,7 @@ class Agent:
         os.makedirs(self.updir, exist_ok=True)
         self.ups = {}                                   # 올리는 중인 파일: 번호 → {"path","tmp","size","got","at"}
         self.fx_sha = {}                                # 폰이 받는 PC 파일의 SHA-256: (경로, 크기, 고친 때) → 16진수
+        self.atts = {}                                  # 쪽지 첨부 표(ag_att): 표 → {"paths","at"} — 발송 요청이 한 번 쓴다
 
     # ── 파일 ────────────────────────────────────────────────────────
     def file(self, name):
@@ -831,6 +835,44 @@ class Agent:
             except OSError:
                 pass
         return None
+
+    # ── 쪽지 첨부(폰의 쓰기 화면) ───────────────────────────────────
+    async def _do_ag_att(self, req):
+        """쪽지에 붙일 파일들을 표 하나로 묶는다. 파일은 PC 파일({"dir","name"} — 기본 폴더 안)이나
+        방금 폰이 올린 것({"up": ag_up 이 준 경로} — 다운로드\\꿀메신저 안)만. 발송 요청(K 봉투)에는 경로 대신 이 표만 실린다
+        → 연동 열쇠만 가진 쪽은 PC 파일을 고를 수 없다."""
+        rows = req.get("files")
+        if not isinstance(rows, list) or not rows:
+            raise AgentError("붙일 파일이 없습니다.")
+        if len(rows) > ATT_N:
+            raise AgentError(f"파일은 {ATT_N}개까지 붙일 수 있습니다.")
+        paths, total = [], 0
+        for r in rows:
+            if not isinstance(r, dict):
+                raise AgentError("붙일 파일이 맞지 않습니다.")
+            if "up" in r:
+                p = os.path.realpath(str(r.get("up") or ""))
+                if not _inside(os.path.normcase(p), os.path.normcase(os.path.realpath(self.updir))) or not os.path.isfile(p):
+                    raise AgentError("폰에서 올린 파일을 PC 에서 찾지 못했습니다.")
+            else:
+                p = self._fx_path(r)
+            total += os.path.getsize(p)
+            paths.append(p)
+        if total > ATT_MAX:
+            raise AgentError(f"붙이는 파일은 합쳐서 {ATT_MAX // (1024 * 1024)}MB 까지입니다.")
+        now = time.time()
+        self.atts = {k: v for k, v in self.atts.items() if now - v["at"] < ATT_TTL}
+        att = secrets.token_hex(16)
+        self.atts[att] = {"paths": paths, "at": now}
+        self.audit(f"쪽지 첨부 {len(paths)}개 {total}B: " + ", ".join(repr(os.path.basename(p)) for p in paths)[:300])
+        return {"t": "ag_att", "att": att, "n": len(paths), "size": total}
+
+    def take_att(self, att):
+        """발송 요청이 실어 온 첨부 표 → 파일 경로들. 한 번 쓰면 없어진다. 없거나 지난 표는 AgentError."""
+        a = self.atts.pop(str(att or ""), None)
+        if a is None or time.time() - a["at"] > ATT_TTL:
+            raise AgentError("첨부 표가 없거나 지났습니다 — 다시 보내 주세요.")
+        return list(a["paths"])
 
     def sessions(self):
         rows = []

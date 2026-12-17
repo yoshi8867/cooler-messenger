@@ -46,7 +46,7 @@ fun TaskFloat(queue: TaskQueue, onRetry: (TaskQueue.Failed) -> Unit, modifier: M
                     CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        r.label + (if (r.total > 0) "  ${r.done}/${r.total}" else "") + (if (waiting > 0) "  · 대기 ${waiting}건" else ""),
+                        r.label + (if (r.total > 0) (if (r.pct) "  ${r.done * 100 / r.total}%" else "  ${r.done}/${r.total}") else "") + (if (waiting > 0) "  · 대기 ${waiting}건" else ""),
                         color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )

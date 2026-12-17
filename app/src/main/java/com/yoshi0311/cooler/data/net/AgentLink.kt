@@ -65,6 +65,16 @@ fun visibleEvs(evs: List<AgEv>): List<AgEv> {
 /** 올리는 중인 파일 하나. size 는 바이트 */
 data class AgUpload(val name: String, val got: Long, val size: Long)
 
+/** 폰 파일(content://)의 (이름, 크기). 모르면 ""·-1 */
+suspend fun uriMeta(ctx: Context, uri: Uri): Pair<String, Long> = withContext(Dispatchers.IO) {
+    runCatching {
+        ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (!c.moveToFirst()) null
+            else c.getString(0).orEmpty() to (if (c.isNull(1)) -1L else c.getLong(1))
+        }
+    }.getOrNull() ?: ("" to -1L)
+}
+
 @Singleton
 class AgentLink @Inject constructor(
     private val conn: Connection, private val key: AgentKey, private val notifier: Notifier,
@@ -482,14 +492,30 @@ class AgentLink @Inject constructor(
     fun cancelUpload() { upJob?.cancel() }
 
     private suspend fun doUpload(uri: Uri) {
-        val (name, known) = withContext(Dispatchers.IO) {
-            runCatching {
-                ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                    if (!c.moveToFirst()) null
-                    else c.getString(0).orEmpty() to (if (c.isNull(1)) -1L else c.getLong(1))
-                }
-            }.getOrNull() ?: ("" to -1L)
+        var label = "파일"
+        try {
+            val path = put(uri) { name, got, size -> label = name; _upload.value = AgUpload(name, got, size) }
+            _uploaded.tryEmit(path)
+        } catch (e: RequestError) {
+            _notices.tryEmit("$label 올리기 실패: ${e.message}")
+        } finally {
+            _upload.value = null
         }
+    }
+
+    /**
+     * 쓰기 화면의 첨부: 폰 파일을 PC 의 다운로드\꿀메신저 에 올리고 PC 경로를 돌려준다. 발송을 누른 뒤에 부르므로
+     * 그때의 파일 내용이 간다. 진행은 progress(이름, 올린 바이트, 크기). 막히면 RequestError
+     */
+    suspend fun uploadFile(uri: Uri, progress: (String, Long, Long) -> Unit): String = withContext(one) { put(uri, progress) }
+
+    /** 쪽지에 붙일 파일들을 PC 에 맡기고 첨부 표를 받는다(ag_att). rows 는 {"dir","name"}(PC 파일) 또는 {"up":경로}(올린 것) */
+    suspend fun attach(rows: List<Map<String, String>>): String =
+        call("ag_att", "files" to org.json.JSONArray(rows.map { JSONObject(it) })).optString("att").ifEmpty { throw RequestError("PC가 첨부 표를 주지 않았습니다") }
+
+    /** 올리기 한 건. 이 줄([one]) 위에서 돈다 */
+    private suspend fun put(uri: Uri, progress: (String, Long, Long) -> Unit): String {
+        val (name, known) = uriMeta(ctx, uri)
         val label = name.ifEmpty { "파일" }
         var up = ""
         var done = false
@@ -500,10 +526,10 @@ class AgentLink @Inject constructor(
             var whole: ByteArray? = null
             val size = if (known >= 0) known else withContext(Dispatchers.IO) { readUpTo(input, UP_MAX + 1) }.also { whole = it }.size.toLong()
             if (size > UP_MAX) throw RequestError("${UP_MAX / (1024 * 1024)}MB 까지만 보낼 수 있습니다")
-            _upload.value = AgUpload(label, 0, size)
+            progress(label, 0, size)
             val r = ask("ag_up", "name" to label, "size" to size)
             val path = r.optString("path")
-            if (r.optBoolean("end")) { done = true; _uploaded.tryEmit(path); return }
+            if (r.optBoolean("end")) { done = true; return path }
             up = r.optString("up")
             val part = r.optInt("part", 96 * 1024).coerceIn(4 * 1024, 96 * 1024)
             var off = 0L
@@ -514,21 +540,20 @@ class AgentLink @Inject constructor(
                 if (chunk.isEmpty()) throw RequestError("파일이 읽는 중에 줄었습니다")
                 val a = ask("ag_put", "up" to up, "off" to off, "data" to Base64.encodeToString(chunk, Base64.NO_WRAP))
                 off += chunk.size
-                _upload.value = AgUpload(label, off, size)
+                progress(label, off, size)
                 if (a.optBoolean("end")) break
             }
             if (off != size) throw RequestError("파일 크기가 맞지 않습니다")
             done = true
-            _uploaded.tryEmit(path)
-        } catch (e: RequestError) {
-            _notices.tryEmit("$label 올리기 실패: ${e.message}")
+            return path
         } catch (e: java.io.IOException) {
-            _notices.tryEmit("$label 올리기 실패: 파일을 읽지 못했습니다")
+            throw RequestError("파일을 읽지 못했습니다")
+        } catch (e: SecurityException) {
+            throw RequestError("파일을 읽을 권한이 없어졌습니다 — 다시 골라 주세요")
         } finally {
             withContext(NonCancellable) {
                 runCatching { input?.close() }
                 if (!done && up.isNotEmpty()) act("ag_up_cancel", "up" to up)      // PC 의 반쯤 받은 파일을 지운다
-                _upload.value = null
             }
         }
     }
@@ -597,7 +622,7 @@ class AgentLink @Inject constructor(
         const val UP_MAX = 20 * 1024 * 1024
         /** 받아 둔 폴더 목록을 다시 묻지 않는 동안(10분). 그 사이 PC 에서 바뀐 것은 「새로 고침」으로 */
         private const val DIR_TTL = 10 * 60_000L
-        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop", "ag_model", "ag_del", "ag_name", "ag_perm", "ag_ls", "ag_up", "ag_mkdir", "ag_mvdir", "ag_rewind",
+        private val USER_ACTS = setOf("ag_new", "ag_say", "ag_ok", "ag_stop", "ag_model", "ag_del", "ag_name", "ag_perm", "ag_ls", "ag_up", "ag_att", "ag_mkdir", "ag_mvdir", "ag_rewind",
             "fx_ls", "fx_find", "fx_info", "fx_get")     // PC 파일 받는 동안에는 잠기지 않는다(사용자가 시킨 일)
     }
 }

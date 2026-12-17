@@ -156,7 +156,13 @@ fun MainNavigation(
                     )
                 }
                 entry<SurveyView> { key -> SurveyScreen(msgsVm, key.key, onBack = { backStack.removeLastOrNull() }) }
-                entry<Compose> { ComposeScreen(writeVm, orgVm, state, onPick = { cc -> writeVm.pickingCc = cc; backStack.add(PickPerson) }, onBack = { backStack.removeLastOrNull() }) }
+                entry<Compose> {
+                    ComposeScreen(
+                        writeVm, orgVm, state, onPick = { cc -> writeVm.pickingCc = cc; backStack.add(PickPerson) },
+                        onPickPc = { if (backStack.lastOrNull() != PickPcFiles) backStack.add(PickPcFiles) }, onBack = { backStack.removeLastOrNull() },
+                    )
+                }
+                entry<PickPcFiles> { PcFilesScreen(filesVm, onBack = { backStack.removeLastOrNull() }, leaving = leaving, onAttach = { writeVm.addPcFiles(it) }) }
                 entry<TimetableView> { TimetableScreen(ttVm, onBack = { backStack.removeLastOrNull() }, onPick = { backStack.add(PickTimetable) }) }
                 entry<PickTimetable> {
                     OrgChartScreen(

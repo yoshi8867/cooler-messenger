@@ -190,8 +190,9 @@ class Connection @Inject constructor(private val pair: PairSettings) {
      * PC 에 요청하고 답을 모아 돌려준다. `msgs` 답은 `more=false` 까지 여러 프레임, 그 밖은 한 프레임.
      * 실패(`err` 답, 끊김, 30초 동안 답 없음)는 [RequestError].
      * 같은 id 로 다시 부르면 PC 는 다시 실행하지 않고 전의 답을 준다(발송이 두 번 나가지 않게).
+     * wait 는 답 한 프레임을 기다리는 한도(밀리초) — 파일을 붙인 발송처럼 PC 가 오래 걸리는 것만 늘린다.
      */
-    suspend fun request(t: String, fields: Map<String, Any?> = emptyMap(), id: String = UUID.randomUUID().toString()): List<JSONObject> {
+    suspend fun request(t: String, fields: Map<String, Any?> = emptyMap(), id: String = UUID.randomUUID().toString(), wait: Long = TIMEOUT_MS): List<JSONObject> {
         val ch = Channel<JSONObject>(Channel.UNLIMITED)
         val frame = synchronized(lock) {
             val ws = socket
@@ -207,7 +208,7 @@ class Connection @Inject constructor(private val pair: PairSettings) {
             if (!frame.first.send(frame.second)) throw RequestError("요청을 보내지 못했습니다.")
             val out = ArrayList<JSONObject>()
             while (true) {
-                val f = withTimeout(TIMEOUT_MS) { ch.receive() }
+                val f = withTimeout(wait) { ch.receive() }
                 val kind = f.optString("t")
                 if (kind == "err") throw RequestError(f.optString("why").ifEmpty { "PC가 요청을 거절했습니다." }, fromPc = true)
                 out += f

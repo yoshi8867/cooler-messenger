@@ -19,8 +19,11 @@
   · 보낸함의 MessageText 는 HTML 을 글자로 편 것이라 일부 기호가 빠져 보인다(`%^&*` 의 & 등).
     실제 보낸 내용은 MessageBody({COMP}+base64+zlib, UTF-16)에 온전하다 → `sent_text()` 로 본다.
   · 내용이 든 쓰기 창을 닫으면 「이 창을 닫으시겠습니까?」 확인 창이 뜬다([확인] 5025).
+  · 첨부: 「파일첨부」(1449) → 윈도 「열기」 창의 파일 이름 칸(1148)에 전체 경로를 WM_SETTEXT → [열기](1).
+    붙은 파일은 쓰기 창 바로 아래 #32770 상자(이름 입력칸이 없는 것)에 「이름 (1 KB)」 칩으로 보인다.
 """
 import ctypes
+import os
 import sqlite3
 import threading
 import time
@@ -32,6 +35,9 @@ from .org import OrgError, kernel32, user32
 ID_TITLE = 4362            # 쓰기 창 제목칸 (Edit)
 ID_SEND = 3249             # 쓰기 창 「보내기」
 ID_CC = 1657              # 쓰기 창 「참조」 — 참조 칸을 연다
+ID_ATTACH = 1449           # 쓰기 창 「파일첨부」 — 윈도 「열기」 창이 뜬다 (2026-12-18 확인)
+ID_FILE_NAME = 1148        # 「열기」 창의 파일 이름 칸(Edit)
+OPEN_TITLE = "열기"
 ID_CLOSE_OK = 5025         # 닫기 확인 창 [확인]
 MENU_TITLE = "CMenuEx"
 MENU_SEND = "메시지 보내기"
@@ -49,6 +55,10 @@ TVM_GETITEMRECT, TVM_SELECTITEM, TVM_ENSUREVISIBLE = 0x1104, 0x110B, 0x1114
 TVGN_CARET = 9
 
 _PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+# 글자를 넘기는 SendMessageW — user32.SendMessageW 의 argtypes 를 건드리지 않으려고 따로 묶는다(WM_SETTEXT 는 다른 프로세스로도 옮겨 준다)
+_send_text = ctypes.WINFUNCTYPE(wintypes.LPARAM, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPCWSTR)(
+    ("SendMessageW", ctypes.windll.user32))
+WM_SETTEXT = 0x000C
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.GetParent.restype = wintypes.HWND
 user32.GetParent.argtypes = [wintypes.HWND]
@@ -266,6 +276,81 @@ def close_compose(w, pid=None):
     return bool(_wait(done, 4, 0.2))
 
 
+def _att_box(w):
+    """쓰기 창의 첨부 상자 — 이름 입력칸(RichEdit)이 없는 #32770. 파일을 붙이기 전에는 숨어 있다."""
+    return next((b for b in _kids(w) if user32.GetParent(b) == w and _cls(b) == "#32770"
+                 and not any(_cls(k) == "RichEdit20W" for k in _kids(b))), None)
+
+
+def attached(w):
+    """쓰기 창에 붙은 파일 칩 글자들. 예: ['감독표.hwp (48 KB)']"""
+    box = _att_box(w)
+    return _chips(box) if box else []
+
+
+def _say_boxes(pid, skip):
+    """skip 에 없는 새 안내 창들의 글을 읽고 닫는다(쿨메신저·윈도가 띄운 경고). 읽은 글을 돌려준다."""
+    said = []
+    for t in _tops(pid):
+        if t in skip or _cls(t) != "#32770":
+            continue
+        words = " ".join(_text(c) for c in _kids(t) if _cls(c) == "Static" and _text(c).strip())
+        said.append(" ".join((words or _text(t)).split()))
+        ok = _ctl(t, ID_CLOSE_OK) or _ctl(t, 1) or _ctl(t, 2)
+        if ok:
+            _press(ok)
+        else:
+            user32.PostMessageW(t, WM_CLOSE, 0, 0)
+    return [s for s in said if s]
+
+
+def attach_files(w, pid, paths):
+    """쓰기 창 w 에 파일들을 하나씩 붙인다(「파일첨부」 → 「열기」 창에 경로). 칩이 늘어난 것으로 확인한다."""
+    for p in paths:
+        name = os.path.basename(p)
+        if not os.path.isfile(p):
+            raise SendError(f"PC 에 '{name}' 파일이 없습니다.")
+        n = len(attached(w))
+        btn = _ctl(w, ID_ATTACH)
+        if not btn:
+            raise SendError("쓰기 창의 「파일첨부」 버튼을 찾지 못했습니다.")
+        tops0 = set(_tops(pid))
+        _press(btn)
+        dlg = _wait(lambda: [t for t in _tops(pid) if t not in tops0 and _cls(t) == "#32770" and _text(t) == OPEN_TITLE], 6)
+        if not dlg:
+            raise SendError("「파일첨부」의 「열기」 창이 뜨지 않았습니다.")
+        dlg = dlg[0]
+        ed = _wait(lambda: next((c for c in _kids(dlg) if _cls(c) == "Edit" and user32.GetDlgCtrlID(c) == ID_FILE_NAME), None), 3)
+        if not ed:
+            user32.PostMessageW(dlg, WM_CLOSE, 0, 0)
+            raise SendError("「열기」 창의 파일 이름 칸을 찾지 못했습니다.")
+        _send_text(ed, WM_SETTEXT, 0, p)
+        time.sleep(0.2)
+        user32.PostMessageW(dlg, WM_COMMAND, 1, _ctl(dlg, 1) or 0)       # [열기]
+
+        def done():
+            chips = attached(w)
+            return len(chips) > n and any(c.startswith(name[:8]) for c in chips[n:])
+        if not _wait(done, 10, 0.2):
+            said = _say_boxes(pid, tops0 | {dlg})
+            if user32.IsWindow(dlg) and user32.IsWindowVisible(dlg):
+                user32.PostMessageW(dlg, WM_COMMAND, 2, _ctl(dlg, 2) or 0)  # [취소]
+                _wait(lambda: not user32.IsWindowVisible(dlg), 3)
+            raise SendError(f"'{name}' 을(를) 붙이지 못했습니다" + (f": {' / '.join(said)}" if said else "."))
+        _wait(lambda: not (user32.IsWindow(dlg) and user32.IsWindowVisible(dlg)), 3)
+
+
+def _attach_or_close(w, pid, files):
+    """파일을 붙인다. 하나라도 안 붙으면 창을 닫고 그만둔다(보내지 않는다)."""
+    if not files:
+        return
+    try:
+        attach_files(w, pid, files)
+    except SendError:
+        close_compose(w, pid)
+        raise
+
+
 def open_compose(name, dept=None):
     """name 에게 보내는 쪽지 쓰기 창을 띄우고 hwnd 를 돌려준다. 동명이인이면 dept 로 가린다."""
     main, pid = org._find_coolmessenger()
@@ -395,10 +480,11 @@ def _submit(w, pid, name, title, body, db_path, timeout, more=(), ccs=()):
             close_compose(w, pid)
 
 
-def send(name, title, body, db_path, dept=None, timeout=15, more=(), ccs=()):
+def send(name, title, body, db_path, dept=None, timeout=15, more=(), ccs=(), files=()):
     """name 에게 쪽지를 보낸다. 보낸함에 기록된 (MessageKey, Receiver, Title, MessageText, SendDate).
 
     more 는 함께 받는 사람들, ccs 는 참조(둘 다 이름 목록 — 이름을 쳐서 넣으므로 동명이인은 넣지 못한다).
+    files 는 붙일 파일의 전체 경로들 — 하나라도 안 붙으면 보내지 않고 닫는다.
     보내기 직전에 쓰기 창의 받는 사람·참조가 그대로인지 대조하고, 어긋나면 보내지 않고 닫는다.
     제목은 없어도 된다.
     """
@@ -414,6 +500,7 @@ def send(name, title, body, db_path, dept=None, timeout=15, more=(), ccs=()):
             raise SendError(str(e))
         w = open_compose(name, dept)
         _add_all(w, pid, more, ccs)
+        _attach_or_close(w, pid, files)
         return _submit(w, pid, name + "(", title or "", body, db_path, timeout, more, ccs)
 
 
@@ -485,7 +572,7 @@ def _select_message(main, pid, msg):
         remote.close()
 
 
-def reply(msg, body, db_path, title=None, timeout=15):
+def reply(msg, body, db_path, title=None, timeout=15, files=()):
     """받은 쪽지 msg(db.Message)에 답장한다. 받는 사람은 쿨메신저가 채운다(보낸 사람 한 명).
 
     제목을 안 주면 'RE: 원래 제목'. 본문은 쿨메신저가 달아 주는 원문 인용 위에 들어간다.
@@ -512,6 +599,7 @@ def reply(msg, body, db_path, title=None, timeout=15):
                 raise SendError("답장 창이 뜨지 않았습니다.")
             _wait(lambda: any(_cls(c) == CEF_HOST for c in _kids(win[0])), 5)
             time.sleep(1.0)
+            _attach_or_close(win[0], pid, files)
             return _submit(win[0], pid, name, title, body, db_path, timeout)
         finally:
             if opened and user32.IsWindow(mgr):
@@ -520,8 +608,9 @@ def reply(msg, body, db_path, title=None, timeout=15):
                                                                # 다음 답장이 닫히는 중인 창을 잡지 않게
 
 
-def forward(msg, name, body, db_path, title=None, timeout=15, more=(), ccs=()):
-    """받은 쪽지 msg 를 name 에게 전달한다. 원문과 첨부는 쿨메신저가 붙인다(첨부는 넣고 뺄 수 없다).
+def forward(msg, name, body, db_path, title=None, timeout=15, more=(), ccs=(), files=()):
+    """받은 쪽지 msg 를 name 에게 전달한다. 원문과 첨부는 쿨메신저가 붙인다(원래 첨부는 뺄 수 없다).
+    files 는 거기에 더 붙일 파일들.
 
     받는 사람은 이름으로만 넣을 수 있어, 조직도에 같은 이름이 둘 이상이면 보내지 않는다.
     제목을 안 주면 'FW: 원래 제목'. body 는 원문 위에 덧붙이는 말(없어도 된다).
@@ -552,6 +641,7 @@ def forward(msg, name, body, db_path, title=None, timeout=15, more=(), ccs=()):
             _wait(lambda: any(_cls(c) == CEF_HOST for c in _kids(w)), 5)
             time.sleep(1.0)
             _add_all(w, pid, [name] + more, ccs)
+            _attach_or_close(w, pid, files)
             return _submit(w, pid, name + "(", title, body or "", db_path, timeout, more, ccs)
         finally:
             if opened and user32.IsWindow(mgr):

@@ -1,5 +1,11 @@
 package com.yoshi0311.cooler.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
@@ -61,8 +67,13 @@ private const val HINT_ALPHA = 0.6f
 
 /** 쿨메신저의 메시지 전송 창. 새 메시지·회신·전달을 한 화면으로 — 쓰던 글은 [ComposeViewModel.draft] 에 있다 */
 @Composable
-fun ComposeScreen(vm: ComposeViewModel, orgVm: OrgViewModel, state: ConnState, onPick: (cc: Boolean) -> Unit, onBack: () -> Unit) {
+fun ComposeScreen(vm: ComposeViewModel, orgVm: OrgViewModel, state: ConnState, onPick: (cc: Boolean) -> Unit, onPickPc: () -> Unit, onBack: () -> Unit) {
     val draft by vm.draft.collectAsStateWithLifecycle()
+    val ctx = LocalContext.current
+    val agentPaired by vm.agentPaired.collectAsStateWithLifecycle()
+    val agentLocked by vm.agentLocked.collectAsStateWithLifecycle()
+    val pickPhone = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) vm.addPhoneFiles(uris) }
+    var attachMenu by remember { mutableStateOf(false) }
     // 쓰던 글이 없으면(보내기를 대기열에 맡겼거나, 이 화면이 두 번 쌓였거나) 빈 화면으로 남지 않고 닫는다
     val d = draft ?: run { LaunchedEffect(Unit) { onBack() }; return }
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
@@ -119,6 +130,30 @@ fun ComposeScreen(vm: ComposeViewModel, orgVm: OrgViewModel, state: ConnState, o
                     textStyle = field, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), modifier = Modifier.fillMaxWidth().heightIn(min = 132.dp).focusRequester(bodyFocus),
                 )
             }
+            if (d.files.isNotEmpty()) {
+                HorizontalDivider(color = line)
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    d.files.forEach { a ->
+                        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Ic(R.drawable.ic_attach, sub, size = 16.dp)
+                            Text(
+                                buildAnnotatedString {
+                                    append(" " + a.name)
+                                    withStyle(SpanStyle(color = sub, fontSize = 12.sp)) {
+                                        append("  " + (if (a.size >= 0) sizeText(a.size) + " · " else "") + if (a is Att.Pc) "PC" else "폰")
+                                    }
+                                },
+                                color = ink, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                            )
+                            Ic(R.drawable.ic_close, sub, Modifier.clickable { vm.removeFile(a) }.padding(10.dp), size = 16.dp, desc = "빼기")
+                        }
+                    }
+                    if (d.files.any { it is Att.Phone }) Text(
+                        "폰 파일은 보내기를 누를 때의 내용으로 PC에 올라갑니다.", color = sub, fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 4.dp),
+                    )
+                }
+            }
             d.orig?.let { o ->
                 HorizontalDivider(color = line)
                 Text(
@@ -136,13 +171,32 @@ fun ComposeScreen(vm: ComposeViewModel, orgVm: OrgViewModel, state: ConnState, o
         }
         HorizontalDivider(color = line)
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 파일첨부: 폰에서 · PC에서. 둘 다 에이전트 속봉투로 가므로 에이전트 연동이 있어야 한다
+            Box {
+                Row(
+                    Modifier.border(1.dp, line, RoundedCornerShape(8.dp)).clickable {
+                        if (!agentPaired) vm.notify("파일을 붙이려면 에이전트 연동이 있어야 합니다 (꿀메신저PC 설정 → 에이전트 연동)") else attachMenu = true
+                    }.padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Ic(R.drawable.ic_attach, ink, size = 16.dp)
+                    Text(" 파일첨부" + if (d.files.isEmpty()) "" else " ${d.files.size}", color = ink, fontSize = 14.sp)
+                }
+                DropdownMenu(attachMenu, onDismissRequest = { attachMenu = false }) {
+                    DropdownMenuItem(text = { Text("폰에서 고르기") }, onClick = { attachMenu = false; pickPhone.launch(arrayOf("*/*")) })
+                    DropdownMenuItem(text = { Text("PC에서 고르기") }, onClick = { attachMenu = false; onPickPc() })
+                }
+            }
             // 누르면 대기열에 맡기고 바로 닫힌다 — 보내는 동안은 화면 위에 떠 있는 표시로 보이고, 그사이 다른 화면을 써도 된다
-            Text(missing.orEmpty(), color = sub, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text(missing.orEmpty(), color = sub, fontSize = 12.sp, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
             val on = missing == null
             Text(
                 "보내기", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, textAlign = TextAlign.Center,
-                modifier = Modifier.background(if (on) HeaderBlueDeep else line, RoundedCornerShape(8.dp)).clickable(enabled = on) { vm.send() }
-                    .padding(horizontal = 22.dp, vertical = 10.dp),
+                modifier = Modifier.background(if (on) HeaderBlueDeep else line, RoundedCornerShape(8.dp)).clickable(enabled = on) {
+                    // 파일을 붙였으면 올리기에 에이전트 잠금이 풀려 있어야 한다 — 잠겨 있으면 지문부터
+                    if (d.files.isNotEmpty() && agentLocked) unlockAgent(ctx, { vm.agentUnlocked(); vm.send() }, { vm.notify(it) })
+                    else vm.send()
+                }.padding(horizontal = 22.dp, vertical = 10.dp),
             )
         }
     }

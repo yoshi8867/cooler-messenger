@@ -42,6 +42,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,11 +75,15 @@ private val FolderYellow = Color(0xFFE8B931)
 /**
  * 「PC 파일」: PC 의 에이전트 기본 폴더를 윈도 탐색기처럼 둘러본다. 위는 폴더, 아래는 파일(가운데 막대를 끌어 몫을 바꾼다),
  * 영역마다 정렬, 맨 아래 찾기(「하위 폴더까지」를 켜면 PC 가 찾는다). 파일을 누르면 받기 메뉴, 길게 누르면 여럿 고르기.
- * 에이전트 잠금 안에 있다 — 잠겨 있으면 지문부터
+ * 에이전트 잠금 안에 있다 — 잠겨 있으면 지문부터.
+ * onAttach 가 있으면 쓰기 화면의 「PC에서 고르기」: 파일을 누르면 고르고, 아래 「첨부」가 고른 것을 넘긴다(받기 메뉴는 없다)
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun PcFilesScreen(vm: PcFilesViewModel, onBack: () -> Unit, leaving: () -> Boolean = { false }) {
+fun PcFilesScreen(vm: PcFilesViewModel, onBack: () -> Unit, leaving: () -> Boolean = { false }, onAttach: ((List<FxFile>) -> Unit)? = null) {
+    val attachMode = onAttach != null
+    // 고르기는 이 화면을 열 때마다 새로(받기 화면에서 고르던 것이 섞이지 않게)
+    DisposableEffect(attachMode) { if (attachMode) vm.clearPicked(); onDispose { if (attachMode) vm.clearPicked() } }
     val ctx = LocalContext.current
     val paired by vm.paired.collectAsStateWithLifecycle()
     val locked by vm.locked.collectAsStateWithLifecycle()
@@ -139,7 +144,12 @@ fun PcFilesScreen(vm: PcFilesViewModel, onBack: () -> Unit, leaving: () -> Boole
 
     Column(Modifier.fillMaxSize()) {
         HeaderBar {
-            if (picking) {
+            if (attachMode && !picking) {
+                Ic(R.drawable.ic_arrow_back, Color.White, desc = "뒤로", size = 22.dp, modifier = Modifier.clickable { onBack() }.padding(vertical = 8.dp))
+                Spacer(Modifier.width(12.dp))
+                HeaderTitle("첨부할 PC 파일 고르기", Modifier.weight(1f))
+                if (paired && !locked) Ic(R.drawable.ic_sync, Color.White, desc = "새로 고침", size = 22.dp, modifier = Modifier.clickable { vm.refresh() }.padding(8.dp))
+            } else if (picking) {
                 Ic(R.drawable.ic_close, Color.White, desc = "고르기 끝", size = 22.dp, modifier = Modifier.clickable { vm.clearPicked() }.padding(vertical = 8.dp))
                 Spacer(Modifier.width(12.dp))
                 HeaderTitle("${picked.size}개 · ${sizeText(picked.values.sumOf { it.size })}", Modifier.weight(1f))
@@ -190,7 +200,7 @@ fun PcFilesScreen(vm: PcFilesViewModel, onBack: () -> Unit, leaving: () -> Boole
                                 items(files, key = { "f:" + it.id }) { f ->
                                     FileRow(
                                         f, states[f.id], picking, f.id in picked, deepMode, root,
-                                        onClick = { if (picking) vm.toggle(f) else menu = f },
+                                        onClick = { if (picking || attachMode) vm.toggle(f) else menu = f },
                                         onLong = { vm.toggle(f) },
                                     )
                                 }
@@ -199,7 +209,14 @@ fun PcFilesScreen(vm: PcFilesViewModel, onBack: () -> Unit, leaving: () -> Boole
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                if (picking) Row(
+                if (attachMode && picking) Row(
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Button(onClick = { onAttach!!(picked.values.toList()); vm.clearPicked(); onBack() }, modifier = Modifier.weight(1f)) {
+                        Text("첨부 (${picked.size}개 · ${sizeText(picked.values.sumOf { it.size })})")
+                    }
+                }
+                else if (picking) Row(
                     Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
