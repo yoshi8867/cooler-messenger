@@ -65,6 +65,15 @@ fun SettingsScreen(vm: SettingsViewModel, appVm: AppViewModel, ttVm: TimetableVi
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     val keepAlive by vm.keepAlive.collectAsStateWithLifecycle()
     val showTitle by vm.showTitle.collectAsStateWithLifecycle()
+    // 인증서 암호 입력 칸도 화면을 떠나면 남기지 않는다
+    var neisPw by remember { mutableStateOf("") }
+    var askClearNeisPw by remember { mutableStateOf(false) }
+    val neisHasPw by vm.neisHasPw.collectAsStateWithLifecycle()
+    val neisAnswer by vm.neisAnswer.collectAsStateWithLifecycle()
+    val neisLog by vm.neisLog.collectAsStateWithLifecycle()
+    val neisDay by vm.neisDay.collectAsStateWithLifecycle()
+    val neisRunning by vm.neisRunning.collectAsStateWithLifecycle()
+    val neisError by vm.neisError.collectAsStateWithLifecycle()
     val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         vm.setKeepAlive(true)
         if (!granted) vm.notify("알림 권한이 꺼져 있어 연결만 유지합니다. 폰 설정에서 알림을 허용해 주세요")
@@ -124,6 +133,38 @@ fun SettingsScreen(vm: SettingsViewModel, appVm: AppViewModel, ttVm: TimetableVi
             Button(onClick = { if (appVm.pairWith(link)) link = "" }, enabled = link.isNotBlank()) { Text("연동") }
             OutlinedButton(onClick = { askUnpair = true }, enabled = url != null) { Text("연동 해제") }
             if (agPaired) OutlinedButton(onClick = { askAgUnpair = true }) { Text("에이전트 연동 해제") }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Section("나이스 복무")
+            Text("PC가 나이스에서 오늘 교직원 복무(출장·조퇴 등)를 받아 옵니다. 업무포털 인증서 로그인이 필요할 때만 PC가 이 폰에 인증서 암호를 묻고, 폰은 연동 열쇠로 암호화해 보냅니다. 암호는 이 폰에만(안드로이드 키스토어로 암호화해) 두며 PC에는 남지 않습니다. 화면을 꺼 둔 동안에도 답하려면 위의 「새 메시지 알림 (연결 유지)」를 켜 두세요.", color = sub, fontSize = 13.sp)
+            Text("인증서 암호: " + if (neisHasPw) "저장됨" else "없음", color = MaterialTheme.colorScheme.onSurface)
+            OutlinedTextField(
+                value = neisPw, onValueChange = { neisPw = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                label = { Text(if (neisHasPw) "새 암호로 바꾸기" else "인증서 암호") },
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false,
+                ),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { vm.saveNeisPw(neisPw); neisPw = "" }, enabled = neisPw.isNotEmpty()) { Text("저장") }
+                OutlinedButton(onClick = { askClearNeisPw = true }, enabled = neisHasPw) { Text("암호 지우기") }
+            }
+            SwitchRow("PC가 물으면 암호 주기", neisAnswer) { vm.setNeisAnswer(it) }
+            Button(onClick = { vm.refreshNeis() }, enabled = state == ConnState.Ready && !neisRunning) {
+                Text(if (neisRunning) "PC가 받는 중…" else "복무 새로 받기")
+            }
+            neisDay?.let { d ->
+                Text("마지막으로 받은 것: ${d.date.drop(4).chunked(2).joinToString("/")} 복무 ${d.items.size}건 (${d.at.replace('T', ' ').drop(5).take(11)} 받음)", color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
+            }
+            neisError?.let { Text("받지 못함: $it", color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+            if (neisLog.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("암호 물음 기록", color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { vm.clearNeisLog() }) { Text("기록 지우기") }
+                }
+                neisLog.take(10).forEach { Text(it, color = sub, fontSize = 12.sp) }
+            }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Section("교사 연락처")
@@ -231,6 +272,14 @@ fun SettingsScreen(vm: SettingsViewModel, appVm: AppViewModel, ttVm: TimetableVi
             text = "지금 폰에 있는 메시지·설정·연락처를 zip의 것으로 바꾸고 앱을 다시 켭니다. 연동(열쇠)은 그대로입니다.",
             confirm = "들여오기", onConfirm = { importUri = null; vm.importData(uri) },
             onDismiss = { importUri = null },
+        )
+    }
+    if (askClearNeisPw) {
+        ConfirmDialog(
+            title = "인증서 암호를 지울까요?",
+            text = "이 폰에 저장한 인증서 암호를 지웁니다. 그 뒤로는 PC가 업무포털에 다시 로그인해야 할 때 복무를 받지 못합니다(로그인이 살아 있는 동안은 받습니다).",
+            confirm = "지우기", onConfirm = { askClearNeisPw = false; vm.clearNeisPw() },
+            onDismiss = { askClearNeisPw = false },
         )
     }
     if (askAgUnpair) {

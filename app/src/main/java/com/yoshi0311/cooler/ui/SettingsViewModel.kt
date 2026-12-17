@@ -27,8 +27,27 @@ class SettingsViewModel @Inject constructor(
     private val updater: com.yoshi0311.cooler.data.Updater,
     @dagger.hilt.android.qualifiers.ApplicationContext private val app: android.content.Context,
     private val notices: Notices,
+    private val neis: com.yoshi0311.cooler.data.net.NeisSrv,
 ) : ViewModel() {
     fun notify(text: String) = notices.say(text)
+
+    // 나이스 복무 · 인증서 암호(이 폰의 키스토어에만 둔다)
+    val neisHasPw = neis.hasPw
+    val neisAnswer = neis.answer
+    val neisLog = neis.log
+    val neisDay = neis.day
+    val neisRunning = neis.running
+    val neisError = neis.error
+    fun saveNeisPw(pw: String) { neis.savePw(pw); notify("인증서 암호를 이 폰에 암호화해 저장했습니다") }
+    fun clearNeisPw() { neis.clearPw(); notify("인증서 암호를 지웠습니다") }
+    fun setNeisAnswer(on: Boolean) = neis.setAnswer(on)
+    fun clearNeisLog() = neis.clearLog()
+    fun refreshNeis() {
+        viewModelScope.launch {
+            runCatching { neis.refresh() }.onSuccess { notify("PC가 나이스 복무를 받는 중입니다") }
+                .onFailure { notify("복무 받기를 시작하지 못했습니다: ${it.message}") }
+        }
+    }
 
     val total = dao.count().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """꿀메신저 — PC 연결부. 중계 서버에 붙어, 폰이 보낸 요청을 꿀메신저PC 부품에 넘긴다.
 
-  폰 ⇄ (중계 서버: 암호문만 건넴) ⇄ 이 파일 ⇄ db(쪽지 읽기) · org(조직도) · compose(발송) · attach(첨부) · survey(설문)
+  폰 ⇄ (중계 서버: 암호문만 건넴) ⇄ 이 파일 ⇄ db(쪽지 읽기) · org(조직도) · compose(발송) · attach(첨부) · survey(설문) · neis_srv(나이스 복무)
 
 지키는 것
   · 봉투는 wire 규약으로만 풀고 싼다. 못 푸는 것은 버린다(답도 하지 않는다).
@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import threading
 import time
 import unicodedata
@@ -26,7 +27,7 @@ import urllib.parse
 
 import aiohttp
 
-from . import agent, attach, compose, config, db, org, survey, timetable, wire
+from . import agent, attach, compose, config, db, neis_srv, org, survey, timetable, wire
 
 TS_WINDOW_MS = 120_000          # 이보다 오래된(또는 앞선) 명령은 버린다
 SEEN_MAX = 500                  # 기억해 둘 명령 id 수
@@ -43,6 +44,9 @@ FILE_MAX = 50 * 1024 * 1024     # 폰으로 보내는 첨부 상한
 FILE_FETCH_WAIT = 300           # 쿨메신저가 첨부를 내려받기를 기다리는 한도(초)
 UNREAD_MAX = 500                # 폰에 알려 주는 안 읽은 쪽지 번호 수(최신부터)
 MGR_IDLE = 4                    # 수신 처리로 연 관리함을, 다음 요청이 이만큼(초) 없으면 닫는다
+CERT_PW_WAIT = 45               # 폰에 인증서 암호를 묻고 답을 기다리는 한도(초)
+SRV_FILE = os.path.join(config.APP_DIR, "srv_last.json")   # 마지막으로 받은 나이스 복무(사유 없음)
+SRV_SHOTS = os.path.join(config.APP_DIR, "neis_shots")     # 나이스 받기가 실패한 화면
 
 
 def msg_dict(m):
@@ -190,6 +194,8 @@ class Bridge:
         self.agent = None                       # agent.Agent — 설정에 에이전트 열쇠·작업 폴더가 있을 때만
         self.tt_dir = tt_dir or ""              # 컴시간알리미 시간표 폴더(설정 tt_dir). 비면 자동으로 찾는다
         self.rag = None                         # rag.Rag — 뜻으로 찾기(설정 rag 가 false 면 끈다). run 에서 색인을 시작한다
+        self._pw_waits = {}                     # 인증서 암호 물음 번호(rq) → 답을 기다리는 future. 암호는 여기 잠깐만 지나간다
+        self._srv_task = None                   # 나이스 복무 받기(한 번에 하나)
 
     # ── 연결 ────────────────────────────────────────────────────────
     def _ws_url(self):
@@ -611,6 +617,84 @@ class Bridge:
         part = await asyncio.to_thread(_read_part, path, off)
         return {"t": "file_part", "off": off, "data": base64.b64encode(part).decode("ascii"),
                 "end": off + len(part) >= size}
+
+    # ── 나이스 복무 · 인증서 암호 ───────────────────────────────────
+    # 암호는 폰(안드로이드 키스토어)에만 있다. PC 는 인증서 로그인이 필요할 때만 묻고(certpw_ask),
+    # 폰이 봉투에 싸서 준 것(certpw)을 받아 입력에 쓰고 버린다 — 파일·로그·설정 어디에도 두지 않는다.
+    async def ask_cert_pw(self, why="나이스 복무 받기"):
+        """폰에 인증서 암호를 묻는다. 못 받으면 neis_srv.NoPassword(폰에 보여 줄 문장)."""
+        if self.ws is None or self.ws.closed or not self.phones:
+            raise neis_srv.NoPassword("폰이 연결되어 있지 않아 인증서 암호를 받지 못했습니다(폰 앱의 연결 유지를 켜 두면 됩니다).")
+        rq = secrets.token_hex(16)
+        fut = asyncio.get_running_loop().create_future()
+        self._pw_waits[rq] = fut
+        try:
+            await self._say({"t": "certpw_ask", "rq": rq, "why": why})
+            self.log(f"인증서 암호를 폰에 물음({why})")
+            return await asyncio.wait_for(fut, CERT_PW_WAIT)
+        except asyncio.TimeoutError:
+            raise neis_srv.NoPassword(f"폰이 {CERT_PW_WAIT}초 안에 인증서 암호를 주지 않았습니다.")
+        finally:
+            self._pw_waits.pop(rq, None)
+
+    async def _do_certpw(self, req):
+        """폰의 답: {"rq": 물음 번호, "pw": 암호 | 없음, "no": 못 주는 까닭}. PC 가 물은 적 없는 rq 는 받지 않는다."""
+        pw = req.pop("pw", None)            # 요청 dict 에 남겨 두지 않는다
+        fut = self._pw_waits.get(str(req.get("rq") or ""))
+        if fut is None or fut.done():
+            raise ValueError("PC 가 묻지 않은(또는 이미 끝난) 암호 요청입니다.")
+        if isinstance(pw, str) and pw:
+            fut.set_result(pw)
+            self.log("인증서 암호를 폰에서 받음")
+        else:
+            why = str(req.get("no") or "폰이 인증서 암호를 주지 않았습니다.")[:200]
+            fut.set_exception(neis_srv.NoPassword(why))
+            self.log(f"폰이 인증서 암호를 주지 않음: {why}")
+        pw = None
+        return {"t": "ok"}
+
+    async def _do_srv(self, req):
+        """나이스 복무 새로 받기. 오래 걸리므로(로그인하면 30초 넘게) 받았다고만 답하고,
+        끝나면 {"t":"srv",…} 를 요청 없이 민다. 이미 받는 중이면 그것이 끝날 때 함께 받는다."""
+        ymd = str(req.get("date") or time.strftime("%Y%m%d"))
+        if not re.fullmatch(r"\d{8}", ymd):
+            raise ValueError("날짜는 YYYYMMDD 꼴이어야 합니다.")
+        busy = self._srv_task is not None and not self._srv_task.done()
+        if not busy:
+            self._srv_task = asyncio.create_task(self._srv_run(ymd))
+        return {"t": "srv_run", "busy": busy}
+
+    async def _srv_run(self, ymd):
+        self.log(f"나이스 복무 받기 시작({ymd})")
+        try:
+            res = await neis_srv.fetch(ymd, self.ask_cert_pw, log=self.log, shot_dir=SRV_SHOTS)
+        except neis_srv.Fail as e:
+            self.log(f"나이스 복무 받기 실패[{type(e).__name__}]: {e}")
+            await self._say({"t": "srv", "ok": False, "date": ymd, "why": str(e),
+                             "pwBad": isinstance(e, neis_srv.PasswordFail)})
+            return
+        except Exception as e:                          # 예상 못 한 것 — 폰에는 종류만
+            self.log(f"나이스 복무 받기 중 오류: {e!r}")
+            await self._say({"t": "srv", "ok": False, "date": ymd, "why": f"PC 쪽 오류 ({type(e).__name__})"})
+            return
+        try:
+            os.makedirs(config.APP_DIR, exist_ok=True)
+            with open(SRV_FILE + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(res, f, ensure_ascii=False)
+            os.replace(SRV_FILE + ".tmp", SRV_FILE)
+        except OSError as e:
+            self.log(f"나이스 복무 저장 실패: {e}")
+        await self._say({"t": "srv", "ok": True, **res})
+
+    async def _do_srv_get(self, req):
+        """마지막으로 받아 둔 복무(없으면 date 가 빈 글자). 폰이 붙었을 때 가져간다."""
+        try:
+            with open(SRV_FILE, encoding="utf-8") as f:
+                res = json.load(f)
+        except (OSError, ValueError):
+            res = {"date": "", "items": []}
+        res["running"] = self._srv_task is not None and not self._srv_task.done()
+        return {"t": "srv_last", **res}
 
 
 def make_rag(cfg, db_path, log):
