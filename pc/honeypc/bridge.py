@@ -670,12 +670,13 @@ class Bridge:
             res = await neis_srv.fetch(ymd, self.ask_cert_pw, log=self.log, shot_dir=SRV_SHOTS)
         except neis_srv.Fail as e:
             self.log(f"나이스 복무 받기 실패[{type(e).__name__}]: {e}")
-            await self._say({"t": "srv", "ok": False, "date": ymd, "why": str(e),
+            await self._say({"t": "srv", "ok": False, "date": ymd, "why": str(e), "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
                              "pwBad": isinstance(e, neis_srv.PasswordFail)})
             return
         except Exception as e:                          # 예상 못 한 것 — 폰에는 종류만
             self.log(f"나이스 복무 받기 중 오류: {e!r}")
-            await self._say({"t": "srv", "ok": False, "date": ymd, "why": f"PC 쪽 오류 ({type(e).__name__})"})
+            await self._say({"t": "srv", "ok": False, "date": ymd, "why": f"PC 쪽 오류 ({type(e).__name__})",
+                             "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
             return
         try:
             os.makedirs(config.APP_DIR, exist_ok=True)

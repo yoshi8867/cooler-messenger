@@ -140,18 +140,23 @@ class NeisSrv @Inject constructor(
         )
     }
 
+    /** 실패를 알게 된 때(PC 가 준 ISO 시각, 옛 PC 는 빈 글자) — 그보다 나중에 받은 복무가 오면 실패 문구를 지운다 */
+    private var errorAt = ""
+
     private suspend fun took(f: JSONObject) {
         _running.value = false
         if (f.optBoolean("ok")) {
-            _error.value = null
             keep(f)
         } else {
+            errorAt = f.optString("at")
             _error.value = f.optString("why").ifEmpty { "PC가 복무를 받지 못했습니다." }
         }
     }
 
+    /** 받은 복무를 둔다. 성공 알림을 놓치고 srv_get 으로 받은 경우에도, 실패보다 나중 것이면 실패 문구를 지운다 */
     private fun keep(f: JSONObject) {
         val d = parseDay(f) ?: return
+        if (_error.value != null && d.at >= errorAt) _error.value = null
         _day.value = d
         runCatching { file.writeText(f.toString()) }
     }

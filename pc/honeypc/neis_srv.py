@@ -459,25 +459,38 @@ async def portal_login(cdp: CDP, password, force: bool = False) -> bool:
         raise NoPassword("인증서 암호를 받지 못했습니다.")
     try:
         ready = None
-        await asyncio.sleep(1.5)  # 덮개가 걷힌 직후엔 인증서 모듈이 덜 깨어 있어 첫 클릭이 무시되곤 함
-        for _ in (1, 2):  # 눌러도 창이 안 뜨면 한 번 더
-            await cdp.eval("document.querySelector('#btnLgn').click()")
-            end = time.monotonic() + 15
-            while time.monotonic() < end and ready != "ready":  # 인증서 줄은 창보다 늦게 채워진다 → nocert 는 기다림
-                await asyncio.sleep(0.5)
-                if await cdp.eval_soft(JS_INSTALL_MODAL):
-                    await cdp.screenshot("cert-install-modal")
-                    raise LoginFail("인증서 프로그램 설치 안내가 떴습니다 — PC 의 인증서 프로그램을 확인해 주세요.")
-                ready = await cdp.eval_soft(JS_CERT_READY)
-            if ready in ("ready", "nocert"):  # 창은 떴음 — 다시 누르지 않는다
+        for round_no in (1, 2):  # 두 번 눌러도 안 뜨면 로그인 화면을 새로 열어 한 바퀴 더(암호는 아직 넣기 전)
+            if round_no == 2:
+                log("나이스: 인증서 창이 끝내 안 떠서 로그인 화면을 새로 엶")
+                await cdp.navigate(PORTAL_LOGIN)
+                state = await cdp.poll(JS_LOGIN_STATE, timeout=60)
+                if state == "main":
+                    log("나이스: 그사이 업무포털 로그인이 되어 있음")
+                    return False
+                if state != "login":
+                    break
+            await cdp.send("Page.bringToFront", session=True, quiet=True)
+            await asyncio.sleep(1.5)  # 덮개가 걷힌 직후엔 인증서 모듈이 덜 깨어 있어 첫 클릭이 무시되곤 함
+            for _ in (1, 2):  # 눌러도 창이 안 뜨면 한 번 더
+                await cdp.eval_soft("document.querySelector('#btnLgn') && document.querySelector('#btnLgn').click()")
+                end = time.monotonic() + 15
+                while time.monotonic() < end and ready != "ready":  # 인증서 줄은 창보다 늦게 채워진다 → nocert 는 기다림
+                    await asyncio.sleep(0.5)
+                    if await cdp.eval_soft(JS_INSTALL_MODAL):
+                        await cdp.screenshot("cert-install-modal")
+                        raise LoginFail("인증서 프로그램 설치 안내가 떴습니다 — PC 의 인증서 프로그램을 확인해 주세요.")
+                    ready = await cdp.eval_soft(JS_CERT_READY)
+                if ready in ("ready", "nocert"):  # 창은 떴음 — 다시 누르지 않는다
+                    break
+                log("나이스: 인증서 창이 안 떠서 로그인 버튼을 다시 누름")
+            if ready in ("ready", "nocert"):
                 break
-            log("나이스: 인증서 창이 안 떠서 로그인 버튼을 다시 누름")
         if ready == "nocert":
             await cdp.screenshot("cert-no-row")
             raise LoginFail("인증서 창에 고를 인증서가 나타나지 않았습니다.")
         if ready != "ready":
             await cdp.screenshot("cert-window")
-            raise LoginFail("로그인 버튼을 두 번 눌러도 인증서 창이 뜨지 않았습니다.")
+            raise LoginFail("로그인 화면을 새로 열어 가며 여러 번 눌러도 인증서 창이 뜨지 않았습니다.")
 
         # 암호 입력은 실행당 한 번만(틀리면 반복 시 인증서 잠김 위험)
         await asyncio.sleep(1)  # 인증서 창이 다 그려지기를
