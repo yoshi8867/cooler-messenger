@@ -47,6 +47,14 @@ class MessageTextTest {
         assertEquals("2026-12-08 13:08:53", dateLabel("2026-12-08 13:08:53", today))
     }
 
+    @Test fun stampToday() = assertEquals("13:08", stampLabel("2026/12/08 13:08:53 (화)", today))
+    @Test fun stampThisYear() = assertEquals("12/07 17:09", stampLabel("2026/12/07 17:09:00 (월)", today))
+    @Test fun stampOtherYear() = assertEquals("2025/12/05 09:00", stampLabel("2025/12/05 09:00:00 (금)", today))
+    @Test fun stampUnreadableStaysAsIs() {
+        assertEquals("", stampLabel("", today))
+        assertEquals("2026/12/08", stampLabel("2026/12/08", today))
+    }
+
     @Test fun sortKey() {
         assertEquals("2026/12/08 13:08:53", sortKeyOf("2026/12/08 13:08:53 (화)"))
         assertEquals("짧음", sortKeyOf("짧음"))

@@ -81,6 +81,8 @@ class MessagesViewModel @Inject constructor(
     val pcUnread: StateFlow<List<Long>> = sync.pcUnreadKeys
     /** 그 가운데 폰에서도 아직 안 읽은 것의 수(수신 처리 확인 창에 적는다) */
     suspend fun phoneUnreadAmong(keys: List<Long>) = sync.phoneUnreadAmong(keys)
+    /** 수신 처리 확인 창에 늘어놓을 줄(폰에 있는 것만) */
+    suspend fun recvRows(keys: List<Long>) = sync.recvRows(keys)
 
     /** 받은 쪽지들을 수신 처리한다 — 대기열에 맡긴다(옛것부터) */
     fun markReadOnPc(keys: List<Long>) {

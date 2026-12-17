@@ -78,6 +78,8 @@ import com.yoshi0311.cooler.data.MessageRow
 import com.yoshi0311.cooler.data.dateLabel
 import com.yoshi0311.cooler.data.nameOf
 import com.yoshi0311.cooler.data.namesLine
+import com.yoshi0311.cooler.data.sortKeyOf
+import com.yoshi0311.cooler.data.stampLabel
 import com.yoshi0311.cooler.data.net.ConnState
 import com.yoshi0311.cooler.data.net.MessageSync
 import com.yoshi0311.cooler.data.net.filesOf
@@ -194,14 +196,13 @@ fun InboxScreen(vm: MessagesViewModel, writeVm: ComposeViewModel, state: ConnSta
     if (askRead) {
         val keys = remember { pcUnread }
         val unseen by produceState<Int?>(null, keys) { value = vm.phoneUnreadAmong(keys) }
+        val found by produceState<List<MessageRow>?>(null, keys) { value = vm.recvRows(keys) }
         when {
             state != ConnState.Ready -> ConfirmDialog("수신 처리", "PC와 연결되어 있지 않습니다.", "확인", onConfirm = { askRead = false }, onDismiss = { askRead = false }, dismiss = null)
             keys.isEmpty() -> ConfirmDialog("수신 처리", "수신 처리할 메시지가 없습니다.\n(쿨메신저에서 모두 읽음입니다)", "확인", onConfirm = { askRead = false }, onDismiss = { askRead = false }, dismiss = null)
-            else -> ConfirmDialog(
-                "수신 처리",
-                "${keys.size}건의 메시지를 수신 처리합니다.\n쿨메신저에서 읽음이 되어 보낸 사람에게 수신 확인이 갑니다." +
-                    (unseen?.takeIf { it > 0 }?.let { "\n\n이 가운데 ${it}건은 폰에서도 아직 안 읽은 메시지입니다." } ?: ""),
-                "수신 처리", onConfirm = { askRead = false; vm.markReadOnPc(keys) }, onDismiss = { askRead = false },
+            else -> ReadConfirmDialog(
+                keys.size, found, unseen, today,
+                onConfirm = { askRead = false; vm.markReadOnPc(keys) }, onDismiss = { askRead = false },
             )
         }
     }
@@ -425,4 +426,42 @@ private fun SearchBar(q: InboxQuery, onScope: (Int) -> Unit, onText: (String) ->
             ) { Icon(painterResource(R.drawable.ic_edit), contentDescription = "새 메시지 쓰기", tint = Color.White, modifier = Modifier.size(20.dp)) }
         }
     }
+}
+
+/**
+ * 수신 처리 확인 창. 무엇을 처리하는지 한 줄에 한 건씩 `이름(시각)` 으로, 최근 것부터 늘어놓는다.
+ * 같은 사람이 여러 번 보냈어도 따로따로 적는다. 폰에 없는 쪽지(옛것)는 줄 대신 건수만 적는다.
+ * found 는 폰에서 찾는 동안 null
+ */
+@Composable
+private fun ReadConfirmDialog(total: Int, found: List<MessageRow>?, unseen: Int?, today: LocalDate, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val lines = remember(found) { found.orEmpty().sortedByDescending { sortKeyOf(it.at) } }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("수신 처리") },
+        text = {
+            Column {
+                Text("${total}건의 메시지를 수신 처리합니다.\n쿨메신저에서 읽음이 되어 보낸 사람에게 수신 확인이 갑니다.")
+                if (found != null) {
+                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                    // 목록만 스크롤되고 단추는 늘 보인다
+                    LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                        items(lines, key = { it.key }) { r ->
+                            Text("${nameOf(r.sender)}(${stampLabel(r.at, today)})", fontSize = 15.sp, modifier = Modifier.padding(vertical = 3.dp))
+                        }
+                        val missing = total - lines.size
+                        if (missing > 0) item(key = "missing") {
+                            Text("폰에 없는 옛 메시지 ${missing}건", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 3.dp))
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                }
+                unseen?.takeIf { it > 0 }?.let {
+                    Text("이 가운데 ${it}건은 폰에서도 아직 안 읽은 메시지입니다.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onConfirm) { Text("수신 처리") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("취소") } },
+    )
 }

@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import com.yoshi0311.cooler.data.MessageEntity
+import com.yoshi0311.cooler.data.MessageRow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -133,6 +134,10 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
         val set = keys.toHashSet()
         return dao.unreadKeys(keys.min()).count { it in set }
     }
+
+    /** keys 의 받은 쪽지 줄(폰에 있는 것만). 많아야 500개라 한 번에 묻는다 */
+    suspend fun recvRows(keys: List<Long>): List<MessageRow> =
+        if (keys.isEmpty()) emptyList() else keys.chunked(900).flatMap { dao.recvRows(it) }
 
     /** 가진 것보다 옛 쪽지를 더 받는다. 받은 함이 비어 있으면 hello 로 대신한다 */
     suspend fun loadOlder(box: String) {

@@ -95,6 +95,10 @@ abstract class MessageDao {
     @Query("SELECT box, `key`, sender, title, at, toLine, filesJson, unread, starred, '' AS snippet FROM messages WHERE box = :box AND deleted = 0 AND `key` IN (:keys)")
     abstract fun rowsOf(box: String, keys: List<Long>): Flow<List<MessageRow>>
 
+    /** 받은 쪽지 번호들의 목록 줄, 폰에서 지운 것까지(수신 처리 확인 창) */
+    @Query("SELECT box, `key`, sender, title, at, toLine, filesJson, unread, starred, '' AS snippet FROM messages WHERE box = 'recv' AND `key` IN (:keys)")
+    abstract suspend fun recvRows(keys: List<Long>): List<MessageRow>
+
     @Query("DELETE FROM messages")
     abstract suspend fun clear()
 }

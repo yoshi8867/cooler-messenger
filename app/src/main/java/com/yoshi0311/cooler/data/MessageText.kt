@@ -61,6 +61,22 @@ fun dateLabel(at: String, today: LocalDate): String {
     }
 }
 
+/**
+ * 받은 시각. 오늘이면 `13:08`, 올해면 `12/16 17:09`, 그 밖은 `2025/12/16 17:09`. 읽지 못하는 글자는 그대로 돌려준다
+ */
+fun stampLabel(at: String, today: LocalDate): String {
+    val day = runCatching {
+        LocalDate.of(at.substring(0, 4).toInt(), at.substring(5, 7).toInt(), at.substring(8, 10).toInt())
+    }.getOrNull()
+    if (day == null || at.length < 16 || at[4] != '/' || at[7] != '/') return at
+    val hm = at.substring(11, 16)
+    return when {
+        day == today -> hm
+        day.year == today.year -> "${at.substring(5, 10)} $hm"
+        else -> "${at.substring(0, 10)} $hm"
+    }
+}
+
 /** 정렬용 글자: at 앞 19자 */
 fun sortKeyOf(at: String): String = at.take(19)
 
