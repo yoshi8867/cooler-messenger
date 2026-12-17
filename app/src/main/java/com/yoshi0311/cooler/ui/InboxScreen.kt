@@ -105,6 +105,8 @@ fun InboxScreen(vm: MessagesViewModel, writeVm: ComposeViewModel, state: ConnSta
     // 보낸메시지: 보이는 목록(앞 200통)의 수신 확인을 PC 에 물어 「미확인」을 단다. 목록이 바뀌거나 PC 가 붙을 때마다
     val unreadSent by vm.unreadSent.collectAsStateWithLifecycle()
     var recallKey by remember { mutableStateOf<Long?>(null) }
+    var askRead by remember { mutableStateOf(false) }
+    val pcUnread by vm.pcUnread.collectAsStateWithLifecycle()
     val recalling by vm.recalling.collectAsStateWithLifecycle()
     val sentKeys = remember(rows, q.box) { if (q.box == MessageSync.SENT) rows.orEmpty().take(200).map { it.key } else emptyList() }
     LaunchedEffect(sentKeys, state, refreshing) {
@@ -131,7 +133,7 @@ fun InboxScreen(vm: MessagesViewModel, writeVm: ComposeViewModel, state: ConnSta
     }
 
     Column(Modifier.fillMaxSize().keyboardPadding()) {
-        InboxHeader(q, state, onBox = { vm.selectBox(it) }, onFilter = { vm.query.value = q.copy(filter = it) }, onPeriod = { a, b -> vm.query.value = q.copy(from = a, to = b) })
+        InboxHeader(q, state, onBox = { vm.selectBox(it) }, onFilter = { vm.query.value = q.copy(filter = it) }, onPeriod = { a, b -> vm.query.value = q.copy(from = a, to = b) }, onMarkRead = { askRead = true })
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
             val list = rows
             LazyColumn(Modifier.fillMaxSize(), state = listState) {
@@ -188,6 +190,21 @@ fun InboxScreen(vm: MessagesViewModel, writeVm: ComposeViewModel, state: ConnSta
         }
         SearchBar(q, onScope = { vm.query.value = q.copy(scope = it) }, onText = { if (it.isEmpty() && q.text.isNotEmpty()) clears++; vm.query.value = q.copy(text = it) }, onWrite = onWrite)
     }
+    // 수신 처리 확인 창. 몇 건인지는 창을 연 그때의 목록으로 정한다(그사이 새로 온 것은 넣지 않는다)
+    if (askRead) {
+        val keys = remember { pcUnread }
+        val unseen by produceState<Int?>(null, keys) { value = vm.phoneUnreadAmong(keys) }
+        when {
+            state != ConnState.Ready -> ConfirmDialog("수신 처리", "PC와 연결되어 있지 않습니다.", "확인", onConfirm = { askRead = false }, onDismiss = { askRead = false }, dismiss = null)
+            keys.isEmpty() -> ConfirmDialog("수신 처리", "수신 처리할 메시지가 없습니다.\n(쿨메신저에서 모두 읽음입니다)", "확인", onConfirm = { askRead = false }, onDismiss = { askRead = false }, dismiss = null)
+            else -> ConfirmDialog(
+                "수신 처리",
+                "${keys.size}건의 메시지를 수신 처리합니다.\n쿨메신저에서 읽음이 되어 보낸 사람에게 수신 확인이 갑니다." +
+                    (unseen?.takeIf { it > 0 }?.let { "\n\n이 가운데 ${it}건은 폰에서도 아직 안 읽은 메시지입니다." } ?: ""),
+                "수신 처리", onConfirm = { askRead = false; vm.markReadOnPc(keys) }, onDismiss = { askRead = false },
+            )
+        }
+    }
     recallKey?.let { k ->
         RecallDialog(null, onDismiss = { recallKey = null }) {
             recallKey = null
@@ -198,7 +215,7 @@ fun InboxScreen(vm: MessagesViewModel, writeVm: ComposeViewModel, state: ConnSta
 
 /** 머리띠 한 줄: 흰 탭 「받은 메시지 | 보낸 메시지」 · 「전체 메시지 ▾」(받은 메시지에서만) · 연결 표시(오른쪽 끝) */
 @Composable
-private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit, onFilter: (Int) -> Unit, onPeriod: (String, String) -> Unit) {
+private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit, onFilter: (Int) -> Unit, onPeriod: (String, String) -> Unit, onMarkRead: () -> Unit) {
     // 높이·오른쪽 여백·세로 가운데는 HeaderBar 와 같게 — 화면을 오가도 연결 표시가 제자리에 있다. 탭만 바닥에 붙인다
     Row(Modifier.fillMaxWidth().background(HeaderBlue).statusBarsPadding().heightIn(min = HEADER_H).padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.align(Alignment.Bottom).padding(top = 6.dp)) { BoxTab("받은 메시지", q.box == MessageSync.RECV) { onBox(MessageSync.RECV) } }
@@ -230,6 +247,11 @@ private fun InboxHeader(q: InboxQuery, state: ConnState, onBox: (String) -> Unit
                 period = false
                 onPeriod(a?.dayText().orEmpty(), b?.dayText().orEmpty())
             }
+            // 수신 처리(받은 메시지에서만): 쿨메신저에서 아직 안 읽은 쪽지를 모두 읽음으로 — 상대에게 수신 확인이 간다
+            if (q.box == MessageSync.RECV) Box(
+                Modifier.padding(start = 6.dp).fillMaxHeight().aspectRatio(1.3f).background(HeaderBlueDeep, RoundedCornerShape(4.dp))
+                    .clickable(onClick = onMarkRead).padding(4.dp),
+            ) { Icon(painterResource(R.drawable.ic_check), contentDescription = "수신 처리", tint = Color.White, modifier = Modifier.fillMaxSize()) }
             Spacer(Modifier.weight(1f))
             StatePill(state)
         }

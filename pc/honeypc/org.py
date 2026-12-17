@@ -256,6 +256,11 @@ def _search_edit():
     return found
 
 
+# 검색칸이 비어 있을 때 쿨메신저가 칸에 진짜 글자로 넣어 두는 안내 문구. 검색어로 치면 조직도를 늘 「검색 중」으로 보고
+# 옛 캐시(그때 상태)만 폰에 준다 — 근무 시간에 거의 다 오프라인으로 보였다(2026-12-17)
+SEARCH_HINT = "이름(아이디) 또는 그룹명 검색"
+
+
 def search_text():
     """조직도 위 검색 칸에 적혀 있는 글자(없으면 ''). 검색 중이면 트리에는 걸러진 사람만 남는다.
     쿨메신저 창이 트레이에 숨어 있어도 마지막 검색어는 남아 있다."""
@@ -263,8 +268,9 @@ def search_text():
         n = user32.SendMessageW(hwnd, 0x000E, 0, 0)                 # WM_GETTEXTLENGTH
         text = ctypes.create_unicode_buffer(n + 2)
         user32.SendMessageW(hwnd, 0x000D, n + 1, ctypes.addressof(text))              # WM_GETTEXT
-        if text.value.strip():
-            return text.value.strip()
+        t = text.value.strip()
+        if t and t != SEARCH_HINT:
+            return t
     return ""
 
 

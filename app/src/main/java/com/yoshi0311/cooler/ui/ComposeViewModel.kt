@@ -36,12 +36,12 @@ class ComposeViewModel @Inject constructor(
     private val dao: MessageDao,
     private val notifier: Notifier,
     private val notices: Notices,
+    private val queue: TaskQueue,
 ) : ViewModel() {
     fun notify(text: String) = notices.say(text)
 
     // ponytail: 쓰던 글은 앱이 살아 있는 동안만 남는다. 앱이 죽어도 남기려면 prefs 에 적는다
     val draft = MutableStateFlow<Draft?>(null)
-    val sending = MutableStateFlow(false)
     private var sendId: String? = null      // 답을 못 들은 발송은 같은 id 로 다시 보낸다(PC 가 두 번 보내지 않게)
 
     /** 쓰기 화면을 열기 전에 부른다. 새 메시지는 쓰던 글이 있으면 이어 쓴다(받는 사람만 바꿈) */
@@ -96,12 +96,10 @@ class ComposeViewModel @Inject constructor(
 
     fun removePerson(p: Person) = editDraft { d -> d.copy(tos = d.tos - p, ccs = d.ccs - p) }
 
-    /** 보낸다. 끝나면 done(실패 사유 또는 null). 성공하면 쓰던 글을 비우고 보낸함을 새로 받는다 */
-    fun send(done: (String?) -> Unit) {
+    /** 보낸다 — 대기열([TaskQueue])에 맡기고 쓰던 글을 비운다(쓰기 화면은 닫힌다). 실패하면 대기열이 글을 쥐고 「다시 쓰기」를 띄운다 */
+    fun send() {
         val d = draft.value ?: return
-        if (sending.value) return
-        sending.value = true
-        val id = sendId ?: UUID.randomUUID().toString().also { sendId = it }
+        val id = sendId ?: UUID.randomUUID().toString()
         val fields = buildMap<String, Any?> {
             put("title", d.title.trim())
             put("body", d.body)
@@ -112,21 +110,18 @@ class ComposeViewModel @Inject constructor(
                 else { put("tos", people(d.tos)); if (d.ccs.isNotEmpty()) put("ccs", people(d.ccs)) }
             }
         }
-        viewModelScope.launch {
-            try {
-                conn.request(d.mode, fields, id)
-                draft.value = null
-                sendId = null
-                notify("보냈습니다")
-                done(null)
-                runCatching { sync.refreshSent() }
-            } catch (e: RequestError) {
-                if (e.fromPc) sendId = null       // PC 가 거절했다 — 같은 id 로는 같은 거절만 돌아온다
-                done(e.message ?: "보내지 못했습니다")
-            } finally {
-                sending.value = false
-            }
-        }
+        queue.add(TaskQueue.Send(d, fields, id))
+        draft.value = null
+        sendId = null
+    }
+
+    /** 보내지 못한 글을 되살린다(대기열의 「다시 쓰기」). 쓰던 다른 글이 있으면 덮지 않고 false */
+    fun restore(f: TaskQueue.Failed): Boolean {
+        val d = draft.value
+        if (d != null && (d.body.isNotBlank() || d.title.isNotBlank() || d.tos.isNotEmpty())) return false
+        draft.value = f.draft
+        sendId = f.id
+        return true
     }
 
     /**

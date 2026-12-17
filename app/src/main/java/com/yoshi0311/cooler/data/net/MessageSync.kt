@@ -40,6 +40,10 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
     /** PC 쿨메신저에서 읽어서 폰에서도 방금 읽음으로 바꾼 받은 쪽지 번호들 */
     val pcRead: SharedFlow<List<Long>> = _pcRead
 
+    private val _pcUnread = MutableStateFlow(emptyList<Long>())
+    /** PC 쿨메신저에서 아직 안 읽은 받은 쪽지 번호(최신부터, 많아야 500) — 상대에게 수신 확인이 아직 안 간 것. 폰에서 읽었어도 들어 있다 */
+    val pcUnreadKeys: StateFlow<List<Long>> = _pcUnread
+
     init {
         scope.launch {
             conn.state.collect { if (it == ConnState.Ready) runCatching { hello() } }
@@ -109,10 +113,25 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
     private suspend fun pcUnread(o: JSONObject) {
         val arr = o.optJSONArray("keys") ?: return
         val still = HashSet<Long>(arr.length()).apply { for (i in 0 until arr.length()) add(arr.optLong(i)) }
+        _pcUnread.value = (0 until arr.length()).map { arr.optLong(it) }
         val read = dao.unreadKeys(o.optLong("from", 0L)).filter { it !in still }
         if (read.isEmpty()) return
         read.chunked(500).forEach { dao.markReadAll(it) }
         _pcRead.tryEmit(read)
+    }
+
+    /** 방금 PC 에서 수신 처리한 쪽지 — PC 의 다음 안 읽은 목록을 기다리지 않고 바로 빼고, 폰에서도 읽음으로 한다 */
+    suspend fun pcReadDone(key: Long) {
+        _pcUnread.update { it - key }
+        runCatching { dao.markRead(RECV, key) }
+        _pcRead.tryEmit(listOf(key))            // 알림이 떠 있으면 치운다
+    }
+
+    /** keys 가운데 폰에서도 아직 안 읽은 것의 수 */
+    suspend fun phoneUnreadAmong(keys: List<Long>): Int {
+        if (keys.isEmpty()) return 0
+        val set = keys.toHashSet()
+        return dao.unreadKeys(keys.min()).count { it in set }
     }
 
     /** 가진 것보다 옛 쪽지를 더 받는다. 받은 함이 비어 있으면 hello 로 대신한다 */
@@ -153,6 +172,7 @@ class MessageSync @Inject constructor(private val conn: Connection, private val 
     private suspend fun wipe() {
         dao.clear()
         _ended.value = emptySet()
+        _pcUnread.value = emptyList()
     }
 
     companion object {

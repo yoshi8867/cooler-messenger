@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Badge
@@ -119,10 +121,10 @@ fun MainNavigation(
             }
         },
     ) { padding ->
+      androidx.compose.foundation.layout.Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
         NavDisplay(
             backStack = backStack,
             onBack = { backStack.removeLastOrNull() },
-            modifier = Modifier.padding(padding).consumeWindowInsets(padding),
             // 화면은 효과 없이 바로 바뀐다(뒤로 가기 손짓 때 줄어드는 것도 없앤다)
             transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
             popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
@@ -173,5 +175,12 @@ fun MainNavigation(
                 }
             },
         )
+        // 발송·수신 처리 대기열 — 어느 화면에서든 머리띠 바로 아래에 떠 있다
+        TaskFloat(
+            vm.tasks,
+            onRetry = { f -> if (writeVm.restore(f)) { vm.tasks.clearFailed(); openCompose() } else vm.notify("쓰던 다른 글이 있습니다 — 그 글을 보내거나 비운 뒤 다시 눌러 주세요") },
+            modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter).statusBarsPadding().padding(top = HEADER_H + 6.dp),
+        )
+      }
     }
 }

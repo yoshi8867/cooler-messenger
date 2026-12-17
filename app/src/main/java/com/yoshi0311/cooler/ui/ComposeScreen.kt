@@ -63,10 +63,8 @@ private const val HINT_ALPHA = 0.6f
 @Composable
 fun ComposeScreen(vm: ComposeViewModel, orgVm: OrgViewModel, state: ConnState, onPick: (cc: Boolean) -> Unit, onBack: () -> Unit) {
     val draft by vm.draft.collectAsStateWithLifecycle()
-    val sending by vm.sending.collectAsStateWithLifecycle()
-    // 쓰던 글이 없으면(보내기에 성공했거나, 이 화면이 두 번 쌓였거나) 빈 화면으로 남지 않고 닫는다
+    // 쓰던 글이 없으면(보내기를 대기열에 맡겼거나, 이 화면이 두 번 쌓였거나) 빈 화면으로 남지 않고 닫는다
     val d = draft ?: run { LaunchedEffect(Unit) { onBack() }; return }
-    var failure by remember { mutableStateOf<String?>(null) }
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     val ink = MaterialTheme.colorScheme.onSurface
     val line = MaterialTheme.colorScheme.outline
@@ -138,23 +136,15 @@ fun ComposeScreen(vm: ComposeViewModel, orgVm: OrgViewModel, state: ConnState, o
         }
         HorizontalDivider(color = line)
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (sending) "PC가 쿨메신저로 보내는 중… (3~8초)" else missing.orEmpty(), color = sub, fontSize = 12.sp, modifier = Modifier.weight(1f))
-            val on = missing == null && !sending
+            // 누르면 대기열에 맡기고 바로 닫힌다 — 보내는 동안은 화면 위에 떠 있는 표시로 보이고, 그사이 다른 화면을 써도 된다
+            Text(missing.orEmpty(), color = sub, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            val on = missing == null
             Text(
-                if (sending) "보내는 중…" else "보내기", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, textAlign = TextAlign.Center,
-                modifier = Modifier.background(if (on) HeaderBlueDeep else line, RoundedCornerShape(8.dp)).clickable(enabled = on) { vm.send { err -> failure = err } }
+                "보내기", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, textAlign = TextAlign.Center,
+                modifier = Modifier.background(if (on) HeaderBlueDeep else line, RoundedCornerShape(8.dp)).clickable(enabled = on) { vm.send() }
                     .padding(horizontal = 22.dp, vertical = 10.dp),
             )
         }
-    }
-
-    failure?.let { why ->
-        ConfirmDialog(
-            title = "보내지 못했습니다",
-            text = "$why\n\n쓰신 글은 그대로 있습니다. 자동으로 다시 보내지 않습니다.",
-            confirm = "확인", onConfirm = { failure = null },
-            onDismiss = { failure = null }, dismiss = null,
-        )
     }
 }
 

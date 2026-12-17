@@ -70,11 +70,22 @@ class MessagesViewModel @Inject constructor(
     private val fetcher: FileFetcher,
     private val body: com.yoshi0311.cooler.data.net.BodyStore,
     private val notices: Notices,
+    private val tasks: TaskQueue,
 ) : ViewModel() {
     val state: StateFlow<ConnState> = conn.state
     val ended: StateFlow<Set<String>> = sync.ended
 
     fun notify(text: String) = notices.say(text)
+
+    /** PC 쿨메신저에서 아직 안 읽은(상대에게 수신 확인이 안 간) 받은 쪽지 번호 */
+    val pcUnread: StateFlow<List<Long>> = sync.pcUnreadKeys
+    /** 그 가운데 폰에서도 아직 안 읽은 것의 수(수신 처리 확인 창에 적는다) */
+    suspend fun phoneUnreadAmong(keys: List<Long>) = sync.phoneUnreadAmong(keys)
+
+    /** 받은 쪽지들을 수신 처리한다 — 대기열에 맡긴다(옛것부터) */
+    fun markReadOnPc(keys: List<Long>) {
+        if (keys.isNotEmpty()) tasks.add(TaskQueue.Read(keys.sorted()))
+    }
 
     val query = MutableStateFlow(InboxQuery())
 

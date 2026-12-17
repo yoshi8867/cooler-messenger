@@ -560,6 +560,49 @@ def forward(msg, name, body, db_path, title=None, timeout=15, more=(), ccs=()):
                                                                # 다음 답장이 닫히는 중인 창을 잡지 않게
 
 
+# ── 수신 처리(읽음) ──────────────────────────────────────────────────────────
+def is_unread(db_path, key):
+    """받은 쪽지가 쿨메신저에서 아직 안 읽음인가. 없는 번호면 None."""
+    conn = sqlite3.connect("file:" + db_path.replace("\\", "/") + "?mode=ro", uri=True, timeout=5)
+    try:
+        row = conn.execute("SELECT IsUnRead FROM tbl_recv WHERE MessageKey = ?", (key,)).fetchone()
+    finally:
+        conn.close()
+    return None if row is None else bool(row[0])
+
+
+def mark_read(msg, db_path):
+    """받은 쪽지 msg 를 쿨메신저에서 읽음으로 한다 — 관리함에서 그 행을 누른다(상대에게 수신 확인이 간다).
+    이미 읽음이면 아무것도 하지 않는다. (읽음이 됐는가, 관리함을 이번에 열었는가)
+
+    관리함은 닫지 않는다 — 여러 통을 잇달아 할 때 통마다 여닫지 않게. 다 끝나면 부르는 쪽이 close_manager 로 닫는다."""
+    if not is_unread(db_path, msg.key):
+        return False, False
+    with _lock:
+        try:
+            main, pid = org._find_coolmessenger()
+        except OrgError as e:
+            raise SendError(str(e))
+        _mgr, opened = _select_message(main, pid, msg)
+        if not _wait(lambda: not is_unread(db_path, msg.key), 4, 0.2):
+            raise SendError("그 쪽지가 쿨메신저에서 읽음으로 바뀌지 않았습니다.")
+        return True, opened
+
+
+def close_manager():
+    """열려 있는 메시지 관리함을 닫는다(없으면 그만)."""
+    from . import attach
+    with _lock:
+        try:
+            pid = org._find_coolmessenger()[1]
+        except OrgError:
+            return
+        mgr = attach._find_manager(pid)
+        if mgr:
+            user32.PostMessageW(mgr, WM_CLOSE, 0, 0)
+            _wait(lambda: not user32.IsWindow(mgr), 5)
+
+
 # ── 회수 ─────────────────────────────────────────────────────────────────────
 ID_BOX_RECV, ID_BOX_SENT = 4337, 4338     # 관리함 「받은메시지」·「보낸메시지」
 ID_RECALL = 2927                          # 관리함 「회수」 — 보낸 쪽지를 안 연 사람이 있을 때만 보인다

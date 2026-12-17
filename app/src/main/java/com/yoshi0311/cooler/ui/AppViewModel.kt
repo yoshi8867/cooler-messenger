@@ -31,6 +31,8 @@ class AppViewModel @Inject constructor(
     private val tt: com.yoshi0311.cooler.data.net.TimetableStore,
     private val agent: com.yoshi0311.cooler.data.net.AgentLink,
     private val bus: Notices,
+    /** 발송·수신 처리 대기열 — 뼈대가 떠 있는 표시로 보여 준다 */
+    val tasks: TaskQueue,
 ) : ViewModel() {
     val state: StateFlow<ConnState> = conn.state
     val serverUrl: StateFlow<String?> = pair.url
@@ -60,10 +62,10 @@ class AppViewModel @Inject constructor(
         }
     }
 
-    /** 알림(연결 유지)을 켰으면 화면을 떠나도 끊지 않는다 */
+    /** 알림(연결 유지)을 켰으면 화면을 떠나도 끊지 않는다. 대기열에 남은 일이 있어도 — 그때는 대기열이 다 끝낸 뒤 끊는다 */
     fun onStop() {
         notifier.appVisible = false
-        if (!notifier.keepAlive.value) conn.disconnect()
+        if (!notifier.keepAlive.value && !tasks.busy) conn.disconnect()
     }
 
     /** 에이전트 연동 링크(cooler://agent?k=…) */

@@ -42,6 +42,7 @@ FILE_PART = 192 * 1024          # 첨부 한 조각(원본 바이트) — 봉투
 FILE_MAX = 50 * 1024 * 1024     # 폰으로 보내는 첨부 상한
 FILE_FETCH_WAIT = 300           # 쿨메신저가 첨부를 내려받기를 기다리는 한도(초)
 UNREAD_MAX = 500                # 폰에 알려 주는 안 읽은 쪽지 번호 수(최신부터)
+MGR_IDLE = 4                    # 수신 처리로 연 관리함을, 다음 요청이 이만큼(초) 없으면 닫는다
 
 
 def msg_dict(m):
@@ -182,6 +183,8 @@ class Bridge:
         self.unread = None                      # 마지막으로 본 안 읽은 목록(_unread) — 바뀔 때만 폰에 준다
         self.stop = asyncio.Event()
         self._send_lock = asyncio.Lock()       # 쿨메신저 창을 다루는 일은 한 번에 하나
+        self._mgr_close = None                  # 수신 처리로 연 관리함을 잠시 뒤 닫는 태스크
+        self._own_mgr = False                   # 지금 열린 관리함을 수신 처리가 열었는가
         self.org_memo = {}                      # 조직도 뼈대의 표 → 뼈대(폰에 바뀐 데만 주려고 기억해 둔다)
         self.files = {}                         # (box, key, i) → (경로, 이름, 크기, sha256)
         self.agent = None                       # agent.Agent — 설정에 에이전트 열쇠·작업 폴더가 있을 때만
@@ -467,6 +470,25 @@ class Bridge:
         ans = await self._batches(str(req["id"]), box, got)
         ans["keys"], ans["left"] = keys, max(self.rag.left, 0)
         return ans
+
+    async def _do_read(self, req):
+        """받은 쪽지 수신 처리 — 쿨메신저에서 읽음으로 해 상대에게 수신 확인이 가게 한다. 폰은 한 통씩 차례로 보낸다.
+        관리함은 통마다 여닫지 않고, 마지막 요청 뒤 MGR_IDLE 초 동안 다음 것이 없으면 그때 닫는다(이번에 연 것만)."""
+        m = await self._original(req)
+        if self._mgr_close:
+            self._mgr_close.cancel()
+        async with self._send_lock:
+            done, opened = await asyncio.to_thread(compose.mark_read, m, self.db_path)
+        self._own_mgr = self._own_mgr or opened
+        if self._own_mgr:
+            self._mgr_close = asyncio.create_task(self._close_mgr_later())
+        return {"t": "read", "key": m.key, "done": done}
+
+    async def _close_mgr_later(self):
+        await asyncio.sleep(MGR_IDLE)
+        async with self._send_lock:
+            await asyncio.to_thread(compose.close_manager)
+        self._own_mgr = False
 
     async def _do_acks(self, req):
         """보낸 쪽지의 수신 확인 — 받는 사람·참조마다 연 시각('' 은 아직 안 엶)과 회수할 수 있는지."""
