@@ -160,7 +160,7 @@ fun SettingsScreen(vm: SettingsViewModel, appVm: AppViewModel, ttVm: TimetableVi
                 Text("마지막으로 받은 것: ${d.date.drop(4).chunked(2).joinToString("/")} 복무 ${d.items.size}건 (${d.at.replace('T', ' ').drop(5).take(11)} 받음)", color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
             }
             neisError?.let { Text("받지 못함: $it", color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
-            Text("조직도에는 오늘 복무를 이름 옆에 「조퇴 15:00~」「지각 ~10:00」「외출 13:00~14:30」처럼 보입니다. 육아시간 같은 시간 단위 복무는 아래 근무 시간에 견주어 조퇴·지각·외출로 가릅니다.", color = sub, fontSize = 13.sp)
+            Text("조직도에는 오늘 복무를 이름 옆에 「병조퇴 15:00~」「지각 ~10:00」「출장 13:30~」「연가 ~12/19」처럼 보입니다. 퇴근까지면 「15:00~」, 출근부터면 「~10:00」으로 적는데, 그 기준이 아래 근무 시간입니다.", color = sub, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = hoursText, onValueChange = { hoursText = it }, singleLine = true, modifier = Modifier.weight(1f),

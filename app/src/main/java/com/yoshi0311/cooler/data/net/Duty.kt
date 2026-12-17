@@ -4,9 +4,11 @@ package com.yoshi0311.cooler.data.net
  * 나이스 복무 → 조직도 칩 글자.
  *
  * 표기(2026-12-17 사용자와 정함):
- * - 낱말은 조퇴·지각·외출·출장·연가·병가·공가·특휴·41조·연수·휴직. 육아시간·모성보호시간처럼 시간 단위로 쓴 것은
- *   자리를 비우는 때로 갈라 쓴다 — 출근 때부터면 지각, 퇴근 때까지면 조퇴, 그 사이면 외출. 출장·41조·연수는 시간 단위여도 그 낱말.
- * - 시각은 물결로: `조퇴 15:00~`(퇴근까지), `지각 ~10:00`(출근부터), `외출 13:00~14:30`. 하루 종일이면 낱말만, 여러 날이면 `연가 ~12.19`.
+ * - 낱말은 나이스 원래 종류 이름(괄호·띄어쓰기 뗌: 조퇴·병조퇴·병지각·병외출·연가·육아시간·경조사휴가 …).
+ *   줄이는 것은 출장(국내출장(관내) 등)·모성보호(모성보호시간)·41조(근무지외연수)뿐. 그냥 「조퇴」는 연가 조퇴로 읽힌다.
+ * - 시각은 물결로: `병조퇴 15:00~`(퇴근까지), `지각 ~10:00`(출근부터), `외출 13:00~14:30`, `출장 13:30~`.
+ *   하루 종일이면 낱말만(`출장`·`연가`), 여러 날이면 `연가 ~12/19`.
+ * - 육아시간·모성보호는 몇 달치를 한 번에 신청하므로 기간을 "적용 날짜 × 날마다 같은 시각"으로 읽는다 → `육아시간 15:00~`.
  * - 결재 중이면 조직도 줄은 낱말 뒤에 `?`(`조퇴? 15:00~`), 사람 창은 뒤에 `(상신)`. 완료는 따로 쓰지 않는다. 반려·취소는 뺀다.
  *   기간 비공개면 시각을 쓰지 않는다.
  * - 한 사람에 여러 건이면 조직도 줄은 지금 하는 것 → 다음 것 → 끝난 것 차례로 앞의 하나만 보이고 `+n`, 사람 창은 전부.
@@ -45,24 +47,23 @@ object Duty {
 
     fun hm(min: Int) = "${min / 60}:${(min % 60).toString().padStart(2, '0')}"
 
-    /** 원래 종류 → 낱말. 시간 단위로 쓰면 자리 비우는 때로 가르는 것(육아시간 등)은 null */
+    /** 원래 종류 → 낱말. 원래 이름을 따르되(괄호·띄어쓰기는 뗀다) 출장·모성보호·41조만 줄인다. 빈 글자면 null */
     fun word(kind: String): String? = when {
         "출장" in kind -> "출장"
         "41조" in kind || "근무지외" in kind -> "41조"
-        "연수" in kind -> "연수"
-        "휴직" in kind -> "휴직"
-        "연가" in kind -> "연가"
-        "병가" in kind -> "병가"
-        "공가" in kind -> "공가"
-        "외출" in kind -> "외출"
-        "조퇴" in kind -> "조퇴"
-        "지각" in kind -> "지각"
-        "휴가" in kind -> "특휴"
-        else -> null
+        kind.replace(" ", "").startsWith("모성보호") -> "모성보호"
+        else -> kind.substringBefore('(').replace(" ", "").trim().ifEmpty { null }
     }
 
-    /** 시간 단위여도 제 낱말을 쓰는 것 */
-    private val KEEP = setOf("출장", "41조", "연수")
+    /** 기간을 "적용 날짜들 × 날마다 같은 시각"으로 읽는 종류(신청은 몇 달치 한 번, 비우는 건 날마다) */
+    fun daily(kind: String): Boolean = kind.replace(" ", "").let { "육아시간" in it || "모성보호" in it }
+
+    /** 그날 비우는 [from]~[to](분)을 물결 표기로: 퇴근까지면 `15:00~`, 출근부터면 `~10:00`, 사이면 `13:00~14:30` */
+    private fun span(from: Int, to: Int, start: Int, end: Int) = when {
+        from <= start -> "~${hm(to)}"
+        to >= end -> "${hm(from)}~"
+        else -> "${hm(from)}~${hm(to)}"
+    }
 
     /**
      * 한 건 → 칩 글자. 그날([today] "YYYYMMDD")에 걸치지 않거나 반려·취소면 null.
@@ -72,42 +73,31 @@ object Duty {
         val st = it.status.orEmpty()
         if ("반려" in st || "취소" in st) return null
         val ask = st.isNotEmpty() && "완료" !in st      // 결재 끝난 것은 "승인완료"
-        val base = word(it.kind)
-        val m = it.period?.let { p -> PERIOD.find(p) }
-        if (m == null) {
-            // 기간을 모르면 낱말만(모르는 종류는 괄호를 떼고 그대로)
-            val w = base ?: it.kind.substringBefore('(').trim().ifEmpty { return null }
-            return Label(w, "", ask, start, end)
-        }
+        val w = word(it.kind) ?: return null
+        val m = it.period?.let { p -> PERIOD.find(p) } ?: return Label(w, "", ask, start, end)      // 기간을 모르면 낱말만
         val g = m.groupValues
         val d0 = ymd(g[1], g[2], g[3])
         val d1 = ymd(g[6], g[7], g[8])
         if (today < d0 || today > d1) return null
-        val from = if (d0 < today) start else (g[4].toInt() * 60 + g[5].toInt()).coerceIn(start, end)
-        val to = if (d1 > today) end else (g[9].toInt() * 60 + g[10].toInt()).coerceIn(start, end)
-        val later = if (d1 > today) "${g[7].toInt()}.${g[8].toInt()}" else ""      // 여러 날이면 끝나는 날
+        val t0 = (g[4].toInt() * 60 + g[5].toInt()).coerceIn(start, end)
+        val t1 = (g[9].toInt() * 60 + g[10].toInt()).coerceIn(start, end)
         val hide = it.periodHidden
-        val whole = from <= start && to >= end
-        return when {
-            whole -> {
-                val w = base ?: it.kind.substringBefore('(').trim()
-                Label(w, if (later.isEmpty() || hide) "" else "~$later", ask, from, to)
-            }
-            else -> {
-                val w = if (base in KEEP) base!! else when {
-                    from <= start -> "지각"
-                    to >= end -> "조퇴"
-                    else -> "외출"
-                }
-                val t = when {
-                    later.isNotEmpty() -> "${hm(from)}~$later"
-                    from <= start -> "~${hm(to)}"
-                    to >= end -> "${hm(from)}~"
-                    else -> "${hm(from)}~${hm(to)}"
-                }
-                Label(w, if (hide) "" else t, ask, from, to)
-            }
+        // 나이스는 반복 신청을 기간 끝에 "(일반복)"으로 적는다 — 종류와 함께 이것도 본다
+        if ((daily(it.kind) || "반복" in it.period) && t0 < t1) {
+            // 날마다 t0~t1. 적용 기간의 끝 날짜는 쓰지 않는다
+            val t = if (t0 <= start && t1 >= end) "" else span(t0, t1, start, end)
+            return Label(w, if (hide) "" else t, ask, t0, t1)
         }
+        // 이어지는 기간: 첫날은 t0 부터, 끝날은 t1 까지, 그 사이 날은 하루 종일
+        val from = if (d0 < today) start else t0
+        val to = if (d1 > today) end else t1
+        val later = if (d1 > today) "${g[7].toInt()}/${g[8].toInt()}" else ""      // 여러 날이면 끝나는 날
+        val t = when {
+            from <= start && to >= end -> if (later.isEmpty()) "" else "~$later"
+            later.isNotEmpty() -> "${hm(from)}~$later"
+            else -> span(from, to, start, end)
+        }
+        return Label(w, if (hide) "" else t, ask, from, to)
     }
 
     /** 한 사람의 여러 건 → 칩. 지금(분) 하고 있는 것, 다음 것, 끝난 것 차례 */
