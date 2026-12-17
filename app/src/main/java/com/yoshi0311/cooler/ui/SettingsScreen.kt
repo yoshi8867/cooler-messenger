@@ -74,6 +74,8 @@ fun SettingsScreen(vm: SettingsViewModel, appVm: AppViewModel, ttVm: TimetableVi
     val neisDay by vm.neisDay.collectAsStateWithLifecycle()
     val neisRunning by vm.neisRunning.collectAsStateWithLifecycle()
     val neisError by vm.neisError.collectAsStateWithLifecycle()
+    val neisHours by vm.neisHours.collectAsStateWithLifecycle()
+    var hoursText by remember(neisHours) { mutableStateOf(neisHours) }
     val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         vm.setKeepAlive(true)
         if (!granted) vm.notify("알림 권한이 꺼져 있어 연결만 유지합니다. 폰 설정에서 알림을 허용해 주세요")
@@ -158,6 +160,14 @@ fun SettingsScreen(vm: SettingsViewModel, appVm: AppViewModel, ttVm: TimetableVi
                 Text("마지막으로 받은 것: ${d.date.drop(4).chunked(2).joinToString("/")} 복무 ${d.items.size}건 (${d.at.replace('T', ' ').drop(5).take(11)} 받음)", color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
             }
             neisError?.let { Text("받지 못함: $it", color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+            Text("조직도에는 오늘 복무를 이름 옆에 「조퇴 15:00~」「지각 ~10:00」「외출 13:00~14:30」처럼 보입니다. 육아시간 같은 시간 단위 복무는 아래 근무 시간에 견주어 조퇴·지각·외출로 가릅니다.", color = sub, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = hoursText, onValueChange = { hoursText = it }, singleLine = true, modifier = Modifier.weight(1f),
+                    label = { Text("근무 시간") }, placeholder = { Text(com.yoshi0311.cooler.data.net.Duty.DEFAULT_HOURS) },
+                )
+                Button(onClick = { if (!vm.setNeisHours(hoursText)) hoursText = neisHours }, enabled = hoursText.trim() != neisHours) { Text("저장") }
+            }
             if (neisLog.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("암호 물음 기록", color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, modifier = Modifier.weight(1f))

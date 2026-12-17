@@ -109,6 +109,13 @@
 <h2>할 일</h2>
 <p class="sub">연결은 끝났다. 이제 보기와 쓰임새를 다듬는다. 교무실에서 바로 한다.</p>
 <ol class="steps">
+  <li><b class="t">조직도 복무 칩에 초과근무도</b> <span class="tag">2026-12-17 사용자 요청 — 다음에 할 일</span>
+    <ul>
+      <li>지금 꿀PC(<code>pc/honeypc/neis_srv.py</code>)는 나이스 [복무]-[일일근무상황조회]만 받는다. 초과근무(시간외근무)는 거기 없어 PC에 기능이 없다.</li>
+      <li>할 일: 나이스에서 그날 초과근무를 보여 주는 화면·요청을 찾아(디버그 크롬, 같은 세션) <code>neis_srv.fetch</code>가 함께 받게 하고 <code>srv</code> 푸시에 싣는다. 조직도 칩은 <code>초과 16:00~19:00</code>처럼(표기는 그때 다시 정한다).</li>
+      <li>개인 사유 같은 비공개 칸은 지금처럼 PC에서 버린다.</li>
+    </ul>
+  </li>
   <li><b class="t">교사 시간표 — 지금 실제로 돌아가는 시간표 보기, 함께 빈 시간 찾기</b> <span class="tag">2026-12-10 만들었다 — 에뮬레이터(가짜 PC)에서 화면 확인, 실제 자료로는 폰에서 볼 것</span>
     <ul>
       <li><b>자료</b>: 교무실 PC의 「컴시간알리미」가 받아 둔 파일(<code>dat\*.Gwa</code>, zip)을 읽는다. 읽기만 한다. 교체·보강이 반영된 주마다의 실제 시간표가 들어 있고, 내 시간표로 본 바 실제와 맞는다. 구조는 <code>pc/honeypc/timetable.py</code> 머리말. 컴시간 웹(전에 쓰던 <code>dev	imetable</code>·<code>freeslot</code>의 길)은 2026-11에 막혀 접었다.</li>

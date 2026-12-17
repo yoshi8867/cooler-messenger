@@ -6,7 +6,10 @@ import com.yoshi0311.cooler.data.ContactStore
 import kotlinx.coroutines.flow.map
 import com.yoshi0311.cooler.data.nameOf
 import com.yoshi0311.cooler.data.roleOf
+import com.yoshi0311.cooler.data.net.Duty
 import com.yoshi0311.cooler.data.net.OrgStore
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
 import com.yoshi0311.cooler.data.net.Person
 import com.yoshi0311.cooler.data.net.RequestError
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -21,8 +24,28 @@ class OrgViewModel @Inject constructor(
     private val tagStore: com.yoshi0311.cooler.data.net.TagStore,
     private val contacts: ContactStore,
     private val notices: Notices,
+    neis: com.yoshi0311.cooler.data.net.NeisSrv,
 ) : ViewModel() {
     fun notify(text: String) = notices.say(text)
+
+    /** 1분마다 (오늘 "YYYYMMDD", 지금 분) — 칩의 차례(지금·다음·끝남)가 시간 따라 바뀐다 */
+    private val clock = kotlinx.coroutines.flow.flow {
+        while (true) {
+            val c = java.util.Calendar.getInstance()
+            emit(String.format(java.util.Locale.ROOT, "%04d%02d%02d", c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH) + 1, c.get(java.util.Calendar.DAY_OF_MONTH)) to
+                c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE))
+            kotlinx.coroutines.delay(60_000L - System.currentTimeMillis() % 60_000L)
+        }
+    }
+
+    /** 사람 id → 오늘 나이스 복무 칩. 받은 복무가 오늘 것이 아니면 비어 있다 */
+    val duties: kotlinx.coroutines.flow.StateFlow<Map<String, Duty.Chip>> =
+        kotlinx.coroutines.flow.combine(org.groups, neis.day, neis.hours, clock) { g, day, hours, (today, now) ->
+            val (s, e) = Duty.hours(hours) ?: Duty.hours(Duty.DEFAULT_HOURS)!!
+            if (day == null || day.date != today) emptyMap()
+            else Duty.match(day.items, g.flatMap { it.people }).mapNotNull { (id, items) -> Duty.chip(items, today, now, s, e)?.let { id to it } }.toMap()
+        }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+            .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     val orgGroups = org.groups
     val orgCollapsed = org.collapsed

@@ -110,6 +110,7 @@ fun OrgChartScreen(
     val groups by vm.orgGroups.collectAsStateWithLifecycle()
     val collapsed by vm.orgCollapsed.collectAsStateWithLifecycle()
     val refreshing by vm.orgRefreshing.collectAsStateWithLifecycle()
+    val duties by vm.duties.collectAsStateWithLifecycle()
     var text by rememberSaveable { mutableStateOf("") }
     var sheet by remember { mutableStateOf<Person?>(null) }
     var selecting by remember { mutableStateOf(false) }     // 길게 눌러 켠 여러 명 고르기
@@ -229,7 +230,7 @@ fun OrgChartScreen(
                         ) { if (!filtering) vm.toggleOrgGroup(r.path) }      // 찾는 중에는 다 펴 보이니 눌러도 그대로 — 안 보이는 채로 기억만 뒤집히지 않게
                     }
                     else PersonRow(
-                        p, r.depth,
+                        p, r.depth, duty = duties[p.id]?.text,
                         checked = if (!marking) null else chosen.any { it.id == p.id },
                         onHold = { hold(listOf(p)) },
                         onSwipe = if (marking) null else ({ write -> if (write) onWrite(p) else onHistory(p) }),
@@ -303,6 +304,7 @@ fun PersonSheet(vm: OrgViewModel, p: Person, onDismiss: () -> Unit, onWrite: (Pe
     val direct = vm.directOf(p)
     val ext = vm.extOf(p)
     val duty = vm.dutyOf(p)
+    val srv = vm.duties.collectAsStateWithLifecycle().value[p.id]
     val tags by vm.tags.collectAsStateWithLifecycle()
     val mine = tags.filter { vm.tagKey(p) in it.members }
     var tagging by remember { mutableStateOf(false) }
@@ -315,6 +317,11 @@ fun PersonSheet(vm: OrgViewModel, p: Person, onDismiss: () -> Unit, onWrite: (Pe
                 Text(p.name, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text("  " + listOf(p.dept, p.role).filter { it.isNotBlank() }.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            // 이름 바로 아래 오늘 나이스 복무 — 조직도 줄은 하나만 보이니 여기서는 전부(결재 중이면 "(상신)"). 없으면 줄도 없다
+            if (srv != null) androidx.compose.foundation.layout.FlowRow(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) { srv.all.forEach { DutyChip(it) } }
             val card = MaterialTheme.colorScheme.surfaceContainerLow      // 밀리는 줄 뒤로 색 띠가 비치지 않게
             androidx.compose.foundation.layout.FlowRow(
                 Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 2.dp),
@@ -399,17 +406,27 @@ private fun StatusDot(st: String) {
 }
 
 @Composable
-private fun PersonRow(p: Person, depth: Int, checked: Boolean? = null, onHold: () -> Unit = {}, onSwipe: ((write: Boolean) -> Unit)? = null, onClick: () -> Unit) {
+private fun PersonRow(p: Person, depth: Int, duty: String? = null, checked: Boolean? = null, onHold: () -> Unit = {}, onSwipe: ((write: Boolean) -> Unit)? = null, onClick: () -> Unit) {
     val mail = R.drawable.ic_mail
     SwipeRow(
         start = if (onSwipe != null) mail to "받은 메시지" else null, end = if (onSwipe != null) mail to "메시지 보내기" else null,
         onSwipe = { toLeft -> onSwipe?.invoke(toLeft) },
-    ) { PersonRowBody(p, depth, checked, onHold, onClick) }
+    ) { PersonRowBody(p, depth, duty, checked, onHold, onClick) }
+}
+
+/** 나이스 복무 칩: 회색 테두리·회색 글씨, 작게, 양끝 둥근(스타디움) */
+@Composable
+fun DutyChip(text: String, modifier: Modifier = Modifier) {
+    val sub = MaterialTheme.colorScheme.onSurfaceVariant
+    Text(
+        text, color = sub, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1,
+        modifier = modifier.border(1.dp, sub.copy(alpha = 0.6f), androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 1.dp),
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PersonRowBody(p: Person, depth: Int, checked: Boolean?, onHold: () -> Unit, onClick: () -> Unit) {
+private fun PersonRowBody(p: Person, depth: Int, duty: String?, checked: Boolean?, onHold: () -> Unit, onClick: () -> Unit) {
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).combinedClickable(onClick = onClick, onLongClick = onHold)) {
         Row(Modifier.padding(start = 16.dp + INDENT * depth, end = 14.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -417,10 +434,12 @@ private fun PersonRowBody(p: Person, depth: Int, checked: Boolean?, onHold: () -
             StatusDot(p.st)
             Spacer(Modifier.width(8.dp))
             Text(p.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (p.st == "로그오프") sub else MaterialTheme.colorScheme.onSurface)
+            // 내선은 사람 창에만 — 이 자리는 오늘 복무
             Text(
-                "  " + listOf(p.role, p.tail).filter { it.isNotBlank() }.joinToString(" · "),
+                if (p.role.isBlank()) "" else "  " + p.role,
                 color = sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
+            if (duty != null) DutyChip(duty, Modifier.padding(start = 6.dp))
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
     }

@@ -65,6 +65,19 @@ class NeisSrv @Inject constructor(
     /** PC 가 지금 받는 중 */
     val running: StateFlow<Boolean> = _running
 
+    private val _hours = MutableStateFlow(p.getString(HOURS, null)?.takeIf { Duty.hours(it) != null } ?: Duty.DEFAULT_HOURS)
+    /** 근무 시간 "08:00~16:00" — 조퇴·지각·외출을 가르는 기준 */
+    val hours: StateFlow<String> = _hours
+
+    /** 근무 시간을 바꾼다. 틀린 꼴이면 false */
+    fun setHours(text: String): Boolean {
+        val (a, b) = Duty.hours(text) ?: return false
+        val v = Duty.hm(a).padStart(5, '0') + "~" + Duty.hm(b).padStart(5, '0')
+        p.edit().putString(HOURS, v).apply()
+        _hours.value = v
+        return true
+    }
+
     private val _error = MutableStateFlow<String?>(null)
     /** 마지막 받기가 실패했으면 그 까닭(성공하면 지운다) */
     val error: StateFlow<String?> = _error
@@ -177,6 +190,7 @@ class NeisSrv @Inject constructor(
         private const val PW = "neis_cert_pw"
         private const val ANSWER = "answer"
         private const val LOG = "log"
+        private const val HOURS = "hours"
         private const val LOG_MAX = 30
 
         fun parseDay(o: JSONObject): SrvDay? {

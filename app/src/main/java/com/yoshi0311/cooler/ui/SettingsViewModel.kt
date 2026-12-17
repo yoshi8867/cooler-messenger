@@ -42,6 +42,10 @@ class SettingsViewModel @Inject constructor(
     fun clearNeisPw() { neis.clearPw(); notify("인증서 암호를 지웠습니다") }
     fun setNeisAnswer(on: Boolean) = neis.setAnswer(on)
     fun clearNeisLog() = neis.clearLog()
+    val neisHours = neis.hours
+    fun setNeisHours(text: String): Boolean = neis.setHours(text).also { ok ->
+        notify(if (ok) "근무 시간을 ${neis.hours.value}(으)로 바꿨습니다" else "근무 시간은 08:00~16:00 꼴로 적어 주세요")
+    }
     fun refreshNeis() {
         viewModelScope.launch {
             runCatching { neis.refresh() }.onSuccess { notify("PC가 나이스 복무를 받는 중입니다") }
