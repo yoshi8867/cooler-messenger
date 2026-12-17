@@ -6,6 +6,8 @@ package com.yoshi0311.cooler.data.net
  * 표기(2026-12-17 사용자와 정함):
  * - 낱말은 나이스 원래 종류 이름(괄호·띄어쓰기 뗌: 조퇴·병조퇴·병지각·병외출·연가·육아시간·경조사휴가 …).
  *   줄이는 것은 출장(국내출장(관내) 등)·모성보호(모성보호시간)·41조(근무지외연수)뿐. 그냥 「조퇴」는 연가 조퇴로 읽힌다.
+ *   결근만은 괄호 안을 붙여 쓴다: 결근(조퇴) → 결근조퇴. 육아기근로시간단축(약정)은 근로단축(날마다 같은 시각으로 읽는다).
+ * - 근무 시간 밖에서만 하는 것은 실제 시각을 양끝 다 쓴다: `출장 16:40~19:50`.
  * - 시각은 물결로: `병조퇴 15:00~`(퇴근까지), `지각 ~10:00`(출근부터), `외출 13:00~14:30`, `출장 13:30~`.
  *   하루 종일이면 낱말만(`출장`·`연가`), 여러 날이면 `연가 ~12/19`.
  * - 육아시간·모성보호는 몇 달치를 한 번에 신청하므로 기간을 "적용 날짜 × 날마다 같은 시각"으로 읽는다 → `육아시간 15:00~`.
@@ -52,11 +54,14 @@ object Duty {
         "출장" in kind -> "출장"
         "41조" in kind || "근무지외" in kind -> "41조"
         kind.replace(" ", "").startsWith("모성보호") -> "모성보호"
+        "근로시간단축" in kind.replace(" ", "") -> "근로단축"     // 육아기근로시간단축(약정)
+        // 결근(조퇴)·결근(지각)·결근(외출): 괄호 안이 뜻이라 붙여 쓴다 → 결근조퇴
+        kind.trim().startsWith("결근") -> kind.replace(Regex("""[()\s]"""), "").ifEmpty { null }
         else -> kind.substringBefore('(').replace(" ", "").trim().ifEmpty { null }
     }
 
     /** 기간을 "적용 날짜들 × 날마다 같은 시각"으로 읽는 종류(신청은 몇 달치 한 번, 비우는 건 날마다) */
-    fun daily(kind: String): Boolean = kind.replace(" ", "").let { "육아시간" in it || "모성보호" in it }
+    fun daily(kind: String): Boolean = kind.replace(" ", "").let { "육아시간" in it || "모성보호" in it || "근로시간단축" in it }
 
     /** 그날 비우는 [from]~[to](분)을 물결 표기로: 퇴근까지면 `15:00~`, 출근부터면 `~10:00`, 사이면 `13:00~14:30` */
     private fun span(from: Int, to: Int, start: Int, end: Int) = when {
@@ -79,9 +84,14 @@ object Duty {
         val d0 = ymd(g[1], g[2], g[3])
         val d1 = ymd(g[6], g[7], g[8])
         if (today < d0 || today > d1) return null
-        val t0 = (g[4].toInt() * 60 + g[5].toInt()).coerceIn(start, end)
-        val t1 = (g[9].toInt() * 60 + g[10].toInt()).coerceIn(start, end)
+        val r0 = g[4].toInt() * 60 + g[5].toInt()
+        val r1 = g[9].toInt() * 60 + g[10].toInt()
         val hide = it.periodHidden
+        // 근무 시간 밖에서만 하는 것(퇴근 뒤 출장 등)은 물결 규칙이 맞지 않는다 → 실제 시각을 양끝 다: `출장 16:40~19:50`
+        val sameDay = d0 == d1 || daily(it.kind) || "반복" in it.period
+        if (sameDay && r0 < r1 && (r1 <= start || r0 >= end)) return Label(w, if (hide) "" else "${hm(r0)}~${hm(r1)}", ask, r0, r1)
+        val t0 = r0.coerceIn(start, end)
+        val t1 = r1.coerceIn(start, end)
         // 나이스는 반복 신청을 기간 끝에 "(일반복)"으로 적는다 — 종류와 함께 이것도 본다
         if ((daily(it.kind) || "반복" in it.period) && t0 < t1) {
             // 날마다 t0~t1. 적용 기간의 끝 날짜는 쓰지 않는다

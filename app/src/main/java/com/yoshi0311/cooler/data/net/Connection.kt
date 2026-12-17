@@ -181,7 +181,7 @@ class Connection @Inject constructor(private val pair: PairSettings) {
             _pushes.tryEmit(obj)
         } else if (obj.optString("t") == "ag") {
             _agPushes.tryEmit(obj)
-        } else if (obj.optString("t") == "certpw_ask" || obj.optString("t") == "srv") {
+        } else if (obj.optString("t") == "certpw_ask" || obj.optString("t") == "srv") {   // 자동 받기 결과도 srv 로 온다
             _neisPushes.tryEmit(obj)
         }
     }
@@ -199,6 +199,7 @@ class Connection @Inject constructor(private val pair: PairSettings) {
             if (ws == null || k == null || _state.value != ConnState.Ready) throw RequestError("PC와 연결되어 있지 않습니다.")
             val obj = JSONObject().put("t", t).put("id", id).put("ts", System.currentTimeMillis())
             fields.forEach { (name, value) -> obj.put(name, value ?: JSONObject.NULL) }
+            obj.put("zip", 1)       // 압축 봉투를 알아듣는다 — PC 는 그 뒤로 큰 것을 줄여 보낸다([Wire.open])
             pending[id] = ch
             ws to Wire.seal(k, "phone", obj.toString())
         }

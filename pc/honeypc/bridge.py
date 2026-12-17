@@ -15,6 +15,7 @@
 import asyncio
 import base64
 import collections
+import datetime
 import hashlib
 import json
 import os
@@ -45,8 +46,56 @@ FILE_FETCH_WAIT = 300           # 쿨메신저가 첨부를 내려받기를 기�
 UNREAD_MAX = 500                # 폰에 알려 주는 안 읽은 쪽지 번호 수(최신부터)
 MGR_IDLE = 4                    # 수신 처리로 연 관리함을, 다음 요청이 이만큼(초) 없으면 닫는다
 CERT_PW_WAIT = 45               # 폰에 인증서 암호를 묻고 답을 기다리는 한도(초)
-SRV_FILE = os.path.join(config.APP_DIR, "srv_last.json")   # 마지막으로 받은 나이스 복무(사유 없음)
+SRV_FILE = os.path.join(config.APP_DIR, "srv_last.json")   # 받아 둔 나이스 복무 {"days":{YYYYMMDD: …}}(사유 없음)
 SRV_SHOTS = os.path.join(config.APP_DIR, "neis_shots")     # 나이스 받기가 실패한 화면
+SCHED_FILE = os.path.join(config.APP_DIR, "srv_sched.json")  # 복무 자동 받기 시간표(폰 설정에서 정해 보낸다)
+SCHED_DEFAULT = {"on": True, "from": "07:00", "to": "16:00", "every": 30}
+SCHED_TICK = 20                 # 자동 받기 때가 되었는지 보는 간격(초)
+
+
+def hm_min(s):
+    """"07:30" → 450. 틀리면 ValueError"""
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(s).strip())
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        raise ValueError(f"시각은 07:00 꼴이어야 합니다: {s}")
+    return int(m.group(1)) * 60 + int(m.group(2))
+
+
+def check_sched(s):
+    """폰이 보낸 시간표를 고르게 다듬는다. 틀리면 ValueError"""
+    f, t = hm_min(s.get("from")), hm_min(s.get("to"))
+    every = int(s.get("every"))
+    if f >= t:
+        raise ValueError("자동 받기 시작이 끝보다 앞이어야 합니다.")
+    if not 10 <= every <= 240:
+        raise ValueError("자동 받기 주기는 10~240분이어야 합니다.")
+    return {"on": bool(s.get("on")), "from": "%02d:%02d" % divmod(f, 60), "to": "%02d:%02d" % divmod(t, 60), "every": every}
+
+
+def due_slot(now, sched):
+    """now(datetime)에 받아야 할 회차 → (회차 "YYYYMMDD HH:MM", 그날 마지막 회차인가) 또는 None.
+    토·일은 쉰다. 회차는 from 부터 every 분마다 to 까지. 지난 회차는 다음 회차 때가 되기 전까지만 따라잡는다
+    (꿀PC 를 낮에 켜면 곧장 한 번, 밤에 켜면 받지 않는다)."""
+    if not sched.get("on") or now.weekday() >= 5:
+        return None
+    f, t, every = hm_min(sched["from"]), hm_min(sched["to"]), int(sched["every"])
+    m = now.hour * 60 + now.minute
+    if m < f:
+        return None
+    slot = f + (min(m, t) - f) // every * every
+    if m - slot >= every:
+        return None
+    return now.strftime("%Y%m%d") + " %02d:%02d" % divmod(slot, 60), slot + every > t
+
+
+def skip_days(today):
+    """today(date) 다음부터 이어지는 쉬는 날(토·일) — 그날 마지막 회차에 미리 받아 둔다"""
+    out, d = [], today
+    while True:
+        d += datetime.timedelta(days=1)
+        if d.weekday() < 5:
+            return out
+        out.append(d)
 
 
 def msg_dict(m):
@@ -196,6 +245,8 @@ class Bridge:
         self.rag = None                         # rag.Rag — 뜻으로 찾기(설정 rag 가 false 면 끈다). run 에서 색인을 시작한다
         self._pw_waits = {}                     # 인증서 암호 물음 번호(rq) → 답을 기다리는 future. 암호는 여기 잠깐만 지나간다
         self._srv_task = None                   # 나이스 복무 받기(한 번에 하나)
+        self._srv_slot = None                   # 마지막으로 자동 받기를 한 회차("YYYYMMDD HH:MM")
+        self.zip_ok = False                     # 폰이 압축 봉투를 알아듣는다고 밝혔는가(명령의 "zip":1)
 
     # ── 연결 ────────────────────────────────────────────────────────
     def _ws_url(self):
@@ -208,6 +259,7 @@ class Bridge:
         if self.rag is not None:
             self.rag.start()
         watcher = asyncio.create_task(self._watch())
+        sched = asyncio.create_task(self._srv_sched_loop())
         awake = None
         delay = 2
         try:
@@ -234,6 +286,7 @@ class Bridge:
                     delay = min(delay * 2, 60)
         finally:
             watcher.cancel()
+            sched.cancel()
             if awake:
                 awake.cancel()
             self.conn.close()
@@ -262,7 +315,7 @@ class Bridge:
     async def _say(self, obj):
         ws = self.ws
         if ws is not None and not ws.closed:
-            await ws.send_str(wire.seal(self.key, wire.PC, obj))
+            await ws.send_str(wire.seal(self.key, wire.PC, obj, z=self.zip_ok))
 
     # ── 새 쪽지 지켜보기 ────────────────────────────────────────────
     async def _watch(self):
@@ -310,7 +363,9 @@ class Bridge:
             ts = int(req["ts"])
         except (ValueError, KeyError, TypeError):
             return                                      # 우리 열쇠로 싼 것이 아니다 — 조용히 버린다
-        if rid in self.seen:                            # 같은 명령이 또 옴 → 다시 하지 않고 전의 답
+        if req.get("zip") == 1:                         # 새 폰: 압축 봉투를 알아듣는다(그 뒤로는 큰 것을 줄여 보낸다)
+            self.zip_ok = True
+        if rid in self.seen:                           # 같은 명령이 또 옴 → 다시 하지 않고 전의 답
             if self.seen[rid] is not None:
                 await self._say(self.seen[rid])
             return
@@ -659,43 +714,110 @@ class Bridge:
         ymd = str(req.get("date") or time.strftime("%Y%m%d"))
         if not re.fullmatch(r"\d{8}", ymd):
             raise ValueError("날짜는 YYYYMMDD 꼴이어야 합니다.")
-        busy = self._srv_task is not None and not self._srv_task.done()
-        if not busy:
-            self._srv_task = asyncio.create_task(self._srv_run(ymd))
+        busy = not self._srv_start([ymd])
         return {"t": "srv_run", "busy": busy}
 
-    async def _srv_run(self, ymd):
-        self.log(f"나이스 복무 받기 시작({ymd})")
+    def _srv_start(self, ymds, why="폰이 요청"):
+        """받기를 시작한다. 이미 받는 중이면 False(그것이 끝날 때 함께 받은 것으로 친다)."""
+        if self._srv_task is not None and not self._srv_task.done():
+            return False
+        self._srv_task = asyncio.create_task(self._srv_run(ymds, why))
+        return True
+
+    async def _srv_run(self, ymds, why):
+        for ymd in ymds:            # 날짜마다 따로 받고 따로 민다 — 하나가 실패해도 나머지는 받는다
+            self.log(f"나이스 복무 받기 시작({ymd}, {why})")
+            try:
+                res = await neis_srv.fetch(ymd, self.ask_cert_pw, log=self.log, shot_dir=SRV_SHOTS)
+            except neis_srv.Fail as e:
+                self.log(f"나이스 복무 받기 실패[{type(e).__name__}]: {e}")
+                await self._say({"t": "srv", "ok": False, "date": ymd, "why": str(e), "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                                 "pwBad": isinstance(e, neis_srv.PasswordFail)})
+                if isinstance(e, (neis_srv.PasswordFail, neis_srv.NoPassword)):
+                    return              # 암호 문제면 남은 날짜도 안 된다(틀린 암호를 거듭 넣지 않는다)
+                continue
+            except Exception as e:                          # 예상 못 한 것 — 폰에는 종류만
+                self.log(f"나이스 복무 받기 중 오류: {e!r}")
+                await self._say({"t": "srv", "ok": False, "date": ymd, "why": f"PC 쪽 오류 ({type(e).__name__})",
+                                 "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
+                continue
+            self._srv_keep(res)
+            await self._say({"t": "srv", "ok": True, **res})
+
+    @staticmethod
+    def _srv_days():
+        """받아 둔 복무 {YYYYMMDD: 결과}. 옛 꼴(하루치 하나)도 읽는다."""
         try:
-            res = await neis_srv.fetch(ymd, self.ask_cert_pw, log=self.log, shot_dir=SRV_SHOTS)
-        except neis_srv.Fail as e:
-            self.log(f"나이스 복무 받기 실패[{type(e).__name__}]: {e}")
-            await self._say({"t": "srv", "ok": False, "date": ymd, "why": str(e), "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                             "pwBad": isinstance(e, neis_srv.PasswordFail)})
-            return
-        except Exception as e:                          # 예상 못 한 것 — 폰에는 종류만
-            self.log(f"나이스 복무 받기 중 오류: {e!r}")
-            await self._say({"t": "srv", "ok": False, "date": ymd, "why": f"PC 쪽 오류 ({type(e).__name__})",
-                             "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
-            return
+            with open(SRV_FILE, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        if isinstance(data, dict) and isinstance(data.get("days"), dict):
+            return data["days"]
+        if isinstance(data, dict) and data.get("date"):
+            return {data["date"]: data}
+        return {}
+
+    def _srv_keep(self, res):
+        """한 날짜를 넣고, 어제보다 옛 날짜는 버린다."""
+        days = self._srv_days()
+        days[res["date"]] = res
+        old = (datetime.date.today() - datetime.timedelta(days=1)).strftime("%Y%m%d")
+        days = {k: v for k, v in sorted(days.items()) if k >= old}
         try:
             os.makedirs(config.APP_DIR, exist_ok=True)
             with open(SRV_FILE + ".tmp", "w", encoding="utf-8") as f:
-                json.dump(res, f, ensure_ascii=False)
+                json.dump({"days": days}, f, ensure_ascii=False)
             os.replace(SRV_FILE + ".tmp", SRV_FILE)
         except OSError as e:
             self.log(f"나이스 복무 저장 실패: {e}")
-        await self._say({"t": "srv", "ok": True, **res})
 
     async def _do_srv_get(self, req):
-        """마지막으로 받아 둔 복무(없으면 date 가 빈 글자). 폰이 붙었을 때 가져간다."""
-        try:
-            with open(SRV_FILE, encoding="utf-8") as f:
-                res = json.load(f)
-        except (OSError, ValueError):
-            res = {"date": "", "items": []}
+        """받아 둔 복무. 새 폰은 days(날짜마다)를 본다. 옛 폰을 위해 오늘 것(없으면 오늘 이전 가장 늦은 것)을 겉에도 싣는다."""
+        days = self._srv_days()
+        today = time.strftime("%Y%m%d")
+        past = [k for k in sorted(days) if k <= today]
+        res = dict(days[past[-1]]) if past else {"date": "", "items": []}
+        res["days"] = list(days.values())
         res["running"] = self._srv_task is not None and not self._srv_task.done()
+        res["sched"] = self._sched()
         return {"t": "srv_last", **res}
+
+    # ── 복무 자동 받기 ──────────────────────────────────────────────
+    @staticmethod
+    def _sched():
+        try:
+            with open(SCHED_FILE, encoding="utf-8") as f:
+                return check_sched(json.load(f))
+        except (OSError, ValueError, TypeError, AttributeError):
+            return dict(SCHED_DEFAULT)
+
+    async def _do_srv_sched(self, req):
+        """폰 설정의 자동 받기 시간표 {"on","from","to","every"} 를 둔다. 폰은 바꿀 때와 붙을 때마다 보낸다."""
+        s = check_sched(req)
+        if s != self._sched():
+            os.makedirs(config.APP_DIR, exist_ok=True)
+            with open(SCHED_FILE + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(s, f, ensure_ascii=False)
+            os.replace(SCHED_FILE + ".tmp", SCHED_FILE)
+            self.log(f"복무 자동 받기: {'켬' if s['on'] else '끔'} {s['from']}~{s['to']} {s['every']}분마다")
+        return {"t": "srv_sched", **s}
+
+    async def _srv_sched_loop(self):
+        """시간표의 회차마다 오늘 복무를 받는다. 그날 마지막 회차면 이어지는 토·일 것도 미리 받아 둔다."""
+        while True:
+            await asyncio.sleep(SCHED_TICK)
+            try:
+                due = due_slot(datetime.datetime.now(), self._sched())
+                if due is None or due[0] == self._srv_slot:
+                    continue
+                slot, last = due
+                today = datetime.date.today()
+                ymds = [today.strftime("%Y%m%d")] + ([d.strftime("%Y%m%d") for d in skip_days(today)] if last else [])
+                if self._srv_start(ymds, f"자동 {slot[-5:]}" + (" · 주말치 미리" if len(ymds) > 1 else "")):
+                    self._srv_slot = slot       # 받는 중이라 못 했으면 다음 틱에 다시
+            except Exception as e:              # 시간표가 깨졌어도 루프는 산다
+                self.log(f"복무 자동 받기 확인 중 오류: {e!r}")
 
 
 def make_rag(cfg, db_path, log):

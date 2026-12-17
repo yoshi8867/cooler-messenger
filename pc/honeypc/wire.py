@@ -8,12 +8,15 @@
   암호        : AES-256-GCM, 덧붙임 인증값(AAD) = 보낸 쪽 이름 b"pc" 또는 b"phone"
                 → 폰이 보낸 것을 폰에게 되돌려도, PC 가 보낸 것을 PC 에 되돌려도 풀리지 않는다.
   알맹이      : UTF-8 JSON. 폰→PC 명령에는 "id"(한 번만 쓰는 번호)와 "ts"(밀리초 시각)가 든다.
+  압축 봉투   : {"n":…,"c":…,"z":1} — 알맹이를 zlib 으로 줄인 뒤 암호화. 폰이 명령에 "zip":1 을 실어
+                알아듣는다고 밝힌 뒤에만 PC 가 쓴다(옛 폰은 못 푼다).
 """
 import base64
 import difflib
 import hashlib
 import json
 import os
+import zlib
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -43,25 +46,39 @@ def _enc_key(key):
     return hashlib.sha256(b"cooler-enc-v1" + key).digest()
 
 
-def _seal(enc, sender, obj, nonce):
+ZIP_MIN = 1024      # 알맹이가 이보다 크면 줄인다(상대가 알아들을 때만 — seal 의 z)
+UNZIP_MAX = 8_000_000   # 풀었을 때 이보다 크면 버린다(압축 폭탄 막이)
+
+
+def _seal(enc, sender, obj, nonce, z=False):
     nonce = nonce or os.urandom(12)
     plain = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    z = z and len(plain) > ZIP_MIN
+    if z:
+        plain = zlib.compress(plain, 6)
     ct = AESGCM(enc).encrypt(nonce, plain, sender)
-    return '{"n":"%s","c":"%s"}' % (base64.b64encode(nonce).decode(), base64.b64encode(ct).decode())
+    return '{"n":"%s","c":"%s"%s}' % (base64.b64encode(nonce).decode(), base64.b64encode(ct).decode(), ',"z":1' if z else "")
 
 
 def _open(enc, sender, frame):
     try:
         env = json.loads(frame)
         plain = AESGCM(enc).decrypt(base64.b64decode(env["n"]), base64.b64decode(env["c"]), sender)
+        if env.get("z") == 1:
+            d = zlib.decompressobj()
+            plain = d.decompress(plain, UNZIP_MAX)
+            if d.unconsumed_tail:
+                raise ValueError("너무 큼")
         return json.loads(plain.decode("utf-8"))
     except Exception as e:
         raise ValueError("봉투를 풀지 못했습니다.") from e
 
 
-def seal(key, sender, obj, nonce=None):
-    """obj(dict) → 봉투 글자. sender 는 PC 또는 PHONE. nonce 는 시험용으로만 준다."""
-    return _seal(_enc_key(key), sender, obj, nonce)
+def seal(key, sender, obj, nonce=None, z=False):
+    """obj(dict) → 봉투 글자. sender 는 PC 또는 PHONE. nonce 는 시험용으로만 준다.
+    z: 상대가 압축 봉투를 알아들으면 True — 알맹이가 ZIP_MIN 보다 클 때만 zlib 으로 줄이고 봉투에 "z":1 을 붙인다
+    (암호화 전에 줄인다. 암호문은 줄지 않으므로)."""
+    return _seal(_enc_key(key), sender, obj, nonce, z)
 
 
 def open_(key, sender, frame):

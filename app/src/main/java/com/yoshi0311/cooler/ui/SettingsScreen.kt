@@ -76,6 +76,9 @@ fun SettingsScreen(vm: SettingsViewModel, appVm: AppViewModel, ttVm: TimetableVi
     val neisError by vm.neisError.collectAsStateWithLifecycle()
     val neisHours by vm.neisHours.collectAsStateWithLifecycle()
     var hoursText by remember(neisHours) { mutableStateOf(neisHours) }
+    val neisSched by vm.neisSched.collectAsStateWithLifecycle()
+    var schedHours by remember(neisSched) { mutableStateOf(neisSched.text) }
+    var schedEvery by remember(neisSched) { mutableStateOf(neisSched.every.toString()) }
     val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         vm.setKeepAlive(true)
         if (!granted) vm.notify("알림 권한이 꺼져 있어 연결만 유지합니다. 폰 설정에서 알림을 허용해 주세요")
@@ -167,6 +170,23 @@ fun SettingsScreen(vm: SettingsViewModel, appVm: AppViewModel, ttVm: TimetableVi
                     label = { Text("근무 시간") }, placeholder = { Text(com.yoshi0311.cooler.data.net.Duty.DEFAULT_HOURS) },
                 )
                 Button(onClick = { if (!vm.setNeisHours(hoursText)) hoursText = neisHours }, enabled = hoursText.trim() != neisHours) { Text("저장") }
+            }
+            Text("자동 받기: 켜 두면 PC가 평일 아래 시간 동안 정한 주기마다 복무를 받습니다. 토·일은 쉬고, 금요일 마지막 회차에 주말치를 미리 받아 둡니다. 인증서 로그인이 풀려 있으면 그때마다 이 폰에 암호를 묻습니다.", color = sub, fontSize = 13.sp)
+            SwitchRow("복무 자동 받기", neisSched.on) { vm.setNeisSched(it, neisSched.text, neisSched.every.toString()) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = schedHours, onValueChange = { schedHours = it }, singleLine = true, modifier = Modifier.weight(1.6f),
+                    label = { Text("받는 시간") }, placeholder = { Text("07:00~16:00") }, enabled = neisSched.on,
+                )
+                OutlinedTextField(
+                    value = schedEvery, onValueChange = { schedEvery = it.filter(Char::isDigit).take(3) }, singleLine = true,
+                    modifier = Modifier.weight(1f), label = { Text("주기(분)") }, enabled = neisSched.on,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                )
+                Button(
+                    onClick = { if (!vm.setNeisSched(true, schedHours, schedEvery)) { schedHours = neisSched.text; schedEvery = neisSched.every.toString() } },
+                    enabled = neisSched.on && (schedHours.trim() != neisSched.text || schedEvery != neisSched.every.toString()),
+                ) { Text("저장") }
             }
             if (neisLog.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

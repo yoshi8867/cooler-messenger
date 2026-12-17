@@ -46,6 +46,15 @@ class SettingsViewModel @Inject constructor(
     fun setNeisHours(text: String): Boolean = neis.setHours(text).also { ok ->
         notify(if (ok) "근무 시간을 ${neis.hours.value}(으)로 바꿨습니다" else "근무 시간은 08:00~16:00 꼴로 적어 주세요")
     }
+    val neisSched = neis.sched
+    fun setNeisSched(on: Boolean, hours: String, every: String): Boolean =
+        neis.setSched(on, hours, every.trim().toIntOrNull() ?: -1).also { ok ->
+            val s = neis.sched.value
+            notify(
+                if (!ok) "자동 받기는 07:00~16:00 꼴의 시간과 10~240분 주기로 적어 주세요"
+                else if (s.on) "평일 ${s.text}, ${s.every}분마다 PC가 복무를 받습니다" else "복무 자동 받기를 껐습니다"
+            )
+        }
     fun refreshNeis() {
         viewModelScope.launch {
             runCatching { neis.refresh() }.onSuccess { notify("PC가 나이스 복무를 받는 중입니다") }

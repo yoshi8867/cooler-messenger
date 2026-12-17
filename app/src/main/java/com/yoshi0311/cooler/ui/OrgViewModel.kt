@@ -38,11 +38,12 @@ class OrgViewModel @Inject constructor(
         }
     }
 
-    /** 사람 id → 오늘 나이스 복무 칩. 받은 복무가 오늘 것이 아니면 비어 있다 */
+    /** 사람 id → 오늘 나이스 복무 칩. 오늘 것을 받아 두지 않았으면 비어 있다(주말치는 금요일에 미리 온다) */
     val duties: kotlinx.coroutines.flow.StateFlow<Map<String, Duty.Chip>> =
-        kotlinx.coroutines.flow.combine(org.groups, neis.day, neis.hours, clock) { g, day, hours, (today, now) ->
+        kotlinx.coroutines.flow.combine(org.groups, neis.days, neis.hours, clock) { g, days, hours, (today, now) ->
             val (s, e) = Duty.hours(hours) ?: Duty.hours(Duty.DEFAULT_HOURS)!!
-            if (day == null || day.date != today) emptyMap()
+            val day = days[today]
+            if (day == null) emptyMap()
             else Duty.match(day.items, g.flatMap { it.people }).mapNotNull { (id, items) -> Duty.chip(items, today, now, s, e)?.let { id to it } }.toMap()
         }.flowOn(kotlinx.coroutines.Dispatchers.Default)
             .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), emptyMap())

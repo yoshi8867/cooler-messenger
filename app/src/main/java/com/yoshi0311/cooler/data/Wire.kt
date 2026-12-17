@@ -13,6 +13,7 @@ import javax.crypto.spec.SecretKeySpec
  * - 암호 열쇠 = SHA-256("cooler-enc-v1" + K), 방 번호 = SHA-256("cooler-room-v1" + K) 16진수 앞 32자
  * - 봉투 = {"n":"<nonce 12바이트 base64>","c":"<암호문+태그 16바이트 base64>"} (이 순서, 공백 없음)
  * - AES-256-GCM, AAD = 보낸 쪽 이름 "pc" 또는 "phone"
+ * - 압축 봉투 = {"n":…,"c":…,"z":1}: 알맹이를 zlib 으로 줄인 뒤 암호화. PC→폰만 쓴다(폰이 명령에 "zip":1 을 실어 알린다)
  */
 object Wire {
     const val KEY_BYTES = 32
@@ -42,14 +43,39 @@ object Wire {
         return "{\"n\":\"${enc.encodeToString(n)}\",\"c\":\"${enc.encodeToString(c)}\"}"
     }
 
-    /** 봉투를 풀어 알맹이 JSON 글자로. 형식이 틀리거나 열쇠·보낸 쪽·내용이 안 맞으면 예외 */
+    /**
+     * 봉투를 풀어 알맹이 JSON 글자로. 형식이 틀리거나 열쇠·보낸 쪽·내용이 안 맞으면 예외.
+     * 봉투에 "z":1 이 있으면 알맹이가 zlib 으로 줄여져 있다(PC 는 우리가 명령에 "zip":1 을 실은 뒤에만 그렇게 보낸다).
+     */
     fun open(key: ByteArray, sender: String, frame: String): String {
         val nText = N_RE.find(frame)?.groupValues?.get(1) ?: throw IllegalArgumentException("봉투에 n 이 없음")
         val cText = C_RE.find(frame)?.groupValues?.get(1) ?: throw IllegalArgumentException("봉투에 c 가 없음")
         val dec = Base64.getDecoder()
         val n = dec.decode(nText)
         require(n.size == NONCE_BYTES) { "nonce 는 ${NONCE_BYTES}바이트" }
-        return String(cipher(Cipher.DECRYPT_MODE, key, sender, n).doFinal(dec.decode(cText)), Charsets.UTF_8)
+        val plain = cipher(Cipher.DECRYPT_MODE, key, sender, n).doFinal(dec.decode(cText))
+        return String(if (Z_RE.containsMatchIn(frame)) inflate(plain) else plain, Charsets.UTF_8)
+    }
+
+    private val Z_RE = Regex(""""z"\s*:\s*1\s*}\s*$""")
+    private const val UNZIP_MAX = 8_000_000      // 풀었을 때 이보다 크면 버린다(압축 폭탄 막이)
+
+    private fun inflate(b: ByteArray): ByteArray {
+        val inf = java.util.zip.Inflater()
+        try {
+            inf.setInput(b)
+            val out = java.io.ByteArrayOutputStream(b.size * 4)
+            val buf = ByteArray(16 * 1024)
+            while (!inf.finished()) {
+                val k = inf.inflate(buf)
+                if (k == 0 && (inf.needsInput() || inf.needsDictionary())) throw IllegalArgumentException("압축이 깨짐")
+                out.write(buf, 0, k)
+                require(out.size() <= UNZIP_MAX) { "풀어 보니 너무 큼" }
+            }
+            return out.toByteArray()
+        } finally {
+            inf.end()
+        }
     }
 
     // ── 에이전트 속봉투 ──────────────────────────────────────────────

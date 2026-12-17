@@ -27,6 +27,11 @@ data class SrvItem(
 /** 그날 학교 전체 복무. [date] YYYYMMDD, [at] PC 가 받은 때(ISO) */
 data class SrvDay(val date: String, val at: String, val items: List<SrvItem>)
 
+/** PC 가 복무를 저절로 받는 시간표. 평일 [from]~[to]("07:00") 사이 [every]분마다. 그날 마지막 회차에 이어지는 토·일 것도 미리 받는다 */
+data class SrvSched(val on: Boolean = true, val from: String = "07:00", val to: String = "16:00", val every: Int = 30) {
+    val text get() = "$from~$to"
+}
+
 /**
  * 나이스 복무와 인증서 암호.
  *
@@ -57,9 +62,38 @@ class NeisSrv @Inject constructor(
     /** 암호 물음 기록(최신이 앞) */
     val log: StateFlow<List<String>> = _log
 
-    private val _day = MutableStateFlow(runCatching { parseDay(JSONObject(file.readText())) }.getOrNull())
-    /** 마지막으로 받은 복무 */
+    private val _days = MutableStateFlow(runCatching { parseDays(JSONObject(file.readText())) }.getOrDefault(emptyMap()))
+    /** 받아 둔 복무, 날짜(YYYYMMDD)별. 주말치는 금요일 마지막 회차에 미리 온다 */
+    val days: StateFlow<Map<String, SrvDay>> = _days
+
+    private val _day = MutableStateFlow(_days.value.values.maxByOrNull { it.at })
+    /** 가장 나중에 받은 복무(설정 화면에 「언제 받았나」를 보인다) */
     val day: StateFlow<SrvDay?> = _day
+
+    private val _sched = MutableStateFlow(
+        SrvSched(
+            p.getBoolean(S_ON, true), p.getString(S_FROM, null) ?: "07:00",
+            p.getString(S_TO, null) ?: "16:00", p.getInt(S_EVERY, 30),
+        )
+    )
+    /** 자동 받기 시간표 — 폰이 정하고 PC 에 보낸다(바꿀 때와 붙을 때마다) */
+    val sched: StateFlow<SrvSched> = _sched
+
+    /** 시간표를 바꾼다. [hours] "07:00~16:00", [every] 분(10~240). 틀리면 false. PC 가 붙어 있으면 곧장 보낸다 */
+    fun setSched(on: Boolean, hours: String, every: Int): Boolean {
+        val (a, b) = Duty.hours(hours) ?: return false
+        if (every !in 10..240 || b >= 24 * 60) return false
+        val s = SrvSched(on, Duty.hm(a).padStart(5, '0'), Duty.hm(b).padStart(5, '0'), every)
+        p.edit().putBoolean(S_ON, s.on).putString(S_FROM, s.from).putString(S_TO, s.to).putInt(S_EVERY, s.every).apply()
+        _sched.value = s
+        scope.launch { runCatching { sendSched() } }
+        return true
+    }
+
+    private suspend fun sendSched() {
+        val s = _sched.value
+        conn.request("srv_sched", mapOf("on" to s.on, "from" to s.from, "to" to s.to, "every" to s.every)).first()
+    }
 
     private val _running = MutableStateFlow(false)
     /** PC 가 지금 받는 중 */
@@ -92,7 +126,12 @@ class NeisSrv @Inject constructor(
             }
         }
         scope.launch {
-            conn.state.collect { if (it == ConnState.Ready) runCatching { fetchLast() } }
+            conn.state.collect {
+                if (it == ConnState.Ready) {
+                    runCatching { sendSched() }      // 옛 PC 는 모르는 요청이라 err — 넘긴다
+                    runCatching { fetchLast() }
+                }
+            }
         }
     }
 
@@ -130,7 +169,9 @@ class NeisSrv @Inject constructor(
     private suspend fun fetchLast() {
         val f = conn.request("srv_get").first()
         _running.value = f.optBoolean("running")
-        if (f.optString("date").isNotEmpty()) keep(f)
+        val arr = f.optJSONArray("days")
+        if (arr != null) (0 until arr.length()).forEach { i -> arr.optJSONObject(i)?.let { keep(it) } }
+        else if (f.optString("date").isNotEmpty()) keep(f)      // 옛 PC: 하루치 하나
     }
 
     private suspend fun answerAsk(rq: String, why: String) {
@@ -167,11 +208,17 @@ class NeisSrv @Inject constructor(
     }
 
     /** 받은 복무를 둔다. 성공 알림을 놓치고 srv_get 으로 받은 경우에도, 실패보다 나중 것이면 실패 문구를 지운다 */
+    @Synchronized
     private fun keep(f: JSONObject) {
         val d = parseDay(f) ?: return
         if (_error.value != null && d.at >= errorAt) _error.value = null
-        _day.value = d
-        runCatching { file.writeText(f.toString()) }
+        val old = _days.value[d.date]
+        if (old != null && old.at > d.at) return        // 더 나중에 받은 것이 이미 있다
+        val yesterday = SimpleDateFormat("yyyyMMdd", Locale.KOREA).format(Date(System.currentTimeMillis() - 86_400_000L))
+        val next = (_days.value + (d.date to d)).filterKeys { it >= yesterday }.toSortedMap()
+        _days.value = next
+        if (_day.value == null || d.at >= _day.value!!.at) _day.value = d
+        runCatching { file.writeText(daysJson(next.values).toString()) }
     }
 
     private fun note(text: String) {
@@ -192,6 +239,25 @@ class NeisSrv @Inject constructor(
         private const val LOG = "log"
         private const val HOURS = "hours"
         private const val LOG_MAX = 30
+        private const val S_ON = "sched_on"
+        private const val S_FROM = "sched_from"
+        private const val S_TO = "sched_to"
+        private const val S_EVERY = "sched_every"
+
+        /** 파일 {"days":[하루치…]} → 날짜별. 옛 꼴(하루치 하나)도 읽는다 */
+        fun parseDays(o: JSONObject): Map<String, SrvDay> {
+            val arr = o.optJSONArray("days") ?: return listOfNotNull(parseDay(o)).associateBy { it.date }
+            return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseDay) }.associateBy { it.date }.toSortedMap()
+        }
+
+        fun daysJson(days: Collection<SrvDay>): JSONObject = JSONObject().put("days", JSONArray(days.map { d ->
+            JSONObject().put("date", d.date).put("at", d.at).put("items", JSONArray(d.items.map { i ->
+                JSONObject().put("name", i.name).put("rank", i.rank).put("kind", i.kind)
+                    .put("period", i.period ?: JSONObject.NULL).put("dest", i.dest ?: JSONObject.NULL)
+                    .put("status", i.status ?: JSONObject.NULL)
+                    .put("periodHidden", i.periodHidden).put("destHidden", i.destHidden)
+            }))
+        }))
 
         fun parseDay(o: JSONObject): SrvDay? {
             val date = o.optString("date")

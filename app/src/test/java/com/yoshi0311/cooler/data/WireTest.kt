@@ -25,6 +25,14 @@ class WireTest {
 
     @Test fun openRoundTrip() = assertEquals(plain, Wire.open(key, "phone", frame))
 
+    /** PC 가 줄여 보낸 봉투(pc/tests/test_srv_sched.py 의 ZFRAME) — 풀면 원래 JSON */
+    @Test fun zipped() {
+        val z = """{"n":"ZGVmZ2hpamtsbW5v","c":"ja1EwsfVcociwWcACNiLjs3GzI0sZxDbfA5qQ163lFPW2yU2wusqbau8tdQ03Dvy+/EmAwGwddqiB1rHbYXFfJ7JlG5cQ9pfF5nnCB2uIF4M6iGqKpjjNvc4J5D4qVDYe61doLybwmH3c8ofv9CgVgFDNw==","z":1}"""
+        assertEquals("""{"t":"srv","date":"20261218","pad":"${"가나다라마바".repeat(300)}"}""", Wire.open(key, "pc", z))
+        // z 표시를 떼면(옛 폰처럼) 알맹이가 JSON 이 아니다 — 그래서 PC 는 zip 을 밝힌 폰에게만 줄인다
+        assertNotEquals('{', Wire.open(key, "pc", z.replace(""","z":1""", "")).first())
+    }
+
     @Test fun openWithOtherSenderFails() {
         assertThrows(Exception::class.java) { Wire.open(key, "pc", frame) }
     }
