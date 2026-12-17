@@ -57,7 +57,8 @@ object Wire {
         return String(if (Z_RE.containsMatchIn(frame)) inflate(plain) else plain, Charsets.UTF_8)
     }
 
-    private val Z_RE = Regex(""""z"\s*:\s*1\s*}\s*$""")
+    // 닫는 중괄호는 꼭 `\}` 로 — 안드로이드(ICU)는 맨 `}` 를 문법 오류로 보고, 그러면 Wire 가 통째로 못 쓰게 된다(JVM 시험은 통과해 버린다)
+    private val Z_RE = Regex(""""z"\s*:\s*1\s*\}\s*$""")
     private const val UNZIP_MAX = 8_000_000      // 풀었을 때 이보다 크면 버린다(압축 폭탄 막이)
 
     private fun inflate(b: ByteArray): ByteArray {
