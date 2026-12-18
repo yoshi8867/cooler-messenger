@@ -608,9 +608,9 @@ def reply(msg, body, db_path, title=None, timeout=15, files=()):
                                                                # 다음 답장이 닫히는 중인 창을 잡지 않게
 
 
-def forward(msg, name, body, db_path, title=None, timeout=15, more=(), ccs=(), files=()):
+def forward(msg, name, body, db_path, title=None, timeout=15, more=(), ccs=()):
     """받은 쪽지 msg 를 name 에게 전달한다. 원문과 첨부는 쿨메신저가 붙인다(원래 첨부는 뺄 수 없다).
-    files 는 거기에 더 붙일 파일들.
+    전달 창에는 파일을 더 붙일 수 없다 — 더 붙이려면 원문을 인용한 새 쪽지로 보낸다(bridge._do_forward).
 
     받는 사람은 이름으로만 넣을 수 있어, 조직도에 같은 이름이 둘 이상이면 보내지 않는다.
     제목을 안 주면 'FW: 원래 제목'. body 는 원문 위에 덧붙이는 말(없어도 된다).
@@ -641,7 +641,6 @@ def forward(msg, name, body, db_path, title=None, timeout=15, more=(), ccs=(), f
             _wait(lambda: any(_cls(c) == CEF_HOST for c in _kids(w)), 5)
             time.sleep(1.0)
             _add_all(w, pid, [name] + more, ccs)
-            _attach_or_close(w, pid, files)
             return _submit(w, pid, name + "(", title, body or "", db_path, timeout, more, ccs)
         finally:
             if opened and user32.IsWindow(mgr):

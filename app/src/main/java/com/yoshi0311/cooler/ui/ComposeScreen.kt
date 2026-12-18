@@ -152,6 +152,10 @@ fun ComposeScreen(vm: ComposeViewModel, orgVm: OrgViewModel, state: ConnState, o
                         "폰 파일은 보내기를 누를 때의 내용으로 PC에 올라갑니다.", color = sub, fontSize = 12.sp,
                         modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 4.dp),
                     )
+                    if (d.mode == Draft.FORWARD) Text(
+                        "파일을 붙이면 전달 대신 원문(글자만)과 원래 첨부를 담은 새 메시지로 보냅니다.", color = sub, fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 4.dp),
+                    )
                 }
             }
             d.orig?.let { o ->

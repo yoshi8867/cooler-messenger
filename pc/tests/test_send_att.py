@@ -80,6 +80,39 @@ def main():
             raise AssertionError("거절해야 한다")
         except ValueError:
             pass
+
+    # 전달 + 새 파일 → 전달 창 대신 원문 인용 새 쪽지, 원래 첨부 + 새 파일
+    old = os.path.join(up, "원래첨부.pdf")
+    with open(old, "wb") as f:
+        f.write(b"d" * 50)
+    br = bridge.Bridge.__new__(bridge.Bridge)
+    br.agent, br.db_path, br.log, br.allow = ag, "db", lambda *a: None, None
+    br._send_lock = asyncio.Lock()
+    msg = SimpleNamespace(key=7, title="체험학습 안내", text="원문입니다.", sender="가나다:교사", received="2026-12-17 10:00",
+                          files=["원래첨부.pdf"])
+
+    async def original(req):
+        return msg
+
+    async def file(req):
+        assert req == {"box": "recv", "key": 7, "i": 0}, req
+        return (old, "원래첨부.pdf", 50, "")
+    br._original, br._file = original, file
+    calls = []
+    keep = (bridge.compose.send, bridge.compose.forward)
+    bridge.compose.send = lambda *a: calls.append(("send", a)) or (9, "라마바", a[1], a[2], "지금")
+    bridge.compose.forward = lambda *a: calls.append(("forward", a)) or (9, "라마바", "FW", "", "지금")
+    try:
+        r = run(ag._do_ag_att({"files": [{"dir": "", "name": "가정통신문.hwp"}]}))
+        run(br._do_forward({"key": 7, "to": "라마바", "dept": "교무", "body": "참고하세요", "att": r["att"]}))
+        kind, a = calls[-1]
+        assert kind == "send" and a[0] == "라마바" and a[1] == "FW: 체험학습 안내" and a[4] == "교무", a
+        assert a[2].startswith("참고하세요") and "가나다님이 보낸글" in a[2] and "원문입니다." in a[2], a[2]
+        assert [os.path.basename(p) for p in a[8]] == ["원래첨부.pdf", "가정통신문.hwp"], a[8]
+        run(br._do_forward({"key": 7, "to": "라마바", "body": ""}))    # 파일이 없으면 전달 창
+        assert calls[-1][0] == "forward" and len(calls[-1][1]) == 8, calls[-1]
+    finally:
+        bridge.compose.send, bridge.compose.forward = keep
     print("send att ok")
 
 

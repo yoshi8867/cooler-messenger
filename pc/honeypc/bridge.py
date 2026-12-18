@@ -516,22 +516,38 @@ class Bridge:
     async def _do_forward(self, req):
         """전달. 쿨메신저의 「전달」을 써서 원문·첨부가 그대로 따라간다.
         같은 이름이 여럿이거나 본인이라 그 길이 막히면(이름으로만 넣을 수 있다), 첨부가 없는 쪽지에 한해
-        원문을 인용으로 붙인 새 쪽지로 보낸다(부서로 사람을 가릴 수 있다)."""
+        원문을 인용으로 붙인 새 쪽지로 보낸다(부서로 사람을 가릴 수 있다).
+        쿨메신저 전달 창에는 파일을 더 붙일 수 없어, 폰이 파일을 붙였으면 처음부터 새 쪽지로 보낸다 —
+        원문은 인용으로, 원래 첨부는 PC 로 받아(없으면 쿨메신저가 내려받는다) 새 파일과 함께 붙인다."""
         m = await self._original(req)
         tos, ccs = self._targets(req)
         (name, dept), more = tos[0], [n for n, _ in tos[1:]]
         body, title = str(req.get("body") or ""), (req.get("title") or None)
         files, wait = self._files(req)
+        if files:
+            olds = [(await self._file({"box": "recv", "key": m.key, "i": i}))[0] for i in range(len(m.files))]
+            files = olds + files
+            if len(files) > agent.ATT_N:
+                raise ValueError(f"원래 첨부와 합쳐 {agent.ATT_N}개가 넘습니다.")
+            total = sum(os.path.getsize(p) for p in files)
+            if total > agent.ATT_MAX:
+                raise ValueError(f"원래 첨부와 합쳐 {agent.ATT_MAX // (1024 * 1024)}MB가 넘습니다.")
+            wait = int(min(SEND_FILE_WAIT, 30 + 4 * total / (1024 * 1024)))
+            async with self._send_lock:
+                row = await asyncio.to_thread(compose.send, name, title or ("FW: " + (m.title or "").strip()),
+                                              self._quoted(m, body), self.db_path, dept, wait, more, ccs, files)
+            self.log(f"전달(새 쪽지): {len(tos)}명 · 첨부 {len(files)}개(원래 {len(olds)}) ← 폰 요청")
+            return self._sent(row)
         async with self._send_lock:
             try:
-                row = await asyncio.to_thread(compose.forward, m, name, body, self.db_path, title, wait, more, ccs, files)
+                row = await asyncio.to_thread(compose.forward, m, name, body, self.db_path, title, wait, more, ccs)
             except compose.SendError as e:
                 # 본인 이름도 이름으로는 들어가지 않는다 → 같은 길로 돌린다
                 if ("명이라" not in str(e) and "들어가지 않았습니다" not in str(e)) or m.files or more or ccs:
                     raise
                 row = await asyncio.to_thread(compose.send, name, title or ("FW: " + (m.title or "").strip()),
-                                              self._quoted(m, body), self.db_path, dept, wait, (), (), files)
-        self.log(f"전달: {len(tos)}명{f' · 첨부 {len(files)}개' if files else ''} ← 폰 요청")
+                                              self._quoted(m, body), self.db_path, dept, wait)
+        self.log(f"전달: {len(tos)}명 ← 폰 요청")
         return self._sent(row)
 
     async def _do_rag(self, req):
