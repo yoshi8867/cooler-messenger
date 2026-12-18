@@ -50,6 +50,9 @@ assert bridge.due_slot(fri(15, 0), S2) == ("20261218 15:00", True), "끝에 딱 
 assert bridge.due_slot(fri(14, 0), S2) == ("20261218 14:00", False)
 assert [d.isoformat() for d in bridge.skip_days(dt.date(2026, 12, 18))] == ["2026-12-19", "2026-12-20"]
 assert bridge.skip_days(dt.date(2026, 12, 17)) == [], "목요일 다음은 평일"
+assert [d.day for d in bridge.week_rest(dt.date(2026, 12, 14))] == [14, 15, 16, 17, 18], "월요일 → 금요일까지"
+assert [d.day for d in bridge.week_rest(dt.date(2026, 12, 18))] == [18], "금요일은 그날만"
+assert [d.day for d in bridge.week_rest(dt.date(2026, 12, 19))] == [19], "주말은 그날만"
 assert bridge.check_sched({"on": 1, "from": "7:00", "to": "16:00", "every": "30"}) == S
 for bad in ({"from": "16:00", "to": "07:00", "every": 30}, {"from": "07:00", "to": "16:00", "every": 5},
             {"from": "25:00", "to": "26:00", "every": 30}, {"from": "x", "to": "16:00", "every": 30}):
@@ -111,6 +114,20 @@ async def main(d):
     assert b.ws.raw[-1].endswith(',"z":1}'), "알아듣는 폰에게는 큰 것을 줄여 보낸다"
     r = await ask({"t": "srv_sched", "on": True, "from": "16:00", "to": "07:00", "every": 30})
     assert r["t"] == "err" and b._sched()["from"] == "07:30", "틀린 시간표는 두지 않는다"
+
+    # 여러 날짜를 한 번에 받아 날짜마다 민다 — 마지막 것만 more=false
+    async def fake_days(ymds, *a, **k):
+        return [{"date": y, "at": "t2", "items": []} for y in ymds]
+    keep = bridge.neis_srv.fetch_days
+    bridge.neis_srv.fetch_days = fake_days
+    try:
+        n = len(b.ws.raw)
+        await b._srv_run([today, tom], "시험")
+        pushed = [wire.open_(K, wire.PC, s) for s in b.ws.raw[n:]]
+        assert [(p["date"], p["more"]) for p in pushed] == [(today, True), (tom, False)], pushed
+        assert b._srv_days()[tom]["at"] == "t2"
+    finally:
+        bridge.neis_srv.fetch_days = keep
 
 
 with tempfile.TemporaryDirectory() as _d:

@@ -15,6 +15,29 @@ class DutyTest {
     private fun t(kind: String, period: String?, status: String? = "승인완료", hidden: Boolean = false) =
         Duty.label(item(kind, period, status, hidden), day, s, e)?.text
 
+    // 8:10 시작 50분 수업 10분 쉬고 4교시 뒤 점심 60분 — 1교시 490~540 … 5교시 780~830, 6교시 840~890, 7교시 900~950
+    private val times = (1..7).map { p -> (490 + (p - 1) * 60 + if (p > 4) 50 else 0).let { it to it + 50 } }
+
+    private fun slots(vararg items: SrvItem) = Duty.slots(items.toList(), day, times, s, e)
+
+    @Test fun slotsRepeatEveryPeriod() {
+        val all = slots(item("국내출장(관내)", "2026-12-17 08:00 ~ 2026-12-17 16:00"))
+        assertEquals((1..7).associateWith { listOf("출장") }, all.at)
+        assertEquals(emptyList<String>(), all.rest)
+        // 퇴근까지면 마지막 교시가 근무 끝을 넘어도 다 덮는 것으로
+        assertEquals(mapOf(6 to listOf("조퇴"), 7 to listOf("조퇴")), slots(item("조퇴", "2026-12-17 14:00 ~ 2026-12-17 16:00")).at)
+        // 일부만 걸린 교시는 시각까지, 결재 중이면 ?
+        assertEquals(mapOf(5 to listOf("외출?"), 6 to listOf("외출? 13:00~14:30")),
+            slots(item("외출", "2026-12-17 13:00 ~ 2026-12-17 14:30", status = "상신")).at)
+    }
+
+    @Test fun slotsRestWhenNoPeriod() {
+        val r = slots(item("연가", "2026-12-17 08:00 ~ 2026-12-17 16:00", hidden = true), item("국내출장(관내)", "2026-12-17 16:40 ~ 2026-12-17 19:50"))
+        assertEquals(emptyMap<Int, List<String>>(), r.at)
+        assertEquals(listOf("연가(시각 비공개)", "출장 16:40~19:50"), r.rest)
+        assertEquals(emptyMap<Int, List<String>>(), slots(item("연가", "2026-12-18 08:00 ~ 2026-12-18 16:00")).at)     // 다른 날
+    }
+
     @Test fun hours() {
         assertEquals(480 to 960, Duty.hours("08:00~16:00"))
         assertEquals(510 to 990, Duty.hours(" 8:30 ~ 16:30 "))

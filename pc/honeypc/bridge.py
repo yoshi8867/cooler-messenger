@@ -89,6 +89,14 @@ def due_slot(now, sched):
     return now.strftime("%Y%m%d") + " %02d:%02d" % divmod(slot, 60), slot + every > t
 
 
+def week_rest(today):
+    """today(date)부터 그 주 금요일까지(주말이면 today 하나) — 받을 때마다 남은 평일을 함께 받아 시간표에 보인다"""
+    out = [today]
+    while out[-1].weekday() < 4:
+        out.append(out[-1] + datetime.timedelta(days=1))
+    return out
+
+
 def skip_days(today):
     """today(date) 다음부터 이어지는 쉬는 날(토·일) — 그날 마지막 회차에 미리 받아 둔다"""
     out, d = [], today
@@ -746,10 +754,13 @@ class Bridge:
     async def _do_srv(self, req):
         """나이스 복무 새로 받기. 오래 걸리므로(로그인하면 30초 넘게) 받았다고만 답하고,
         끝나면 {"t":"srv",…} 를 요청 없이 민다. 이미 받는 중이면 그것이 끝날 때 함께 받는다."""
-        ymd = str(req.get("date") or time.strftime("%Y%m%d"))
+        today = datetime.date.today()
+        ymd = str(req.get("date") or today.strftime("%Y%m%d"))
         if not re.fullmatch(r"\d{8}", ymd):
             raise ValueError("날짜는 YYYYMMDD 꼴이어야 합니다.")
-        busy = not self._srv_start([ymd])
+        # 오늘을 받으면 그 주 금요일까지 함께(시간표에 남은 평일 복무가 보이게)
+        ymds = [d.strftime("%Y%m%d") for d in week_rest(today)] if ymd == today.strftime("%Y%m%d") else [ymd]
+        busy = not self._srv_start(ymds)
         return {"t": "srv_run", "busy": busy}
 
     def _srv_start(self, ymds, why="폰이 요청"):
@@ -760,24 +771,24 @@ class Bridge:
         return True
 
     async def _srv_run(self, ymds, why):
-        for ymd in ymds:            # 날짜마다 따로 받고 따로 민다 — 하나가 실패해도 나머지는 받는다
-            self.log(f"나이스 복무 받기 시작({ymd}, {why})")
-            try:
-                res = await neis_srv.fetch(ymd, self.ask_cert_pw, log=self.log, shot_dir=SRV_SHOTS)
-            except neis_srv.Fail as e:
-                self.log(f"나이스 복무 받기 실패[{type(e).__name__}]: {e}")
-                await self._say({"t": "srv", "ok": False, "date": ymd, "why": str(e), "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                                 "pwBad": isinstance(e, neis_srv.PasswordFail)})
-                if isinstance(e, (neis_srv.PasswordFail, neis_srv.NoPassword)):
-                    return              # 암호 문제면 남은 날짜도 안 된다(틀린 암호를 거듭 넣지 않는다)
-                continue
-            except Exception as e:                          # 예상 못 한 것 — 폰에는 종류만
-                self.log(f"나이스 복무 받기 중 오류: {e!r}")
-                await self._say({"t": "srv", "ok": False, "date": ymd, "why": f"PC 쪽 오류 ({type(e).__name__})",
-                                 "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
-                continue
+        """ymds 를 한 번 들어가서 다 받고 날짜마다 민다. 마지막 것이 아니면 more=true(폰은 그동안 「받는 중」)."""
+        ymd = ymds[0]
+        self.log(f"나이스 복무 받기 시작({ymd}{f'~{ymds[-1]}' if len(ymds) > 1 else ''}, {why})")
+        try:
+            got = await neis_srv.fetch_days(ymds, self.ask_cert_pw, log=self.log, shot_dir=SRV_SHOTS)
+        except neis_srv.Fail as e:
+            self.log(f"나이스 복무 받기 실패[{type(e).__name__}]: {e}")
+            await self._say({"t": "srv", "ok": False, "date": ymd, "why": str(e), "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                             "pwBad": isinstance(e, neis_srv.PasswordFail)})
+            return
+        except Exception as e:                          # 예상 못 한 것 — 폰에는 종류만
+            self.log(f"나이스 복무 받기 중 오류: {e!r}")
+            await self._say({"t": "srv", "ok": False, "date": ymd, "why": f"PC 쪽 오류 ({type(e).__name__})",
+                             "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
+            return
+        for i, res in enumerate(got):
             self._srv_keep(res)
-            await self._say({"t": "srv", "ok": True, **res})
+            await self._say({"t": "srv", "ok": True, **res, "more": i < len(got) - 1})
 
     @staticmethod
     def _srv_days():
@@ -848,8 +859,9 @@ class Bridge:
                     continue
                 slot, last = due
                 today = datetime.date.today()
-                ymds = [today.strftime("%Y%m%d")] + ([d.strftime("%Y%m%d") for d in skip_days(today)] if last else [])
-                if self._srv_start(ymds, f"자동 {slot[-5:]}" + (" · 주말치 미리" if len(ymds) > 1 else "")):
+                days = week_rest(today) + (skip_days(today) if last else [])
+                ymds = [d.strftime("%Y%m%d") for d in days]
+                if self._srv_start(ymds, f"자동 {slot[-5:]}" + (" · 주말치 미리" if last and skip_days(today) else "")):
                     self._srv_slot = slot       # 받는 중이라 못 했으면 다음 틱에 다시
             except Exception as e:              # 시간표가 깨졌어도 루프는 산다
                 self.log(f"복무 자동 받기 확인 중 오류: {e!r}")

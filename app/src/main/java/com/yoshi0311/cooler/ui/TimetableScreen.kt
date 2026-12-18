@@ -56,8 +56,10 @@ import com.yoshi0311.cooler.R
 import com.yoshi0311.cooler.data.Timetable
 import com.yoshi0311.cooler.data.TtCell
 import com.yoshi0311.cooler.data.TtTable
+import com.yoshi0311.cooler.data.net.Duty
 import com.yoshi0311.cooler.data.net.Person
 import com.yoshi0311.cooler.data.net.RequestError
+import com.yoshi0311.cooler.data.net.SrvDay
 import java.time.LocalDate
 
 /**
@@ -93,6 +95,9 @@ fun TimetableScreen(vm: TimetableViewModel, onBack: () -> Unit, onPick: () -> Un
     val chosen by vm.ttNames.collectAsStateWithLifecycle()
     var week by rememberSaveable { mutableStateOf<Int?>(null) }
     val book by vm.ttBook.collectAsStateWithLifecycle()
+    val srvDays by vm.srvDays.collectAsStateWithLifecycle()
+    val srvHours by vm.srvHours.collectAsStateWithLifecycle()
+    val groups by vm.orgGroups.collectAsStateWithLifecycle()
     var error by remember { mutableStateOf("") }
     var picking by remember { mutableStateOf(false) }                  // 주 고르는 창
     var off by remember { mutableStateOf(emptySet<String>()) }        // 범례에서 꺼 둔 사람
@@ -132,7 +137,13 @@ fun TimetableScreen(vm: TimetableViewModel, onBack: () -> Unit, onPick: () -> Un
             val at = remember(tables, off, people) {
                 tables.flatMapIndexed { i, t -> if (t == null || people[i].id in off) emptyList() else t.cells.map { (it.day to it.period) to (i to it) } }.groupBy({ it.first }, { it.second })
             }
-            TtGrid(monday, at, many, people, bells.first[bells.second]) { bellOpen = true }
+            val bell = bells.first[bells.second]
+            val shown = maxOf(7, at.keys.maxOfOrNull { it.second } ?: 0)
+            // 나이스 복무: (요일, 교시) → (사람 번호, 글자)들, 요일 → 어느 교시에도 못 놓는 것들. 꺼 둔 사람은 뺀다
+            val duty = remember(people, off, monday, srvDays, srvHours, groups, bell, shown) {
+                dutyCells(people, off, monday, srvDays, srvHours, groups.flatMap { it.people } + people, bell.times().take(shown))
+            }
+            TtGrid(monday, at, duty.first, duty.second, many, people, bell) { bellOpen = true }
             // 범례: 색 × 이름(누르면 그 사람을 끄고 켠다)과 사람 더 고르기
             FlowRow(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (many) people.forEachIndexed { i, p ->
@@ -152,7 +163,8 @@ fun TimetableScreen(vm: TimetableViewModel, onBack: () -> Unit, onPick: () -> Un
                 ) { Ic(R.drawable.ic_account_tree, MaterialTheme.colorScheme.onSurface, size = 20.dp, desc = "교사 고르기") }
             }
             if (d != null) Text(
-                "빨간 점은 기본 시간표와 달라진 곳입니다 — 생긴 수업(교체·보강) 또는 사라진 수업. 컴시간알리미가 ${d.saved}에 받은 것.",
+                "빨간 점은 기본 시간표와 달라진 곳입니다 — 생긴 수업(교체·보강) 또는 사라진 수업. 컴시간알리미가 ${d.saved}에 받은 것.\n" +
+                    "복무(나이스)는 PC가 받아 둔 날만 보입니다 — 받을 때마다 그날부터 그 주 금요일까지. 걸치는 교시마다 적고, 결재 중이면 ?.",
                 Modifier.padding(top = 10.dp), color = soft, fontSize = 11.sp, lineHeight = 15.sp,
             )
         }
@@ -211,6 +223,54 @@ private fun WeekPicker(d: Timetable, onDismiss: () -> Unit, onPick: (Int) -> Uni
     }
 }
 
+/**
+ * 그 주([monday]) 날마다 받아 둔 복무를 사람들에게 붙여 칸에 놓는다.
+ * → ((요일, 교시) → (사람 번호, 글자)들, 요일 → 어느 교시에도 못 놓는 (사람 번호, 글자)들). 받아 두지 않은 날은 비어 있다
+ */
+private fun dutyCells(
+    people: List<Person>, off: Set<String>, monday: LocalDate?, days: Map<String, SrvDay>, hours: String,
+    everyone: List<Person>, times: List<Pair<Int, Int>>,
+): Pair<Map<Pair<Int, Int>, List<Pair<Int, String>>>, Map<Int, List<Pair<Int, String>>>> {
+    val cells = HashMap<Pair<Int, Int>, MutableList<Pair<Int, String>>>()
+    val rest = HashMap<Int, MutableList<Pair<Int, String>>>()
+    if (monday == null) return cells to rest
+    val (s, e) = Duty.hours(hours) ?: Duty.hours(Duty.DEFAULT_HOURS)!!
+    for (d in 1..5) {
+        val ymd = monday.plusDays(d - 1L).format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
+        val day = days[ymd] ?: continue
+        val matched = Duty.match(day.items, everyone)
+        people.forEachIndexed { i, p ->
+            if (p.id in off) return@forEachIndexed
+            val sl = Duty.slots(matched[p.id] ?: return@forEachIndexed, ymd, times, s, e)
+            sl.at.forEach { (per, ts) -> ts.forEach { cells.getOrPut(d to per) { mutableListOf() } += i to it } }
+            sl.rest.forEach { rest.getOrPut(d) { mutableListOf() } += i to it }
+        }
+    }
+    return cells to rest
+}
+
+private val DUTY_INK = Color(0xFF8D4E00)    // 한 명 보기의 복무 글자
+
+/** 여럿 보기의 카드 한 장: 사람 색 바탕에 「이름 수업」 또는 「이름 복무」. 칸이 좁으면 글씨를 줄인다(10sp → 최소 5sp) */
+@Composable
+private fun TtCard(text: String, shade: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.text.BasicText(
+        text, maxLines = 1, softWrap = false,
+        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 5.sp, maxFontSize = 10.sp, stepSize = 0.5.sp),
+        style = TextStyle(textAlign = TextAlign.Center, color = Color(0xFF1B1B1B)),
+        modifier = modifier.fillMaxWidth().background(shade, RoundedCornerShape(3.dp)).padding(horizontal = 1.dp, vertical = 1.dp),
+    )
+}
+
+/** 한 칸의 복무들: 여럿 보기는 사람 색 카드, 한 명 보기는 글자만 */
+@Composable
+private fun DutyLines(list: List<Pair<Int, String>>, many: Boolean, people: List<Person>) {
+    list.forEach { (i, t) ->
+        if (many) TtCard(people[i].name + " " + t, SHADES[i % SHADES.size], Modifier.padding(horizontal = 2.dp))
+        else Text(t, fontSize = 12.sp, lineHeight = 14.sp, color = DUTY_INK, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+    }
+}
+
 private val NOW_CLASS = Color(0xFFFFE680)   // 지금 수업 중인 칸
 private val NOW_NEXT = Color(0xFFFFF4C2)    // 쉬는 시간·점심에 다음 수업 칸
 
@@ -219,7 +279,11 @@ private val NOW_NEXT = Color(0xFFFFF4C2)    // 쉬는 시간·점심에 다음 �
  * 4교시와 5교시 사이에는 선 없는 얇은 빈 줄(점심), 오늘의 열에는 굵은 테두리
  */
 @Composable
-private fun TtGrid(monday: LocalDate?, at: Map<Pair<Int, Int>, List<Pair<Int, TtCell>>>, many: Boolean, people: List<Person>, bell: Bell, onBell: () -> Unit) {
+private fun TtGrid(
+    monday: LocalDate?, at: Map<Pair<Int, Int>, List<Pair<Int, TtCell>>>,
+    duty: Map<Pair<Int, Int>, List<Pair<Int, String>>>, dutyRest: Map<Int, List<Pair<Int, String>>>,
+    many: Boolean, people: List<Person>, bell: Bell, onBell: () -> Unit,
+) {
     val times = bell.times()
     val line = MaterialTheme.colorScheme.outline
     val ink = MaterialTheme.colorScheme.onSurface
@@ -265,6 +329,18 @@ private fun TtGrid(monday: LocalDate?, at: Map<Pair<Int, Int>, List<Pair<Int, Tt
                 }
             }
         }
+        // 어느 교시에도 못 놓는 복무(기간 비공개·수업 시간 밖) — 있을 때만 머리 아래 한 줄
+        if (dutyRest.isNotEmpty()) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 26.dp)) {
+            Box(Modifier.width(side).fillMaxHeight().border(0.5.dp, line), contentAlignment = Alignment.Center) { Text("그 밖", fontSize = 9.sp, color = soft) }
+            for (day in 1..5) {
+                val list = dutyRest[day].orEmpty()
+                Box(Modifier.weight(1f).fillMaxHeight().border(0.5.dp, line).background(if (list.isEmpty()) blank else Color.White)) {
+                    Column(Modifier.align(Alignment.Center).padding(vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        DutyLines(list, many, people)
+                    }
+                }
+            }
+        }
         for (p in 1..last) {
             if (p == bell.after + 1) Box(Modifier.fillMaxWidth().height(8.dp))          // 점심 — 열 사이 선이 없다(고른 교시 시각의 점심 자리)
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 46.dp)) {
@@ -279,9 +355,10 @@ private fun TtGrid(monday: LocalDate?, at: Map<Pair<Int, Int>, List<Pair<Int, Tt
                 }
                 for (day in 1..5) {
                     val here = at[day to p].orEmpty()
-                    // 수업이 하나라도 있으면 흰 칸. 사라진 수업만 있는 칸은 빈 시간 바탕 그대로
+                    val busy = duty[day to p].orEmpty()
+                    // 수업이나 복무가 하나라도 있으면 흰 칸(공강이 아니다). 사라진 수업만 있는 칸은 빈 시간 바탕 그대로
                     // 오늘 열의 지금 교시 칸은 노랑 — 수업 중이면 진하게, 쉬는 시간·점심에 다음 교시면 옅게
-                    val fill = if (hot && day == todayCol) (if (inClass) NOW_CLASS else NOW_NEXT) else if (here.any { !it.second.gone }) Color.White else blank
+                    val fill = if (hot && day == todayCol) (if (inClass) NOW_CLASS else NOW_NEXT) else if (here.any { !it.second.gone } || busy.isNotEmpty()) Color.White else blank
                     Box(Modifier.weight(1f).fillMaxHeight().border(0.5.dp, line).background(fill)) {
                         // 여럿 보기의 카드는 칸 위쪽부터 쌓는다(한 명 보기의 글자는 가운데)
                         Column(Modifier.align(if (many) Alignment.TopCenter else Alignment.Center).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -302,6 +379,8 @@ private fun TtGrid(monday: LocalDate?, at: Map<Pair<Int, Int>, List<Pair<Int, Tt
                                 }
                                 else if (!c.gone) Text(c.label, fontSize = 13.sp, lineHeight = 15.sp, color = Color(0xFF1B1B1B), textAlign = TextAlign.Center)
                             }
+                            // 복무는 수업 다음에 — 여럿 보기는 수업 카드와 같은 사람 색 카드, 한 명 보기는 글자만
+                            DutyLines(busy, many, people)
                         }
                         // 한 명 보기: 통상과 달라진 칸(수업이 생겼거나 사라졌거나)의 오른쪽 위에 빨간 점
                         if (!many && here.any { it.second.changed || it.second.gone }) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(6.dp).background(DOT, CircleShape))

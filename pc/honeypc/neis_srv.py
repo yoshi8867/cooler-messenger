@@ -570,7 +570,10 @@ SIMULATE = {
 }
 
 
-async def _fetch(ymd: str, password, log, shot_dir, simulate) -> dict:
+async def _fetch(ymds: list[str], password, log, shot_dir, simulate) -> list[dict]:
+    """ymds 를 한 번 들어가서(로그인은 많아야 한 번) 차례로 조회한다. 첫 날짜가 실패하면 Fail,
+    뒤 날짜가 실패하면 그 날짜만 빼고 돌려준다."""
+    ymd = ymds[0]
     async with aiohttp.ClientSession() as http:
         ver = await ensure_chrome(http, log)
         cdp = CDP(http, ver["webSocketDebuggerUrl"], log, shot_dir)
@@ -603,11 +606,19 @@ async def _fetch(ymd: str, password, log, shot_dir, simulate) -> dict:
                     cdp.dialogs.clear()
                     # 두 번째 실패면 업무포털 세션이 살아 있어도 SSO 가 끊긴 것 → 강제로 인증서 로그인
                     logged_in_now = await portal_login(cdp, password, force=attempt == 2)
-            items = tidy(rows)
-            res = {"date": ymd, "at": dt.datetime.now().isoformat(timespec="seconds"),
-                   "loggedIn": logged_in_now, "seconds": round(time.monotonic() - t0, 1), "items": items}
-            log(f"나이스: 복무 {len(items)}건, {res['seconds']}초, 로그인 {'함' if logged_in_now else '안 함'}")
-            return res
+            def done(day, rows):
+                items = tidy(rows)
+                res = {"date": day, "at": dt.datetime.now().isoformat(timespec="seconds"),
+                       "loggedIn": logged_in_now, "seconds": round(time.monotonic() - t0, 1), "items": items}
+                log(f"나이스: {day} 복무 {len(items)}건, {res['seconds']}초, 로그인 {'함' if logged_in_now else '안 함'}")
+                return res
+            out = [done(ymd, rows)]
+            for day in ymds[1:]:
+                try:
+                    out.append(done(day, await query(cdp, user, day)))
+                except (NeedLogin, QueryFail) as e:
+                    log(f"나이스: {day} 조회 실패({e}) — 그 날짜만 뺀다")
+            return out
         finally:
             await cdp.close_tab()
 
@@ -616,10 +627,15 @@ async def fetch(ymd: str, password, log=print, shot_dir: str | None = None, simu
     """그날(YYYYMMDD) 학교 전체 복무 → {"date","at","loggedIn","seconds","items":[…]}.
     password: 인자 없는 async 함수 — 인증서 로그인이 필요할 때만 한 번 불린다.
     실패는 Fail(문장은 폰에 그대로 보여도 된다)."""
-    if not re.fullmatch(r"\d{8}", ymd or ""):
+    return (await fetch_days([ymd], password, log, shot_dir, simulate))[0]
+
+
+async def fetch_days(ymds: list[str], password, log=print, shot_dir: str | None = None, simulate: str | None = None) -> list[dict]:
+    """여러 날짜를 한 번 들어가서 받는다 → 날짜마다 fetch 와 같은 꼴의 목록(뒤 날짜는 실패하면 빠진다)."""
+    if not ymds or not all(re.fullmatch(r"\d{8}", y or "") for y in ymds):
         raise Fail("날짜는 YYYYMMDD 꼴이어야 합니다.")
     try:
-        return await asyncio.wait_for(_fetch(ymd, password, log, shot_dir, simulate), TOTAL_TIMEOUT)
+        return await asyncio.wait_for(_fetch(list(ymds), password, log, shot_dir, simulate), TOTAL_TIMEOUT)
     except asyncio.TimeoutError:
         raise Fail(f"나이스 복무 받기가 {TOTAL_TIMEOUT // 60}분 안에 끝나지 않았습니다.")
     except aiohttp.ClientError as e:

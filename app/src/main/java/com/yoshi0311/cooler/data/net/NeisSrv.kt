@@ -198,7 +198,7 @@ class NeisSrv @Inject constructor(
     private var errorAt = ""
 
     private suspend fun took(f: JSONObject) {
-        _running.value = false
+        _running.value = f.optBoolean("more")        // 그 주 금요일까지 날짜마다 오고, 마지막 것만 more 가 없다
         if (f.optBoolean("ok")) {
             keep(f)
         } else {

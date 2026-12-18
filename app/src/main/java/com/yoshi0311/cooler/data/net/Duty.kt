@@ -118,6 +118,41 @@ object Duty {
         return Chip(sorted[0].text, sorted.size - 1, sorted.map { it.full })
     }
 
+    /** 시간표에 올릴 한 사람의 그날 복무: 교시(1부터) → 글자들, 그리고 어느 교시에도 못 놓는 글자들([rest]) */
+    data class Slots(val at: Map<Int, List<String>>, val rest: List<String>)
+
+    /**
+     * 그날([day] "YYYYMMDD") 한 사람의 건들을 교시 칸에 놓는다. [times] 는 보이는 교시들의 (시작, 끝) 분.
+     * 조금이라도 겹치는 교시마다 적는다(반복 표기). 교시를 다 덮으면 낱말만(결재 중이면 `?`), 일부만 걸리면 시각까지.
+     * 출근부터·퇴근까지인 것은 그 앞뒤 교시도 덮는 것으로 본다. 기간 비공개나 기간을 모르는 것, 어느 교시와도
+     * 안 겹치는 것(수업 시간 밖)은 [Slots.rest] — 비공개 건의 시각을 교시로 드러내지 않는다.
+     */
+    fun slots(items: List<SrvItem>, day: String, times: List<Pair<Int, Int>>, start: Int, end: Int): Slots {
+        val at = sortedMapOf<Int, MutableList<String>>()
+        val rest = mutableListOf<String>()
+        val seen = HashSet<String>()
+        for (it in items) {
+            val l = label(it, day, start, end) ?: continue
+            if (!seen.add(l.text)) continue
+            val word = l.word + if (l.pending) "?" else ""
+            if (it.periodHidden || it.period?.let { p -> PERIOD.containsMatchIn(p) } != true) {
+                rest += if (it.periodHidden) "$word(시각 비공개)" else word
+                continue
+            }
+            val f = if (l.from <= start) 0 else l.from
+            val t = if (l.to >= end) 24 * 60 else l.to
+            var put = false
+            times.forEachIndexed { i, (ps, pe) ->
+                if (f < pe && t > ps) {
+                    at.getOrPut(i + 1) { mutableListOf() } += if (f <= ps && t >= pe) word else l.text
+                    put = true
+                }
+            }
+            if (!put) rest += l.text
+        }
+        return Slots(at, rest)
+    }
+
     /**
      * 복무를 조직도 사람에게 붙인다 → 사람 [Person.id] 별 건들.
      * 이름으로 잇는다. 조직도나 나이스에 같은 이름이 둘 이상이면 나이스 직급이 조직도 직위에 들어 있는(또는 그 반대) 사람에게만.
